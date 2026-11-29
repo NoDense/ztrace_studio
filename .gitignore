@@ -1,0 +1,22 @@
+# build output
+bin/
+obj/
+.vs/
+.nuget/
+.dotnet/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# local screenshots / scratch captures
+*.png
+*.jpg
+*.jpeg
+!docs/**/*.png
+
+# logs
+*.log
+
+# local build helpers
+tools/*.exe

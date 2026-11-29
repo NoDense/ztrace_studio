@@ -1,0 +1,286 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+
+namespace ZTraceStudio.Model;
+
+public enum EventKind
+{
+    Call,
+    Block,
+    Return,
+    Timeout,
+    UserEvent,
+    Notice,
+    Delay,
+}
+
+public sealed class TraceActor
+{
+    public string Name = "";
+    public Color Color;
+    public int Priority;
+    public bool IsIsr;
+    public bool Visible = true;
+    public List<TraceFragment> Fragments = new();
+    public List<TraceInstance> Instances = new();
+    /// <summary>Stack size from THREAD_INIT (0x010); for the Stack Usage view.</summary>
+    public int? StackSize;
+    /// <summary>Lowest unused-stack value from 0x0EA; for the Stack Usage view.</summary>
+    public int? MinUnusedStack;
+}
+
+public sealed class TraceFragment
+{
+    public double Start;
+    public double End;
+    public TraceActor Actor;
+    public int Core;
+}
+
+public sealed class TraceEventLabel
+{
+    public double Time;
+    public TraceActor Actor;
+    public string Text = "";
+    public EventKind Kind;
+    /// <summary>
+    /// PSF record offset of the source record. Event Log rows and canvas
+    /// labels are separate objects for the same record, so this is the
+    /// shared identity used for selection sync (0 = unknown).
+    /// </summary>
+    public long SourceId;
+}
+
+/// <summary>
+/// One row of the Event Log. Unlike <see cref="TraceEventLabel"/> this is
+/// produced for every trace record (not just the ones the Trace View has a
+/// label budget for), so the log can list the complete event stream.
+/// </summary>
+public sealed class TraceLogEntry
+{
+    public double Time;
+    public TraceActor Actor;
+    public string ActorName = "";
+    public string Text = "";
+    public EventKind Kind;
+    public string Category = "";
+    /// <summary>PSF record offset; shared with the canvas label.</summary>
+    public long SourceId;
+}
+
+public sealed class StateInterval
+{
+    public double Start;
+    public double End;
+}
+
+public sealed class StateTrack
+{
+    public string Name = "";
+    public Color Color;
+    public List<StateInterval> Intervals = new();
+}
+
+public sealed class ContextSwitchRow
+{
+    public double Time;
+    public string From = "";
+    public string To = "";
+    public TraceActor FromActor;
+    public TraceActor ToActor;
+    public int Cpu;
+}
+
+public sealed class DemoTrace
+{
+    public double Start;
+    public double End;
+    public string Name = "";
+    public int CoreCount = 1;
+    /// <summary>Seconds per timestamp tick (1 / header frequency).</summary>
+    public double TickSeconds = 1e-6;
+    public List<TraceActor> Actors = new();
+    public List<TraceEventLabel> Events = new();
+    public List<TraceLogEntry> Log = new();
+    public List<StateTrack> States = new();
+    public List<ContextSwitchRow> ContextSwitches = new();
+}
+
+/// <summary>
+/// Where a Trace View selection came from. Official Tracealyzer only syncs
+/// data-event selections back to the Event Log; fragment/actor selections
+/// (including context switches) have no backing log event there.
+/// </summary>
+public enum TraceSelectionSource
+{
+    None,
+    Event,
+    Fragment,
+    Actor,
+    ContextSwitch,
+}
+
+public sealed class TraceSelectionEventArgs : EventArgs
+{
+    public TraceActor Actor;
+    public double Time;
+    public TraceFragment Fragment;
+    public TraceEventLabel Label;
+    public TraceSelectionSource Source = TraceSelectionSource.None;
+    /// <summary>CPU Load Graph slice range when the selection is a slice.</summary>
+    public double? SliceStart;
+    public double? SliceEnd;
+    public double SliceUsageSeconds;
+}
+
+public static class TraceFormat
+{
+    public static string Clock(double seconds)
+    {
+        double total = seconds;
+        if (total < 0)
+        {
+            return "-" + Clock(-total);
+        }
+        int minutes = (int)(total / 60.0);
+        double rest = total - minutes * 60.0;
+        int whole = (int)rest;
+        int millis = (int)((rest - whole) * 1000.0);
+        int micros = (int)Math.Round((((rest - whole) * 1000.0) - millis) * 1000.0);
+        if (micros >= 1000)
+        {
+            micros -= 1000;
+            millis++;
+        }
+        if (millis >= 1000)
+        {
+            millis -= 1000;
+            whole++;
+        }
+        return $"{minutes}:{whole:00}.{millis:000}.{micros:000}";
+    }
+
+    public static string Span(double seconds)
+    {
+        if (seconds >= 1) return $"{seconds:0.###} s";
+        if (seconds >= 0.001) return $"{seconds * 1000:0.###} ms";
+        return $"{seconds * 1_000_000:0} us";
+    }
+
+    public static string Duration(double seconds)
+    {
+        if (seconds >= 0.001) return $"{seconds * 1000:0.###} ms";
+        return $"{seconds * 1_000_000:0} us";
+    }
+
+    /// <summary>
+    /// Precise measurement duration (ns/us/ms/s) for the Measure tool and
+    /// interval band; unlike Duration it never rounds sub-microsecond values
+    /// to zero.
+    /// </summary>
+    public static string MeasureDuration(double seconds)
+    {
+        double value = Math.Abs(seconds);
+        string sign = seconds < 0 ? "-" : "";
+        if (value < 1e-6)
+        {
+            return sign + (value * 1e9).ToString("0.###",
+                System.Globalization.CultureInfo.InvariantCulture) + " ns";
+        }
+        if (value < 1e-3)
+        {
+            return sign + (value * 1e6).ToString("0.###",
+                System.Globalization.CultureInfo.InvariantCulture) + " us";
+        }
+        if (value < 1)
+        {
+            return sign + (value * 1e3).ToString("0.###",
+                System.Globalization.CultureInfo.InvariantCulture) + " ms";
+        }
+        if (value < 60)
+        {
+            return sign + value.ToString("0.###",
+                System.Globalization.CultureInfo.InvariantCulture) + " s";
+        }
+        int minutes = (int)(value / 60);
+        double rest = value - minutes * 60;
+        return sign + minutes + ":" + rest.ToString("00.###",
+            System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Parses the clock formats used by the app/Measure editor:
+    /// "m:ss.fff.uuu", "ss.fff.uuu", or plain fractional seconds.
+    /// </summary>
+    public static bool TryParseClock(string text, out double seconds)
+    {
+        seconds = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        text = text.Trim();
+        double sign = 1;
+        if (text.StartsWith("-", StringComparison.Ordinal))
+        {
+            sign = -1;
+            text = text.Substring(1).Trim();
+        }
+
+        double minutes = 0;
+        if (text.IndexOf(':') >= 0)
+        {
+            string[] clock = text.Split(':');
+            if (clock.Length != 2 ||
+                !double.TryParse(clock[0],
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out minutes))
+            {
+                return false;
+            }
+            text = clock[1].Trim();
+        }
+
+        string[] parts = text.Split('.');
+        if (parts.Length > 3) return false;
+        if (!double.TryParse(parts[0],
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out double whole))
+        {
+            return false;
+        }
+        double millis = 0;
+        double micros = 0;
+        if (parts.Length >= 2 && !double.TryParse(parts[1],
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out millis))
+        {
+            return false;
+        }
+        if (parts.Length >= 3 && !double.TryParse(parts[2],
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out micros))
+        {
+            return false;
+        }
+        if (parts.Length == 1)
+        {
+            // Plain seconds already parsed; dots absent.
+            seconds = sign * (minutes * 60 + whole);
+            return true;
+        }
+        if (parts.Length == 2)
+        {
+            // "4.042" is a decimal fraction of a second.
+            seconds = sign * (minutes * 60 + whole + millis / Math.Pow(10,
+                parts[1].Trim().Length));
+            return true;
+        }
+        // "4.042.816" = seconds + milliseconds + microseconds.
+        seconds = sign * (minutes * 60 + whole + millis / 1000.0 +
+            micros / 1_000_000.0);
+        return true;
+    }
+}

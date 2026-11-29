@@ -1,0 +1,49 @@
+# ZTrace Studio
+
+ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析工具，运行于 Windows 桌面。
+
+## 功能
+
+- **多种数据来源**：flat `.psf`、`.psfs` snapshot、原始 RAM dump（`.bin`），以及通过 OpenOCD RTT 的实时采集；支持保存与录制为 `.psf`。
+- **实时采集**：自动启动 OpenOCD、RTT stop/start 同步、断线/目标复位后自动重连、滚动解析与录制。
+- **Trace View**：竖向/横向布局、Gantt/Flat 模式、缩放、平移、Fit/Follow、playhead、可见窗口时间标签、时间区间选择与 Measure、多选与右键菜单。
+- **显示设置**：Display Size（Minimum/Small/Medium/Large）、Small Fragment Markers、Event Hotspots、Hide Inactive Actors（Always/Never/Auto）。
+- **事件视图**：事件标签、Event Log、事件类型与 Actor 过滤，日志与画布双向选择联动。
+- **选择详情**：实例指标（Execution/Response/Fragmentation/CPU Usage、Separation/Period）、上一/下一实例导航、区间用量。
+- **Actor Overview**：Actor 选择器、实例表、Instance Details、Performed Events。
+- **CPU Load Graphs**：按时间窗口切片、分辨率切换、堆叠柱、tooltip、选择、缩放与 Trace View 视口同步。
+- **界面布局**：可停靠面板、面板显隐、布局保存/恢复、窗口位置记忆。
+- **命令行**：`--live` 实时连接、`--horizontal` 横向启动、`--open <file>` 启动时打开 trace。
+
+## 构建
+
+```bash
+dotnet build ZTraceStudio.sln
+```
+
+产物：
+
+```
+src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe
+```
+
+## 运行
+
+```bash
+src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe
+src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe --open trace.psf
+src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe --live --horizontal
+```
+
+## 目录
+
+```
+src/ZTraceStudio/
+  Controls/        Trace View、CPU Load 等自绘控件
+  Dock/            DockPanelSuite 面板与布局持久化
+  Live/            OpenOCD RTT 启动器与实时会话
+  Model/           trace 模型与过滤/显示设置
+  Psf/             PSF / snapshot reader 与投影
+  Theme/           自绘图标
+tools/             开发辅助工具（PSF 探针、截图、恢复测试）
+```

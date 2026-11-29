@@ -1,0 +1,1513 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using WeifenLuo.WinFormsUI.Docking;
+using ZTraceStudio.Controls;
+using ZTraceStudio.Demo;
+using ZTraceStudio.Dock;
+using ZTraceStudio.Live;
+using ZTraceStudio.Model;
+using ZTraceStudio.Psf;
+using ZTraceStudio.Theme;
+
+namespace ZTraceStudio;
+
+public sealed class MainForm : Form
+{
+    private readonly DockPanel _dock = new();
+    private readonly TraceViewDocument _traceDoc = new();
+    private readonly CpuLoadDocument _cpuDoc = new();
+    private readonly EventLogPanel _eventLog = new();
+    private readonly SelectionDetailsPanel _selection = new();
+    private readonly ActorInformationPanel _actorInfo = new();
+    private readonly FilterPanel _filter = new();
+    private readonly ToolStripStatusLabel _status = new();
+    private readonly ToolStripComboBox _windowCombo = new();
+    private readonly ToolStripComboBox _orientationCombo = new();
+    private readonly ToolStripComboBox _modeCombo = new();
+    private readonly ToolStripButton _followButton = new();
+    private readonly ToolStripButton _dynamicLegendButton = new();
+    private ToolStripDropDownButton _actorsButton;
+    private ToolStripButton _connectButton;
+    private ToolStripButton _disconnectButton;
+    private ToolStripButton _recordButton;
+    private RttLiveSession _live;
+    private Process _openOcd;
+    private byte[] _rawTraceBytes;
+    private bool _traceIsLive;
+    private bool _liveViewInitialized;
+    private LiveTraceUpdate _pendingLiveUpdate;
+    private bool _liveUpdateQueued;
+    private readonly System.Windows.Forms.Timer _openOcdWatchdog = new()
+    {
+        Interval = 5000,
+    };
+    private bool _restartingOpenOcd;
+    private ToolStripMenuItem _verticalItem;
+    private ToolStripMenuItem _horizontalItem;
+    private ToolStripMenuItem _ganttItem;
+    private ToolStripMenuItem _flatItem;
+    private ToolStripMenuItem _hideAlwaysItem;
+    private ToolStripMenuItem _hideNeverItem;
+    private ToolStripMenuItem _hideAutoItem;
+    private ToolStripMenuItem[] _displaySizeItems;
+    private ToolStripMenuItem _ganttDisplayItem;
+    private ToolStripMenuItem _compactDisplayItem;
+    private ToolStripMenuItem _mergedDisplayItem;
+    private ToolStripMenuItem _hotspotsItem;
+    private ToolStripMenuItem _smallMarkersItem;
+    private MeasureToolForm _measureTool;
+    private readonly ZTraceLayoutSettings _layoutSettings = LayoutStore.LoadSettings();
+    private ToolStripMenuItem _rememberLayoutItem;
+    private ToolStripMenuItem _lockLayoutItem;
+    private ToolStripMenuItem _layoutsMenu;
+    private DemoTrace _trace;
+    private bool _syncing;
+
+    public MainForm()
+    {
+        Text = "ZTrace Studio";
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(1540, 920);
+        MinimumSize = new Size(1120, 680);
+        Font = new Font("Segoe UI", 9f);
+        BackColor = Color.FromArgb(0xEE, 0xF2, 0xF6);
+
+        _trace = DemoTraceFactory.Create();
+
+        // One filter state shared by the Filter panel, the canvas and the
+        // Event Log; the Filter panel owns the instance.
+        _traceDoc.Viewer.Filter = _filter.Filter;
+        _eventLog.Filter = _filter.Filter;
+
+        MainMenuStrip = BuildMenu();
+        Controls.Add(BuildToolBar());
+        Controls.Add(BuildStatusBar());
+        Controls.Add(_dock);
+        Controls.Add(MainMenuStrip);
+
+        BuildDock();
+        _dock.AllowEndUserDocking = !_layoutSettings.LockLayout;
+        WireEvents();
+        LoadTrace();
+
+        Shown += (_, _) =>
+        {
+            RestoreWindowBounds();
+            SyncWindowCombo();
+            ApplyRememberedLayout();
+        };
+        _openOcdWatchdog.Tick += async (_, _) => await CheckOpenOcdAsync();
+        FormClosing += (_, _) => SaveLayoutState();
+        FormClosed += (_, _) => DisconnectLive();
+    }
+
+    private MenuStrip BuildMenu()
+    {
+        var menu = new MenuStrip
+        {
+            BackColor = Color.FromArgb(0xF7, 0xF8, 0xFA),
+            Padding = new Padding(4, 2, 0, 2),
+        };
+
+        var file = new ToolStripMenuItem("File");
+        file.DropDownItems.Add(new ToolStripMenuItem("Open Trace...", null,
+            (_, _) => OpenTraceDialog(), Keys.Control | Keys.O));
+        file.DropDownItems.Add(new ToolStripMenuItem("Save Trace As...", null,
+            (_, _) => SaveTraceAs()));
+        file.DropDownItems.Add(new ToolStripSeparator());
+        file.DropDownItems.Add(new ToolStripMenuItem("Exit", null,
+            (_, _) => Close()));
+
+        var view = new ToolStripMenuItem("View");
+        _verticalItem = new ToolStripMenuItem("Vertical View", null,
+            (_, _) => SetOrientation(true));
+        _horizontalItem = new ToolStripMenuItem("Horizontal View", null,
+            (_, _) => SetOrientation(false));
+        _ganttItem = new ToolStripMenuItem("Gantt", null,
+            (_, _) => SetMode(TraceViewMode.Gantt));
+        _flatItem = new ToolStripMenuItem("Flat", null,
+            (_, _) => SetMode(TraceViewMode.Flat));
+        view.DropDownItems.Add(_verticalItem);
+        view.DropDownItems.Add(_horizontalItem);
+        view.DropDownItems.Add(new ToolStripSeparator());
+        view.DropDownItems.Add(_ganttItem);
+        view.DropDownItems.Add(_flatItem);
+        view.DropDownItems.Add(new ToolStripSeparator());
+
+        // Official View > Display Size / Display Mode.
+        var displaySize = new ToolStripMenuItem("Display Size");
+        string[] sizeNames = { "Minimum", "Small", "Medium", "Large" };
+        _displaySizeItems = new ToolStripMenuItem[sizeNames.Length];
+        for (int i = 0; i < sizeNames.Length; i++)
+        {
+            var size = (TraceDisplaySize)i;
+            var item = new ToolStripMenuItem(sizeNames[i], null,
+                (_, _) => SetDisplaySize(size));
+            _displaySizeItems[i] = item;
+            displaySize.DropDownItems.Add(item);
+        }
+        view.DropDownItems.Add(displaySize);
+
+        var displayMode = new ToolStripMenuItem("Display Mode");
+        _ganttDisplayItem = new ToolStripMenuItem("Gantt", null,
+            (_, _) => SetFieldDisplayMode(TraceFieldDisplayMode.Gantt));
+        _compactDisplayItem = new ToolStripMenuItem("Compact", null,
+            (_, _) => SetFieldDisplayMode(TraceFieldDisplayMode.Compact));
+        _compactDisplayItem.ToolTipText =
+            "Draw with as few sections as possible";
+        _mergedDisplayItem = new ToolStripMenuItem("Merged")
+        {
+            Enabled = false,
+            ToolTipText = "Merged is not supported for single-actor fields",
+        };
+        displayMode.DropDownItems.Add(_ganttDisplayItem);
+        displayMode.DropDownItems.Add(_compactDisplayItem);
+        displayMode.DropDownItems.Add(_mergedDisplayItem);
+        view.DropDownItems.Add(displayMode);
+
+        _hotspotsItem = new ToolStripMenuItem("Event Hotspots")
+        {
+            Checked = true,
+            CheckOnClick = true,
+            ShortcutKeys = Keys.Control | Keys.D,
+        };
+        _hotspotsItem.Click += (_, _) =>
+        {
+            _traceDoc.Viewer.ShowEventHotspots = _hotspotsItem.Checked;
+            SyncDisplayMenus();
+        };
+        view.DropDownItems.Add(_hotspotsItem);
+
+        _smallMarkersItem = new ToolStripMenuItem("Small Fragment Markers")
+        {
+            CheckOnClick = true,
+            ShortcutKeys = Keys.Control | Keys.L,
+        };
+        _smallMarkersItem.Click += (_, _) =>
+        {
+            _traceDoc.Viewer.ShowSmallFragmentMarkers =
+                _smallMarkersItem.Checked;
+            SyncDisplayMenus();
+        };
+        view.DropDownItems.Add(_smallMarkersItem);
+        view.DropDownItems.Add(new ToolStripSeparator());
+        // Official View > Measure opens the modeless "Set Selected Interval".
+        view.DropDownItems.Add(new ToolStripMenuItem("Measure", null,
+            (_, _) => ShowMeasureTool()));
+        // Esc itself is handled by TraceViewerBox.ProcessCmdKey (the
+        // ToolStripMenuItem shortcut API rejects a bare Escape).
+        view.DropDownItems.Add(new ToolStripMenuItem(
+            "Clear Selection", null,
+            (_, _) => _traceDoc.Viewer.ClearSelection()));
+        view.DropDownItems.Add(new ToolStripSeparator());
+        _dynamicLegendButton.Checked = true;
+        var legendItem = new ToolStripMenuItem("Show Dynamic Legend");
+        legendItem.Checked = true;
+        legendItem.Click += (_, _) =>
+        {
+            legendItem.Checked = !legendItem.Checked;
+            _dynamicLegendButton.Checked = legendItem.Checked;
+        };
+        view.DropDownItems.Add(legendItem);
+        // Official View menu group "Empty Columns" (jb), order
+        // Always / Never / Auto. Default Never (jf.r).
+        var emptyColumns = new ToolStripMenuItem("Empty Columns");
+        _hideAlwaysItem = new ToolStripMenuItem(
+            "Always Hide Inactive Actors", null,
+            (_, _) => SetHideInactiveMode(HideInactiveMode.Always));
+        _hideNeverItem = new ToolStripMenuItem(
+            "Never Hide Inactive Actors", null,
+            (_, _) => SetHideInactiveMode(HideInactiveMode.Never));
+        _hideAutoItem = new ToolStripMenuItem(
+            "Auto Hide Inactive Actors", null,
+            (_, _) => SetHideInactiveMode(HideInactiveMode.Auto));
+        emptyColumns.DropDownItems.Add(_hideAlwaysItem);
+        emptyColumns.DropDownItems.Add(_hideNeverItem);
+        emptyColumns.DropDownItems.Add(_hideAutoItem);
+        view.DropDownItems.Add(emptyColumns);
+        view.DropDownItems.Add(new ToolStripSeparator());
+        var syncOnClick = new ToolStripMenuItem("Sync on Click")
+        {
+            Checked = true,
+            CheckOnClick = true,
+            ToolTipText = "Clicking an Event Log item selects and highlights " +
+                          "it in the Trace View",
+        };
+        syncOnClick.Click += (_, _) =>
+            _eventLog.SyncOnClick = syncOnClick.Checked;
+        view.DropDownItems.Add(syncOnClick);
+        view.DropDownItems.Add(new ToolStripMenuItem("Set View Area to Current",
+            null, (_, _) => SetViewAreaToLogTop()));
+        view.DropDownItems.Add(new ToolStripMenuItem("Get View Area from Current",
+            null, (_, _) => GetViewAreaFromTrace()));
+
+        // Official View > Tool Windows (first group).
+        var toolWindows = new ToolStripMenuItem("Tool Windows");
+        var showSelection = new ToolStripMenuItem("Show Selection Details",
+            null, (_, _) => ShowPanel(_selection));
+        var showFilter = new ToolStripMenuItem("Show Filter", null,
+            (_, _) => ShowPanel(_filter));
+        var showActor = new ToolStripMenuItem("Show Actor Overview", null,
+            (_, _) => ShowPanel(_actorInfo));
+        toolWindows.DropDownItems.Add(showSelection);
+        toolWindows.DropDownItems.Add(showFilter);
+        toolWindows.DropDownItems.Add(showActor);
+        toolWindows.DropDownOpening += (_, _) =>
+        {
+            showSelection.Checked = _selection.Visible;
+            showFilter.Checked = _filter.Visible;
+            showActor.Checked = _actorInfo.Visible;
+        };
+        view.DropDownItems.Insert(0, toolWindows);
+
+        var layout = new ToolStripMenuItem("Layout");
+        layout.DropDownItems.Add(new ToolStripMenuItem(
+            "Reset to Default Layout", null, (_, _) =>
+            {
+                ApplyDefaultLayout();
+                _status.Text = "Default layout applied";
+            }));
+        _rememberLayoutItem = new ToolStripMenuItem("Remember Layout")
+        {
+            Checked = _layoutSettings.RememberLayout,
+            CheckOnClick = true,
+            ToolTipText = "If checked the layout will be saved when " +
+                          "closing and loaded when starting",
+        };
+        _rememberLayoutItem.Click += (_, _) =>
+        {
+            _layoutSettings.RememberLayout = _rememberLayoutItem.Checked;
+            if (_rememberLayoutItem.Checked)
+            {
+                LayoutStore.SaveAutosave(_dock);
+            }
+            LayoutStore.SaveSettings(_layoutSettings);
+        };
+        layout.DropDownItems.Add(_rememberLayoutItem);
+        _lockLayoutItem = new ToolStripMenuItem("Lock Layout")
+        {
+            Checked = _layoutSettings.LockLayout,
+            CheckOnClick = true,
+            ToolTipText = "If checked, the user cannot change the layout " +
+                          "with drag/drop",
+        };
+        _lockLayoutItem.Click += (_, _) =>
+        {
+            _dock.AllowEndUserDocking = !_lockLayoutItem.Checked;
+            _layoutSettings.LockLayout = _lockLayoutItem.Checked;
+            LayoutStore.SaveSettings(_layoutSettings);
+        };
+        layout.DropDownItems.Add(_lockLayoutItem);
+        layout.DropDownItems.Add(new ToolStripSeparator());
+        _layoutsMenu = new ToolStripMenuItem("Layouts");
+        _layoutsMenu.DropDownOpening += (_, _) => RebuildLayoutsMenu();
+        layout.DropDownItems.Add(_layoutsMenu);
+        layout.DropDownItems.Add(new ToolStripMenuItem(
+            "Save New Layout...", null, (_, _) => SaveNewLayout()));
+
+        var views = new ToolStripMenuItem("Views");
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Trace View, Vertical", null, (_, _) =>
+            {
+                ShowPanel(_traceDoc);
+                SetOrientation(true);
+            }));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Trace View, Horizontal", null, (_, _) =>
+            {
+                ShowPanel(_traceDoc);
+                SetOrientation(false);
+            }));
+        views.DropDownItems.Add(new ToolStripSeparator());
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "CPU Load Graphs", null, (_, _) => ShowPanel(_cpuDoc)));
+        views.DropDownItems.Add(new ToolStripSeparator());
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Event Log", null, (_, _) => ShowPanel(_eventLog)));
+        views.DropDownItems.Add(new ToolStripSeparator());
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Selection Details", null, (_, _) => ShowPanel(_selection)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Filter", null, (_, _) => ShowPanel(_filter)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Actor Overview", null, (_, _) => ShowPanel(_actorInfo)));
+
+        var trace = new ToolStripMenuItem("Trace");
+        trace.DropDownItems.Add(new ToolStripMenuItem("Zoom In", null,
+            (_, _) => ZoomIn(), Keys.Control | Keys.Oemplus));
+        trace.DropDownItems.Add(new ToolStripMenuItem("Zoom Out", null,
+            (_, _) => ZoomOut(), Keys.Control | Keys.OemMinus));
+        trace.DropDownItems.Add(new ToolStripMenuItem("Fit Trace", null,
+            (_, _) => FitTrace()));
+        trace.DropDownItems.Add(new ToolStripSeparator());
+        trace.DropDownItems.Add(new ToolStripMenuItem("Connect Live RTT...", null,
+            (_, _) => ConnectLiveAsync()));
+        trace.DropDownItems.Add(new ToolStripMenuItem("Disconnect Live", null,
+            (_, _) => DisconnectLive()));
+        trace.DropDownItems.Add(new ToolStripMenuItem("Start/Stop Recording", null,
+            (_, _) => ToggleRecording()));
+
+        var help = new ToolStripMenuItem("Help");
+        help.DropDownItems.Add(new ToolStripMenuItem("About ZTrace Studio", null,
+            (_, _) => MessageBox.Show(this,
+                "ZTrace Studio\nInternal Tracealyzer-compatible trace viewer\n" +
+                "WinForms / DockPanelSuite / GDI+",
+                "About", MessageBoxButtons.OK, MessageBoxIcon.Information)));
+
+        menu.Items.Add(file);
+        menu.Items.Add(view);
+        menu.Items.Add(layout);
+        menu.Items.Add(views);
+        menu.Items.Add(trace);
+        menu.Items.Add(new ToolStripMenuItem("Tools"));
+        menu.Items.Add(help);
+        return menu;
+    }
+
+    private ToolStrip BuildToolBar()
+    {
+        var tools = new ToolStrip
+        {
+            GripStyle = ToolStripGripStyle.Hidden,
+            BackColor = Color.FromArgb(0xF7, 0xF8, 0xFA),
+            Padding = new Padding(6, 3, 6, 3),
+            ImageScalingSize = new Size(16, 16),
+        };
+
+        var open = new ToolStripButton("Open", IconFactory.Create(IconFactory.Kind.Open))
+        {
+            DisplayStyle = ToolStripItemDisplayStyle.ImageAndText,
+            ToolTipText = "Open a trace",
+        };
+        open.Click += (_, _) => OpenTraceDialog();
+
+        _connectButton = new ToolStripButton("Connect",
+            IconFactory.Create(IconFactory.Kind.Connect))
+        {
+            DisplayStyle = ToolStripItemDisplayStyle.ImageAndText,
+            ToolTipText = "Start OpenOCD RTT and read the Percepio stream",
+        };
+        _connectButton.Click += (_, _) => ConnectLiveAsync();
+
+        _disconnectButton = new ToolStripButton("Disconnect")
+        {
+            Enabled = false,
+        };
+        _disconnectButton.Click += (_, _) => DisconnectLive();
+
+        _recordButton = new ToolStripButton("Record",
+            IconFactory.Create(IconFactory.Kind.Record))
+        {
+            DisplayStyle = ToolStripItemDisplayStyle.ImageAndText,
+            ToolTipText = "Record the live RTT stream to a .psf file",
+        };
+        _recordButton.Click += (_, _) => ToggleRecording();
+
+        var zoomOut = new ToolStripButton(null, IconFactory.Create(IconFactory.Kind.ZoomOut))
+        {
+            ToolTipText = "Zoom out (Ctrl+-)",
+        };
+        zoomOut.Click += (_, _) => ZoomOut();
+
+        var zoomIn = new ToolStripButton(null, IconFactory.Create(IconFactory.Kind.ZoomIn))
+        {
+            ToolTipText = "Zoom in (Ctrl++)",
+        };
+        zoomIn.Click += (_, _) => ZoomIn();
+
+        var fit = new ToolStripButton("Fit", IconFactory.Create(IconFactory.Kind.Fit))
+        {
+            DisplayStyle = ToolStripItemDisplayStyle.ImageAndText,
+            ToolTipText = "Fit the whole trace",
+        };
+        fit.Click += (_, _) => FitTrace();
+
+        // Official Zoom Preset is an editable DropDown with 100 us / 1 ms /
+        // 10 ms / 100 ms / 1 s defaults; values can be typed too.
+        _windowCombo.DropDownStyle = ComboBoxStyle.DropDown;
+        _windowCombo.Width = 92;
+        _windowCombo.ToolTipText = "Zoom Preset";
+        // Official default entries are tick counts with dot separators;
+        // applying them converts through the trace's TickSeconds. The edit
+        // text is refreshed to the formatted actual duration.
+        _windowCombo.Items.AddRange(new object[]
+        {
+            "100", "1.000", "10.000", "100.000", "1.000.000",
+        });
+        _windowCombo.SelectedIndex = 0;
+        _windowCombo.SelectedIndexChanged += (_, _) => ApplyWindowPreset();
+        _windowCombo.ComboBox.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            ApplyWindowPreset();
+            e.SuppressKeyPress = true;
+        };
+
+        _orientationCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+        _orientationCombo.Width = 100;
+        _orientationCombo.Items.AddRange(new object[] { "Vertical", "Horizontal" });
+        _orientationCombo.SelectedIndex = 0;
+        _orientationCombo.SelectedIndexChanged += (_, _) =>
+            SetOrientation(_orientationCombo.SelectedIndex == 0);
+
+        _modeCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+        _modeCombo.Width = 80;
+        _modeCombo.Items.AddRange(new object[] { "Gantt", "Flat" });
+        _modeCombo.SelectedIndex = 0;
+        _modeCombo.SelectedIndexChanged += (_, _) =>
+            SetMode(_modeCombo.SelectedIndex == 0 ? TraceViewMode.Gantt : TraceViewMode.Flat);
+
+        _followButton.CheckOnClick = true;
+        _followButton.Checked = true;
+        _followButton.Text = "Follow";
+        _followButton.CheckedChanged += (_, _) =>
+        {
+            if (_syncing) return;
+            _traceDoc.Viewer.Follow = _followButton.Checked;
+        };
+
+        _dynamicLegendButton.CheckOnClick = true;
+        _dynamicLegendButton.Checked = true;
+        _dynamicLegendButton.Text = "Legend";
+        _dynamicLegendButton.CheckedChanged += (_, _) =>
+        {
+            _traceDoc.Viewer.Invalidate();
+        };
+
+        tools.Items.Add(open);
+        tools.Items.Add(_connectButton);
+        tools.Items.Add(_disconnectButton);
+        tools.Items.Add(_recordButton);
+        tools.Items.Add(new ToolStripSeparator());
+        tools.Items.Add(zoomOut);
+        tools.Items.Add(zoomIn);
+        tools.Items.Add(fit);
+        var measure = new ToolStripButton("Measure");
+        measure.Click += (_, _) => ShowMeasureTool();
+        tools.Items.Add(measure);
+        tools.Items.Add(new ToolStripSeparator());
+        tools.Items.Add(new ToolStripLabel("Window"));
+        tools.Items.Add(_windowCombo);
+        tools.Items.Add(new ToolStripSeparator());
+        tools.Items.Add(_followButton);
+        tools.Items.Add(_dynamicLegendButton);
+
+        _actorsButton = new ToolStripDropDownButton("Actors");
+        _actorsButton.DropDownOpening += (_, _) => RebuildActorMenu();
+        tools.Items.Add(_actorsButton);
+        tools.Items.Add(new ToolStripSeparator());
+        tools.Items.Add(new ToolStripLabel("View"));
+        tools.Items.Add(_modeCombo);
+        tools.Items.Add(new ToolStripLabel("Orient"));
+        tools.Items.Add(_orientationCombo);
+        tools.Items.Add(new ToolStripSeparator());
+        var find = new ToolStripButton(null, IconFactory.Create(IconFactory.Kind.Find))
+        {
+            ToolTipText = "Find",
+        };
+        find.Click += (_, _) => NotYet("Finder");
+        tools.Items.Add(find);
+        return tools;
+    }
+
+    private StatusStrip BuildStatusBar()
+    {
+        var status = new StatusStrip
+        {
+            BackColor = Color.FromArgb(0xF7, 0xF8, 0xFA),
+            SizingGrip = false,
+        };
+        _status.Spring = true;
+        _status.TextAlign = ContentAlignment.MiddleLeft;
+        _status.Text = "Ready";
+        status.Items.Add(_status);
+        status.Items.Add(new ToolStripStatusLabel(
+            "Left-drag: select interval   Middle-drag: pan   Ctrl+Wheel: zoom"));
+        return status;
+    }
+
+    private void BuildDock()
+    {
+        _dock.Dock = DockStyle.Fill;
+        _dock.DocumentStyle = DocumentStyle.DockingWindow;
+        _dock.Theme = new VS2015LightTheme();
+        _dock.DockRightPortion = 0.26;
+        _dock.DockBottomPortion = 0.27;
+        _traceDoc.Viewer.Dock = DockStyle.Fill;
+        ApplyDefaultLayout();
+    }
+
+    /// <summary>
+    /// Hard-coded default composition (simplified official default: Trace
+    /// View document, Event Log bottom, CPU Load and the tool windows right).
+    /// </summary>
+    private void ApplyDefaultLayout()
+    {
+        _dock.SuspendLayout();
+        try
+        {
+            HideAllPanels();
+            _traceDoc.Show(_dock, DockState.Document);
+            _eventLog.Show(_dock, DockState.DockBottom);
+            _cpuDoc.Show(_dock, DockState.DockRight);
+            _selection.Show(_cpuDoc.Pane, DockAlignment.Bottom, 0.60);
+            _actorInfo.Show(_selection.Pane, _selection);
+            _filter.Show(_selection.Pane, _selection);
+            _selection.Pane.ActiveContent = _selection;
+        }
+        finally
+        {
+            _dock.ResumeLayout(true);
+        }
+    }
+
+    private void HideAllPanels()
+    {
+        _traceDoc.Hide();
+        _cpuDoc.Hide();
+        _eventLog.Hide();
+        _selection.Hide();
+        _actorInfo.Hide();
+        _filter.Hide();
+    }
+
+    private DockContent[] AllPanels() => new DockContent[]
+    {
+        _traceDoc, _cpuDoc, _eventLog, _selection, _actorInfo, _filter,
+    };
+
+    private void ShowPanel(DockContent panel)
+    {
+        if (panel == null) return;
+        if (panel.Visible)
+        {
+            panel.Activate();
+            return;
+        }
+        DockState state = panel == _traceDoc ? DockState.Document
+            : panel == _eventLog ? DockState.DockBottom
+            : DockState.DockRight;
+        panel.Show(_dock, state);
+    }
+
+    private IDockContent ResolveContent(string persistString)
+    {
+        switch (persistString)
+        {
+            case "TraceView": return _traceDoc;
+            case "CPU": return _cpuDoc;
+            case "EventLog": return _eventLog;
+            case "SelectionDetails": return _selection;
+            case "FilterTool": return _filter;
+            case "ActorInformation": return _actorInfo;
+            default: return null;
+        }
+    }
+
+    private void ApplyRememberedLayout()
+    {
+        if (!_layoutSettings.RememberLayout) return;
+        HideAllPanels();
+        if (!LayoutStore.LoadAutosave(_dock, ResolveContent))
+        {
+            ApplyDefaultLayout();
+            _status.Text = "No remembered layout; using default layout";
+        }
+    }
+
+    private void RestoreWindowBounds()
+    {
+        if (_layoutSettings.Width > 0 && _layoutSettings.Height > 0 &&
+            _layoutSettings.X != int.MinValue)
+        {
+            var bounds = new Rectangle(_layoutSettings.X, _layoutSettings.Y,
+                _layoutSettings.Width, _layoutSettings.Height);
+            bool visible = Screen.AllScreens.Any(screen =>
+                screen.WorkingArea.IntersectsWith(bounds));
+            if (visible)
+            {
+                StartPosition = FormStartPosition.Manual;
+                Bounds = bounds;
+            }
+        }
+        if (_layoutSettings.Maximized)
+        {
+            WindowState = FormWindowState.Maximized;
+        }
+    }
+
+    private void SaveLayoutState()
+    {
+        if (_layoutSettings.RememberLayout)
+        {
+            LayoutStore.SaveAutosave(_dock);
+        }
+        Rectangle bounds = WindowState == FormWindowState.Normal
+            ? Bounds
+            : RestoreBounds;
+        _layoutSettings.X = bounds.X;
+        _layoutSettings.Y = bounds.Y;
+        _layoutSettings.Width = bounds.Width;
+        _layoutSettings.Height = bounds.Height;
+        _layoutSettings.Maximized =
+            WindowState == FormWindowState.Maximized;
+        _layoutSettings.LockLayout = _lockLayoutItem?.Checked ?? false;
+        _layoutSettings.RememberLayout =
+            _rememberLayoutItem?.Checked ?? _layoutSettings.RememberLayout;
+        LayoutStore.SaveSettings(_layoutSettings);
+    }
+
+    private void WireEvents()
+    {
+        _cpuDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _cpuDoc.Panel.SelectionChanged += (_, e) =>
+            _traceDoc.Viewer.SelectSelection(e);
+        _traceDoc.Viewer.SelectionChanged += (_, e) =>
+        {
+            _selection.UpdateSelection(e, _trace);
+            _actorInfo.UpdateSelection(e, _trace);
+            _status.Text = e == null
+                ? "Ready"
+                : $"{e.Actor.Name}  ·  {TraceFormat.Clock(e.Time)}" +
+                  (e.Fragment == null ? "" :
+                      $"  ·  {TraceFormat.Duration(e.Fragment.End - e.Fragment.Start)}");
+            // Official ct(m8<m7>) only syncs data-event selections
+            // (Application.decompiled.cs:282021); fragment/actor/context
+            // selections leave the Event Log row untouched.
+            if (e != null && e.Source == TraceSelectionSource.Event &&
+                _eventLog.SyncOnClick)
+            {
+                _eventLog.SelectEventRow(e.Label);
+            }
+        };
+        _selection.InstanceRequested += (_, instance) =>
+            _traceDoc.Viewer.SelectInstance(instance);
+        _selection.NodeActivated += (_, tag) =>
+        {
+            switch (tag)
+            {
+                case double time:
+                    _traceDoc.Viewer.GoToTime(time);
+                    break;
+                case TraceInstance instance:
+                    _traceDoc.Viewer.SelectInstance(instance);
+                    break;
+                case TraceEventLabel label:
+                    _traceDoc.Viewer.SelectEvent(label);
+                    break;
+            }
+        };
+        _actorInfo.NavigateRequested += (_, e) =>
+        {
+            if (e.Actor == null) return;
+            if (e.Fragment != null)
+            {
+                _traceDoc.Viewer.SelectFragment(e.Fragment, e.Time);
+            }
+            else
+            {
+                _traceDoc.Viewer.SelectActorAt(e.Actor, e.Time);
+            }
+        };
+        _actorInfo.EventActivated += (_, entry) =>
+        {
+            TraceEventLabel label = null;
+            if (entry.SourceId != 0)
+            {
+                label = _trace.Events.FirstOrDefault(ev =>
+                    ev.SourceId == entry.SourceId);
+            }
+            label ??= new TraceEventLabel
+            {
+                Time = entry.Time,
+                Actor = entry.Actor,
+                Text = entry.Text,
+                Kind = entry.Kind,
+                SourceId = entry.SourceId,
+            };
+            _traceDoc.Viewer.SelectEvent(label);
+        };
+        _traceDoc.Viewer.ViewChanged += (_, _) => SyncWindowCombo();
+        _traceDoc.Viewer.ViewOptionsChanged += (_, _) =>
+        {
+            SyncHideInactiveMenu();
+            SyncDisplayMenus();
+        };
+        _traceDoc.Viewer.VisibilityChanged += (_, _) =>
+        {
+            UpdateActorVisibility();
+            _eventLog.RefreshView();
+        };
+        _eventLog.EventActivated += (_, ev) => _traceDoc.Viewer.SelectEvent(ev);
+        _eventLog.ContextSwitchActivated += (_, cs) =>
+            _traceDoc.Viewer.SelectContextSwitch(cs);
+        _filter.FilterChanged += (_, _) =>
+        {
+            UpdateActorVisibility();
+            _eventLog.RefreshView();
+        };
+        SyncHideInactiveMenu();
+        SyncDisplayMenus();
+    }
+
+    private void LoadTrace()
+    {
+        string[] candidates =
+        {
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                "assets", "demo_zephyr.psf"),
+            "D:/tracealyzer_analysis/extracted/Zephyr/demo_zephyr.psf",
+        };
+
+        foreach (string path in candidates)
+        {
+            if (!File.Exists(path)) continue;
+            try
+            {
+                var result = PsfTraceLoader.Load(path);
+                _rawTraceBytes = result.RawBytes;
+                ApplyTrace(result.Trace, result.Warnings.Count);
+                return;
+            }
+            catch (Exception ex)
+            {
+                _status.Text = "PSF demo failed: " + ex.Message;
+            }
+        }
+
+        _rawTraceBytes = null;
+        ApplyTrace(DemoTraceFactory.Create(), 0);
+    }
+
+    private void OpenTraceDialog()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Filter = "Percepio traces (*.psf;*.psfs;*.bin)|" +
+                     "*.psf;*.psfs;*.bin|All files (*.*)|*.*",
+            Title = "Open a Percepio PSF trace",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        OpenTraceFile(dialog.FileName);
+    }
+
+    private void OpenTraceFile(string path)
+    {
+        if (_live != null) DisconnectLive();
+        try
+        {
+            var result = PsfTraceLoader.Load(path);
+            _rawTraceBytes = result.RawBytes;
+            ApplyTrace(result.Trace, result.Warnings.Count);
+            _status.Text += $"  ·  loaded {Path.GetFileName(path)}";
+            if (result.Snapshot != null)
+            {
+                _status.Text +=
+                    $"  ·  snapshot {result.Snapshot.CoreCount} core(s) · " +
+                    $"{result.Snapshot.Cores[0].RetainedBytes / 1024} KB retained";
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                $"Could not load {Path.GetFileName(path)}:\n{ex.Message}",
+                "ZTrace Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ApplyTrace(DemoTrace trace, int warningCount, bool live = false)
+    {
+        TraceSelectionEventArgs previousSelection =
+            _traceDoc.Viewer.Selection;
+        _trace = trace;
+        _traceIsLive = live;
+        // Apply the retained filter selection to the freshly projected
+        // actors before the canvas reads their Visible flags.
+        _filter.SetTrace(_trace);
+        // Live snapshots must not snap the user's zoom/pan back on every
+        // refresh; only the first live snapshot initializes the view.
+        _traceDoc.Viewer.UpdateTrace(_trace,
+            preserveView: live && _liveViewInitialized);
+        _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
+        _eventLog.SetTrace(_trace, live);
+        _actorInfo.SetTrace(_trace);
+        _selection.UpdateSelection(null, _trace);
+        _actorInfo.UpdateSelection(null, _trace);
+        if (live && previousSelection != null)
+        {
+            RestoreLiveSelection(previousSelection);
+        }
+
+        if (live)
+        {
+            if (!_liveViewInitialized)
+            {
+                _traceDoc.Viewer.WindowSeconds = 1.0;
+                _traceDoc.Viewer.Follow = true;
+                _liveViewInitialized = true;
+            }
+        }
+        else
+        {
+            _liveViewInitialized = false;
+            double duration = _trace.End - _trace.Start;
+            if (duration > 1.5)
+            {
+                double start = _trace.Start +
+                    Math.Min(4.0, duration * 0.25);
+                _traceDoc.Viewer.SetView(start, start + 1.0);
+            }
+            else
+            {
+                _traceDoc.Viewer.Fit();
+            }
+        }
+        SyncWindowCombo();
+        UpdateActorVisibility();
+        Text = "ZTrace Studio - " + _trace.Name;
+        _status.Text = $"{_trace.Name}  ·  {_trace.Actors.Count} actors  ·  " +
+                       $"{_trace.Events.Count} events  ·  " +
+                       $"{_trace.ContextSwitches.Count} context switches" +
+                       (warningCount > 0 ? $"  ·  {warningCount} warnings" : "");
+        _traceDoc.Viewer.Invalidate();
+        _cpuDoc.Panel.Invalidate();
+    }
+
+    public void StartLive() => ConnectLiveAsync();
+
+    private async void ConnectLiveAsync()
+    {
+        if (_live != null) return;
+        _connectButton.Enabled = false;
+        _status.Text = "Starting OpenOCD RTT server...";
+        try
+        {
+            var start = await Task.Run(() => OpenOcdRunner.EnsureRunning());
+            _openOcd = start.Process;
+            _live = new RttLiveSession();
+            _live.Updated += Live_Updated;
+            _live.Status += Live_Status;
+            _live.Connect("127.0.0.1", 9090);
+            _disconnectButton.Enabled = true;
+            // Only supervise an OpenOCD instance this app started.
+            if (_openOcd != null) _openOcdWatchdog.Start();
+            _status.Text = "Live RTT 127.0.0.1:9090 · waiting for PSF data";
+        }
+        catch (Exception ex)
+        {
+            _live?.Dispose();
+            _live = null;
+            _connectButton.Enabled = true;
+            _status.Text = "Live connect failed";
+            MessageBox.Show(this,
+                "Could not start live RTT:\n" + ex.Message,
+                "ZTrace Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private async Task CheckOpenOcdAsync()
+    {
+        if (_live == null || _openOcd == null || _restartingOpenOcd) return;
+        if (!_openOcd.HasExited) return;
+
+        _restartingOpenOcd = true;
+        _openOcd = null;
+        _status.Text = "OpenOCD exited · restarting...";
+        try
+        {
+            var start = await Task.Run(() => OpenOcdRunner.EnsureRunning());
+            if (_live == null)
+            {
+                try { start.Process?.Kill(); } catch { }
+                return;
+            }
+            _openOcd = start.Process;
+            if (_openOcd == null)
+            {
+                _openOcdWatchdog.Stop();
+            }
+            _status.Text = "OpenOCD restarted · reconnecting RTT";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "OpenOCD restart failed: " + ex.Message;
+        }
+        finally
+        {
+            _restartingOpenOcd = false;
+        }
+    }
+
+    private void Live_Updated(object sender, LiveTraceUpdate update)
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        // A slow repaint must not build a queue of stale snapshots: keep only
+        // the newest update and let one UI callback drain it.
+        _pendingLiveUpdate = update;
+        if (_liveUpdateQueued) return;
+        _liveUpdateQueued = true;
+        TryBeginInvoke(new Action(() =>
+        {
+            _liveUpdateQueued = false;
+            LiveTraceUpdate latest = _pendingLiveUpdate;
+            _pendingLiveUpdate = null;
+            if (IsDisposed || _live == null || latest == null) return;
+            ApplyTrace(latest.Result.Trace, latest.Result.Warnings.Count,
+                live: true);
+            _status.Text = $"Live RTT · {latest.Result.RecordCount} records · " +
+                           $"{latest.Result.Trace.Actors.Count} actors · " +
+                           $"{latest.Result.Trace.Events.Count} events · " +
+                           $"{latest.Bytes / 1024} KB" +
+                           (latest.Result.Warnings.Count > 0
+                               ? $" · {latest.Result.Warnings.Count} warnings"
+                               : "");
+        }));
+    }
+
+    private void TryBeginInvoke(Action action)
+    {
+        try
+        {
+            BeginInvoke(action);
+        }
+        catch (InvalidOperationException)
+        {
+            // Form is closing.
+        }
+    }
+
+    private void Live_Status(object sender, string message)
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                if (!IsDisposed) _status.Text = message;
+            }));
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private void DisconnectLive()
+    {
+        _openOcdWatchdog.Stop();
+        _restartingOpenOcd = false;
+        if (_live != null)
+        {
+            // Keep the last stream so Save Trace As still works after
+            // disconnecting.
+            _rawTraceBytes = _live.GetSnapshot() ?? _rawTraceBytes;
+            if (_live.IsRecording)
+            {
+                _live.StopRecording();
+                SetRecordingUi(false);
+            }
+        }
+        _live?.Dispose();
+        _live = null;
+        if (_openOcd != null)
+        {
+            try
+            {
+                if (!_openOcd.HasExited) _openOcd.Kill();
+            }
+            catch
+            {
+            }
+            _openOcd = null;
+        }
+        _disconnectButton.Enabled = false;
+        _connectButton.Enabled = true;
+        _status.Text = "Live stopped (trace remains on screen)";
+    }
+
+    private void SaveTraceAs()
+    {
+        byte[] data = _live != null ? _live.GetSnapshot() : _rawTraceBytes;
+        if (data == null || data.Length == 0)
+        {
+            _status.Text = _traceIsLive
+                ? "Save Trace As: live trace has no retained PSF data"
+                : "Save Trace As: this trace was not loaded from PSF data";
+            return;
+        }
+
+        using var dialog = new SaveFileDialog
+        {
+            Filter = "Percepio trace (*.psf;*.psfs)|*.psf;*.psfs|" +
+                     "All files (*.*)|*.*",
+            DefaultExt = "psf",
+            FileName = _trace?.Name ?? "trace.psf",
+            Title = "Save trace as",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+        try
+        {
+            File.WriteAllBytes(dialog.FileName, data);
+            _status.Text = $"Saved {data.Length / 1024} KB to " +
+                           Path.GetFileName(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Could not save trace:\n" + ex.Message,
+                "ZTrace Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ToggleRecording()
+    {
+        if (_live == null)
+        {
+            _status.Text = "Recording needs a live RTT connection";
+            return;
+        }
+
+        if (_live.IsRecording)
+        {
+            _live.StopRecording();
+            SetRecordingUi(false);
+            _status.Text = "Recording stopped";
+            return;
+        }
+
+        using var dialog = new SaveFileDialog
+        {
+            Filter = "Percepio trace (*.psf)|*.psf|All files (*.*)|*.*",
+            DefaultExt = "psf",
+            FileName = $"trace_{DateTime.Now:yyyyMMdd_HHmmss}.psf",
+            Title = "Record live trace",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+        try
+        {
+            _live.StartRecording(dialog.FileName);
+            SetRecordingUi(true);
+            _status.Text = "Recording to " + Path.GetFileName(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Could not start recording:\n" + ex.Message,
+                "ZTrace Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void SetRecordingUi(bool recording)
+    {
+        if (_recordButton == null) return;
+        _recordButton.Text = recording ? "Stop Rec" : "Record";
+        _recordButton.Checked = recording;
+    }
+
+    private void RebuildActorMenu()
+    {
+        if (_actorsButton == null || _trace == null) return;
+        _actorsButton.DropDownItems.Clear();
+        foreach (var actor in _trace.Actors.OrderByDescending(a => a.Priority))
+        {
+            var item = new ToolStripMenuItem(actor.Name)
+            {
+                Checked = actor.Visible,
+                CheckOnClick = false,
+            };
+            item.Click += (_, _) =>
+            {
+                actor.Visible = !actor.Visible;
+                UpdateActorVisibility();
+                _eventLog.RefreshView();
+            };
+            _actorsButton.DropDownItems.Add(item);
+        }
+        _actorsButton.DropDownItems.Add(new ToolStripSeparator());
+        var showAll = new ToolStripMenuItem("Show All Actors");
+        showAll.Click += (_, _) =>
+        {
+            foreach (var actor in _trace.Actors) actor.Visible = true;
+            UpdateActorVisibility();
+            _eventLog.RefreshView();
+        };
+        _actorsButton.DropDownItems.Add(showAll);
+    }
+
+    private void UpdateActorVisibility()
+    {
+        if (_trace == null) return;
+        // Lane-header and Actors-menu toggles land here; mirror them into
+        // the Filter panel and its retained hidden-name set.
+        _filter.SyncActorChecks();
+        int hidden = _trace.Actors.Count(a => !a.Visible);
+        if (_actorsButton != null)
+        {
+            _actorsButton.Text = hidden > 0
+                ? $"Actors ({hidden} hidden)"
+                : "Actors";
+        }
+        _traceDoc.Viewer.Invalidate();
+        _cpuDoc.Panel.Invalidate();
+    }
+
+    private void ApplyWindowPreset()
+    {
+        if (_syncing) return;
+        if (!TryParseSpan(_windowCombo.Text, out double seconds)) return;
+        _traceDoc.Viewer.SetWindowLengthPreservingStart(seconds);
+        SyncWindowCombo();
+    }
+
+    private void SyncWindowCombo()
+    {
+        _syncing = true;
+        try
+        {
+            _windowCombo.Text = FormatWindow(
+                _traceDoc.Viewer.WindowSeconds);
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private static string FormatWindow(double seconds)
+    {
+        if (seconds < 0.001)
+        {
+            return (seconds * 1e6).ToString("0.###",
+                CultureInfo.InvariantCulture) + " us";
+        }
+        if (seconds < 1)
+        {
+            return (seconds * 1e3).ToString("0.###",
+                CultureInfo.InvariantCulture) + " ms";
+        }
+        return seconds.ToString("0.###", CultureInfo.InvariantCulture) +
+            " s";
+    }
+
+    /// <summary>
+    /// Parses a duration ("100 us" / "1 ms" / "10 s") or a raw tick count
+    /// ("100", "1.000" with dot thousand separators), as the official Zoom
+    /// Preset editor does.
+    /// </summary>
+    private bool TryParseSpan(string text, out double seconds)
+    {
+        seconds = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        text = text.Trim().ToLowerInvariant().Replace("µ", "u");
+        double scale = 1;
+        bool hasUnit = true;
+        if (text.EndsWith("us", StringComparison.Ordinal))
+        {
+            scale = 1e-6;
+            text = text.Substring(0, text.Length - 2);
+        }
+        else if (text.EndsWith("ms", StringComparison.Ordinal))
+        {
+            scale = 1e-3;
+            text = text.Substring(0, text.Length - 2);
+        }
+        else if (text.EndsWith("s", StringComparison.Ordinal))
+        {
+            text = text.Substring(0, text.Length - 1);
+        }
+        else if (text.EndsWith("m", StringComparison.Ordinal))
+        {
+            scale = 60;
+            text = text.Substring(0, text.Length - 1);
+        }
+        else
+        {
+            hasUnit = false;
+        }
+
+        if (!hasUnit)
+        {
+            string ticksText = text.Replace(".", "").Replace(",", "")
+                .Trim();
+            if (!long.TryParse(ticksText, NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out long ticks) || ticks <= 0)
+            {
+                return false;
+            }
+            seconds = ticks * (_trace?.TickSeconds ?? 1e-6);
+            return true;
+        }
+
+        if (!double.TryParse(text.Trim(), NumberStyles.Float,
+            CultureInfo.InvariantCulture, out double value))
+        {
+            return false;
+        }
+        seconds = value * scale;
+        return seconds > 0;
+    }
+
+    public void StartHorizontal() => SetOrientation(false);
+
+    public void OpenPath(string path) => OpenTraceFile(path);
+
+    private void SetOrientation(bool vertical)
+    {
+        _traceDoc.Viewer.Vertical = vertical;
+        _traceDoc.Text = vertical ? "Trace View - Vertical" : "Trace View - Horizontal";
+        _traceDoc.TabText = _traceDoc.Text;
+        _orientationCombo.SelectedIndex = vertical ? 0 : 1;
+        _verticalItem.Checked = vertical;
+        _horizontalItem.Checked = !vertical;
+        _traceDoc.Viewer.Invalidate();
+    }
+
+    private void SetMode(TraceViewMode mode)
+    {
+        _traceDoc.Viewer.Mode = mode;
+        _modeCombo.SelectedIndex = mode == TraceViewMode.Gantt ? 0 : 1;
+        _ganttItem.Checked = mode == TraceViewMode.Gantt;
+        _flatItem.Checked = mode == TraceViewMode.Flat;
+    }
+
+    private void ZoomIn() => _traceDoc.Viewer.ZoomIn();
+    private void ZoomOut() => _traceDoc.Viewer.ZoomOut();
+
+    private void FitTrace()
+    {
+        _traceDoc.Viewer.Fit();
+        SyncWindowCombo();
+        _status.Text = $"Full trace  ·  {TraceFormat.Span(_trace.End - _trace.Start)}";
+    }
+
+    private void RebuildLayoutsMenu()
+    {
+        if (_layoutsMenu == null) return;
+        _layoutsMenu.DropDownItems.Clear();
+        var names = LayoutStore.ListLayouts();
+        if (names.Count == 0)
+        {
+            _layoutsMenu.DropDownItems.Add(new ToolStripMenuItem(
+                "(no saved layouts)") { Enabled = false });
+            return;
+        }
+        foreach (string name in names)
+        {
+            string captured = name;
+            _layoutsMenu.DropDownItems.Add(new ToolStripMenuItem(
+                name, null, (_, _) => LoadNamedLayout(captured)));
+        }
+    }
+
+    private void LoadNamedLayout(string name)
+    {
+        HideAllPanels();
+        if (!LayoutStore.LoadLayout(name, _dock, ResolveContent))
+        {
+            MessageBox.Show(this, "Unable to load layout", "Layout Error",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ApplyDefaultLayout();
+            return;
+        }
+        _status.Text = "Layout loaded: " + name;
+        if (_layoutSettings.RememberLayout)
+        {
+            LayoutStore.SaveAutosave(_dock);
+        }
+    }
+
+    private void SaveNewLayout()
+    {
+        string name = PromptLayoutName();
+        if (string.IsNullOrWhiteSpace(name)) return;
+        if (!LayoutStore.SaveLayout(name, _dock))
+        {
+            MessageBox.Show(this, "Unable to save new layout",
+                "Layout Error", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return;
+        }
+        if (_layoutSettings.RememberLayout)
+        {
+            LayoutStore.SaveAutosave(_dock);
+        }
+        _status.Text = "Layout Saved";
+    }
+
+    private string PromptLayoutName()
+    {
+        using var dialog = new Form
+        {
+            Text = "Save New Layout",
+            ClientSize = new Size(320, 120),
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false,
+            MaximizeBox = false,
+            ShowInTaskbar = false,
+        };
+        var label = new Label
+        {
+            Text = "Layout Name",
+            AutoSize = true,
+            Location = new Point(12, 12),
+        };
+        var box = new TextBox
+        {
+            Location = new Point(12, 34),
+            Width = 296,
+        };
+        var ok = new Button
+        {
+            Text = "OK",
+            DialogResult = DialogResult.OK,
+            Location = new Point(150, 74),
+            Size = new Size(74, 24),
+        };
+        var cancel = new Button
+        {
+            Text = "Cancel",
+            DialogResult = DialogResult.Cancel,
+            Location = new Point(232, 74),
+            Size = new Size(74, 24),
+        };
+        dialog.Controls.Add(label);
+        dialog.Controls.Add(box);
+        dialog.Controls.Add(ok);
+        dialog.Controls.Add(cancel);
+        dialog.AcceptButton = ok;
+        dialog.CancelButton = cancel;
+        return dialog.ShowDialog(this) == DialogResult.OK
+            ? box.Text.Trim()
+            : null;
+    }
+
+    private void ShowMeasureTool()
+    {
+        if (_measureTool == null || _measureTool.IsDisposed)
+        {
+            _measureTool = new MeasureToolForm(_traceDoc.Viewer);
+            _measureTool.FormClosed += (_, _) => _measureTool = null;
+            _measureTool.Show(this);
+        }
+        else
+        {
+            _measureTool.Activate();
+            _measureTool.BringToFront();
+        }
+    }
+
+    private void SetHideInactiveMode(HideInactiveMode mode)
+    {
+        _traceDoc.Viewer.HideInactiveActors = mode;
+        SyncHideInactiveMenu();
+    }
+
+    private void SyncHideInactiveMenu()
+    {
+        if (_hideAlwaysItem == null) return;
+        var mode = _traceDoc.Viewer.HideInactiveActors;
+        _hideAlwaysItem.Checked = mode == HideInactiveMode.Always;
+        _hideNeverItem.Checked = mode == HideInactiveMode.Never;
+        _hideAutoItem.Checked = mode == HideInactiveMode.Auto;
+    }
+
+    private void SetDisplaySize(TraceDisplaySize size)
+    {
+        _traceDoc.Viewer.DisplaySize = size;
+        SyncDisplayMenus();
+    }
+
+    private void SetFieldDisplayMode(TraceFieldDisplayMode mode)
+    {
+        _traceDoc.Viewer.FieldDisplayMode = mode;
+        SyncDisplayMenus();
+    }
+
+    private void SyncDisplayMenus()
+    {
+        if (_displaySizeItems == null) return;
+        var viewer = _traceDoc.Viewer;
+        for (int i = 0; i < _displaySizeItems.Length; i++)
+        {
+            _displaySizeItems[i].Checked =
+                (TraceDisplaySize)i == viewer.DisplaySize;
+        }
+        if (_ganttDisplayItem != null)
+        {
+            _ganttDisplayItem.Checked =
+                viewer.FieldDisplayMode == TraceFieldDisplayMode.Gantt;
+            _compactDisplayItem.Checked =
+                viewer.FieldDisplayMode == TraceFieldDisplayMode.Compact;
+        }
+        if (_hotspotsItem != null)
+        {
+            _hotspotsItem.Checked = viewer.ShowEventHotspots;
+        }
+        if (_smallMarkersItem != null)
+        {
+            _smallMarkersItem.Checked = viewer.ShowSmallFragmentMarkers;
+        }
+    }
+
+    /// <summary>
+    /// Live snapshots rebuild every actor/fragment/event object. Re-resolve
+    /// the previous selection by actor name and source id so Selection
+    /// Details does not flicker empty once per second.
+    /// </summary>
+    private void RestoreLiveSelection(TraceSelectionEventArgs previous)
+    {
+        if (previous?.Actor == null || _trace == null) return;
+        var actor = _trace.Actors.FirstOrDefault(a =>
+            string.Equals(a.Name, previous.Actor.Name,
+                StringComparison.Ordinal));
+        if (actor == null) return;
+
+        if (previous.Source == TraceSelectionSource.Event &&
+            previous.Label != null && previous.Label.SourceId != 0)
+        {
+            var label = _trace.Events.FirstOrDefault(e =>
+                e.SourceId == previous.Label.SourceId);
+            if (label != null)
+            {
+                _traceDoc.Viewer.SelectEvent(label, ensureVisible: false);
+                return;
+            }
+        }
+
+        var fragment = actor.Fragments.FirstOrDefault(f =>
+            f.Start <= previous.Time && previous.Time <= f.End);
+        if (fragment != null)
+        {
+            _traceDoc.Viewer.SelectFragment(fragment, previous.Time,
+                ensureVisible: false);
+        }
+    }
+
+    /// <summary>Official e5: view area starts at the top Event Log row.</summary>
+    private void SetViewAreaToLogTop()
+    {
+        if (_trace == null) return;
+        if (_eventLog.TopRowTime is not double top) return;
+        _traceDoc.Viewer.SetView(top,
+            top + _traceDoc.Viewer.WindowSeconds);
+    }
+
+    /// <summary>Official e4: select the Event Log row at the view area start.</summary>
+    private void GetViewAreaFromTrace()
+    {
+        _eventLog.SelectRowAtTime(_traceDoc.Viewer.ViewStart, true);
+    }
+
+    private void NotYet(string feature)
+    {
+        _status.Text = feature + " is not wired yet in this UI build.";
+    }
+}

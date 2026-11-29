@@ -1,0 +1,437 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using ZTraceStudio.Model;
+
+namespace ZTraceStudio.Psf;
+
+public sealed class PsfDemoTraceProjector
+{
+    private static readonly Color[] ActorPalette =
+    {
+        Color.FromArgb(0x1E, 0x88, 0xE5),
+        Color.FromArgb(0x43, 0xA0, 0x47),
+        Color.FromArgb(0xFB, 0x8C, 0x00),
+        Color.FromArgb(0x8E, 0x24, 0xAA),
+        Color.FromArgb(0x00, 0x89, 0x7B),
+        Color.FromArgb(0xD8, 0x1B, 0x60),
+        Color.FromArgb(0xFD, 0xD8, 0x35),
+        Color.FromArgb(0x6D, 0x4C, 0x41),
+        Color.FromArgb(0x39, 0x49, 0xAB),
+        Color.FromArgb(0x7C, 0xB3, 0x42),
+    };
+
+    public PsfLoadResult Project(PsfDocument doc, PsfLoadOptions options,
+        string name)
+    {
+        options ??= new PsfLoadOptions();
+        var result = new PsfLoadResult();
+        var objects = new PsfObjectTable(doc.Header.WordWidth);
+        foreach (var entry in doc.Entries)
+        {
+            objects.ObserveEntry(entry);
+        }
+
+        var firstConverter = new PsfTimestampConverter(doc.Header.Timestamp);
+        double minTime = double.PositiveInfinity;
+        double maxTime = double.NegativeInfinity;
+        var counters = new Dictionary<int, int>();
+        int recordCount = 0;
+
+        foreach (var record in doc.ReadRecords())
+        {
+            recordCount++;
+            objects.Observe(record);
+            double t = firstConverter.ToSeconds(record.RawTimestamp);
+            if (t < minTime) minTime = t;
+            if (t > maxTime) maxTime = t;
+
+            if (counters.TryGetValue(record.Core, out int last))
+            {
+                int expected = (last + 1) & (doc.Header.Cores > 1 ? 0x0FFF : 0xFFFF);
+                if (record.Sequence != expected && result.Warnings.Count < 32)
+                {
+                    result.Warnings.Add(
+                        $"event counter gap at 0x{record.Offset:X}");
+                }
+            }
+            counters[record.Core] = record.Sequence;
+        }
+
+        if (recordCount == 0)
+            throw new InvalidOperationException("PSF contains no events");
+
+        objects.FillPrioritiesFromEntryStates();
+
+        var trace = new DemoTrace
+        {
+            Name = name,
+            Start = minTime,
+            End = maxTime,
+            CoreCount = Math.Max(1, doc.Header.Cores),
+            TickSeconds = doc.Header.Timestamp.Frequency > 0
+                ? 1.0 / doc.Header.Timestamp.Frequency
+                : 1e-6,
+        };
+        var actorsByHandle = CreateActors(trace, objects, options);
+        foreach (var pair in actorsByHandle)
+        {
+            result.ActorNames[pair.Key] = pair.Value.Name;
+        }
+        var tracker = new TraceInstanceTracker(actorsByHandle);
+
+        var converter = new PsfTimestampConverter(doc.Header.Timestamp);
+        ulong current = 2; // TRACE_HANDLE_NO_TASK
+        var isrStack = new Stack<ulong>();
+        var fragmentStart = new Dictionary<ulong, double>();
+        var formatter = new PsfEventFormatter(objects, doc.Header.WordWidth);
+
+        foreach (var record in doc.ReadRecords())
+        {
+            double t = converter.ToSeconds(record.RawTimestamp);
+            tracker.Observe(record, t, current);
+            if (record.Code == 0x0EA && record.Params.Length >= 2 &&
+                actorsByHandle.TryGetValue(record.Params[0], out var stackActor))
+            {
+                int unused = (int)(uint)record.Params[1];
+                if (!stackActor.MinUnusedStack.HasValue ||
+                    unused < stackActor.MinUnusedStack.Value)
+                {
+                    stackActor.MinUnusedStack = unused;
+                }
+            }
+            HandleSwitch(record, t, ref current, isrStack, fragmentStart,
+                actorsByHandle, trace, tracker);
+
+            // Thread switches are already represented by the synthesized
+            // Context switch rows; every other record goes to the Event Log.
+            bool switchRecord = record.Code == 0x035 ||
+                                record.Code == 0x036 ||
+                                record.Code == 0x037;
+            if (!switchRecord)
+            {
+                AddLogEntry(record, t, current, actorsByHandle, formatter,
+                    trace, options);
+            }
+
+            if (ShouldLabel(record, options))
+            {
+                AddLabel(record, t, current, actorsByHandle, formatter,
+                    trace, options);
+            }
+
+        }
+
+        var lastFragment = CloseCurrent(maxTime, current, fragmentStart,
+            actorsByHandle, 0);
+        tracker.OnFragmentClosed(current, lastFragment);
+        tracker.Finish(maxTime);
+
+        trace.Events.Sort((a, b) => a.Time.CompareTo(b.Time));
+        trace.Log.Sort((a, b) => a.Time.CompareTo(b.Time));
+        trace.ContextSwitches.Sort((a, b) => a.Time.CompareTo(b.Time));
+        result.Trace = trace;
+        result.RecordCount = recordCount;
+        result.LabelCount = trace.Events.Count;
+        return result;
+    }
+
+    private static Dictionary<ulong, TraceActor> CreateActors(
+        DemoTrace trace, PsfObjectTable objects, PsfLoadOptions options)
+    {
+        var actors = objects.Objects
+            .Where(o => o.IsActor)
+            .OrderByDescending(o => o.Priority ?? int.MinValue)
+            .ThenBy(o => o.Handle)
+            .ToList();
+
+        var map = new Dictionary<ulong, TraceActor>();
+        int colorIndex = 0;
+        foreach (var obj in actors)
+        {
+            string actorName = obj.Name;
+            if (string.IsNullOrWhiteSpace(actorName) &&
+                options.ActorNameCache != null &&
+                options.ActorNameCache.TryGetValue(obj.Handle,
+                    out string cachedName) &&
+                !string.IsNullOrWhiteSpace(cachedName))
+            {
+                actorName = cachedName;
+            }
+            if (string.IsNullOrWhiteSpace(actorName))
+            {
+                actorName = $"0x{obj.Handle:X8}";
+            }
+            Color color;
+            if (actorName.IndexOf("idle", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                color = Color.FromArgb(0xA9, 0xB2, 0xBA);
+            }
+            else if (obj.Kind == PsfObjectKind.Isr)
+            {
+                color = Color.FromArgb(0xC6, 0x28, 0x28);
+            }
+            else
+            {
+                color = ActorPalette[colorIndex++ % ActorPalette.Length];
+            }
+
+            var actor = new TraceActor
+            {
+                Name = actorName,
+                Color = color,
+                Priority = obj.Priority ?? 0,
+                IsIsr = obj.Kind == PsfObjectKind.Isr,
+                StackSize = obj.StackSize,
+            };
+            trace.Actors.Add(actor);
+            map[obj.Handle] = actor;
+        }
+        return map;
+    }
+
+    private static void HandleSwitch(PsfRecord record, double t,
+        ref ulong current, Stack<ulong> isrStack,
+        Dictionary<ulong, double> fragmentStart,
+        Dictionary<ulong, TraceActor> actors, DemoTrace trace,
+        TraceInstanceTracker tracker)
+    {
+        switch (record.Code)
+        {
+            case 0x033:
+            {
+                if (record.Params.Length < 1) return;
+                ulong isr = record.Params[0];
+                var fragment = CloseCurrent(t, current, fragmentStart,
+                    actors, record.Core);
+                tracker.OnFragmentClosed(current, fragment);
+                tracker.OnSwitchAway(current, t, record.Code,
+                    record.ParamWordCount);
+                AddContext(trace, actors, current, isr, t, record.Core);
+                isrStack.Push(current);
+                current = isr;
+                fragmentStart[isr] = t;
+                tracker.OnSwitchTo(isr, t, record.Code,
+                    record.ParamWordCount);
+                break;
+            }
+            case 0x034:
+            {
+                if (record.Params.Length < 1) return;
+                ulong isr = record.Params[0];
+                var fragment = CloseCurrent(t, current, fragmentStart,
+                    actors, record.Core);
+                tracker.OnFragmentClosed(current, fragment);
+                tracker.OnSwitchAway(current, t, record.Code,
+                    record.ParamWordCount);
+                if (isrStack.Count > 0) isrStack.Pop();
+                AddContext(trace, actors, current, isr, t, record.Core);
+                current = isr;
+                fragmentStart[isr] = t;
+                tracker.OnSwitchTo(isr, t, record.Code,
+                    record.ParamWordCount);
+                break;
+            }
+            case 0x035:
+            case 0x036:
+            case 0x037:
+            {
+                if (record.Params.Length < 1) return;
+                ulong task = record.Params[0];
+                var fragment = CloseCurrent(t, current, fragmentStart,
+                    actors, record.Core);
+                tracker.OnFragmentClosed(current, fragment);
+                tracker.OnSwitchAway(current, t, record.Code,
+                    record.ParamWordCount);
+                bool isrReturn = record.Code == 0x037 &&
+                    record.ParamWordCount == 1;
+                if (isrReturn) isrStack.Clear();
+                AddContext(trace, actors, current, task, t, record.Core);
+                current = task;
+                fragmentStart[task] = t;
+                tracker.OnSwitchTo(task, t, record.Code,
+                    record.ParamWordCount);
+                break;
+            }
+        }
+    }
+
+    private static TraceFragment CloseCurrent(double t, ulong current,
+        Dictionary<ulong, double> fragmentStart,
+        Dictionary<ulong, TraceActor> actors, int core)
+    {
+        if (current == 2 || !fragmentStart.TryGetValue(current, out double start))
+            return null;
+        fragmentStart.Remove(current);
+        if (t <= start) return null;
+        if (!actors.TryGetValue(current, out var actor)) return null;
+        var fragment = new TraceFragment
+        {
+            Start = start,
+            End = t,
+            Actor = actor,
+            Core = core,
+        };
+        actor.Fragments.Add(fragment);
+        return fragment;
+    }
+
+    private static void AddContext(DemoTrace trace,
+        Dictionary<ulong, TraceActor> actors, ulong from, ulong to, double t,
+        int cpu)
+    {
+        if (from == to) return;
+        bool fromKnown = actors.TryGetValue(from, out var a);
+        bool toKnown = actors.TryGetValue(to, out var b);
+        string fromName = from == 2
+            ? "startup"
+            : fromKnown ? a.Name : $"0x{from:X8}";
+        string toName = to == 2
+            ? "startup"
+            : toKnown ? b.Name : $"0x{to:X8}";
+        trace.ContextSwitches.Add(new ContextSwitchRow
+        {
+            Time = t,
+            From = fromName,
+            To = toName,
+            FromActor = from != 2 && fromKnown ? a : null,
+            ToActor = to != 2 && toKnown ? b : null,
+            Cpu = cpu,
+        });
+    }
+
+    private static bool ShouldLabel(PsfRecord record, PsfLoadOptions options)
+    {
+        switch (record.Code)
+        {
+            case 0x001:
+            case 0x033:
+            case 0x034:
+            case 0x035:
+            case 0x036:
+            case 0x037:
+                return false;
+            case 0x0B4:
+            case 0x0F3:
+                if (!options.IncludeBusyWaitEvents) return false;
+                break;
+            case 0x0FE:
+            case 0x0FF:
+                if (!options.IncludeGenericSyscallEvents) return false;
+                break;
+        }
+        return true;
+    }
+
+    private static void AddLabel(PsfRecord record, double t, ulong current,
+        Dictionary<ulong, TraceActor> actors, PsfEventFormatter formatter,
+        DemoTrace trace, PsfLoadOptions options)
+    {
+        long sourceId = record.Offset;
+        if (trace.Events.Count >= options.MaxEventLabels)
+        {
+            if (!options.KeepLatestLabels) return;
+            // Live mode follows the tail of the stream: retire the oldest
+            // quarter in one pass so recent events keep their labels.
+            trace.Events.RemoveRange(0,
+                Math.Max(1, options.MaxEventLabels / 4));
+        }
+
+        var actor = ResolveEventActor(record, current, actors);
+        if (actor == null) return;
+
+        string text = formatter.Format(record);
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        trace.Events.Add(new TraceEventLabel
+        {
+            Time = t,
+            Actor = actor,
+            Text = text,
+            Kind = MapKind(record),
+            SourceId = sourceId,
+        });
+    }
+
+    private static void AddLogEntry(PsfRecord record, double t, ulong current,
+        Dictionary<ulong, TraceActor> actors, PsfEventFormatter formatter,
+        DemoTrace trace, PsfLoadOptions options)
+    {
+        long sourceId = record.Offset;
+        if (trace.Log.Count >= options.MaxLogEntries)
+        {
+            if (!options.KeepLatestLogEntries) return;
+            trace.Log.RemoveRange(0,
+                Math.Max(1, options.MaxLogEntries / 4));
+        }
+
+        string text = formatter.Format(record);
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        var actor = ResolveEventActor(record, current, actors);
+        EventKind kind = MapKind(record);
+        trace.Log.Add(new TraceLogEntry
+        {
+            Time = t,
+            Actor = actor,
+            ActorName = actor?.Name ?? (current == 2 ? "startup" : ""),
+            Text = text,
+            Kind = kind,
+            Category = kind == EventKind.UserEvent
+                ? "User events"
+                : "Kernel / service",
+            SourceId = sourceId,
+        });
+    }
+
+    private static TraceActor ResolveEventActor(PsfRecord record, ulong current,
+        Dictionary<ulong, TraceActor> actors)
+    {
+        ulong target = current;
+        switch (record.Code)
+        {
+            case 0x003:
+            case 0x007:
+            case 0x010:
+            case 0x030:
+            case 0x004:
+            case 0x0EA:
+            case 0x033:
+            case 0x034:
+                if (record.Params.Length > 0 &&
+                    actors.ContainsKey(record.Params[0]))
+                {
+                    target = record.Params[0];
+                }
+                break;
+        }
+
+        if (target == 2) return null;
+        return actors.TryGetValue(target, out var actor) ? actor : null;
+    }
+
+    private static EventKind MapKind(PsfRecord record)
+    {
+        if (record.Code >= 0x90 && record.Code <= 0x97)
+            return EventKind.UserEvent;
+
+        if (!ZephyrEventTable.Events.TryGetValue(record.Code, out var ev))
+            return EventKind.Notice;
+
+        return ev.Kind switch
+        {
+            EvKind.User => EventKind.UserEvent,
+            EvKind.Call => EventKind.Call,
+            EvKind.CallIsr => EventKind.Call,
+            EvKind.Block => record.Code == 0x02A || record.Code == 0x02C ||
+                            record.Code == 0x02E
+                ? EventKind.Delay
+                : EventKind.Block,
+            EvKind.Return => EventKind.Return,
+            EvKind.Timeout => EventKind.Timeout,
+            EvKind.Error => EventKind.Return,
+            _ => EventKind.Notice,
+        };
+    }
+}

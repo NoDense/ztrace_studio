@@ -1,0 +1,1813 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+using WeifenLuo.WinFormsUI.Docking;
+using ZTraceStudio.Controls;
+using ZTraceStudio.Model;
+
+namespace ZTraceStudio.Dock;
+
+public sealed class TraceViewDocument : DockContent
+{
+    public TraceViewerBox Viewer { get; }
+
+    public TraceViewDocument()
+    {
+        Text = "Trace View - Vertical";
+        TabText = "Trace View - Vertical";
+        HideOnClose = true;
+        CloseButton = false;
+        CloseButtonVisible = false;
+        BackColor = Color.White;
+        Padding = new Padding(4);
+        Viewer = new TraceViewerBox { Dock = DockStyle.Fill };
+        Controls.Add(Viewer);
+    }
+
+    protected override string GetPersistString() => "TraceView";
+}
+
+public sealed class CpuLoadDocument : DockContent
+{
+    public CpuLoadPanel Panel { get; }
+
+    public CpuLoadDocument()
+    {
+        Text = "CPU Load Graphs";
+        TabText = "CPU Load Graphs";
+        HideOnClose = true;
+        CloseButton = true;
+        CloseButtonVisible = true;
+        BackColor = Color.White;
+        Padding = new Padding(2);
+
+        // Compact official toolbar: Sync toggle, Resolution presets and the
+        // data-source combo ("CPU 0"; per-CPU "All CPUs" awaits multicore).
+        var header = new System.Windows.Forms.Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 27,
+            BackColor = Color.White,
+        };
+        var tip = new ToolTip();
+        var sync = new CheckBox
+        {
+            Text = "Sync",
+            Checked = true,
+            AutoSize = true,
+            Location = new Point(6, 5),
+            Font = new Font("Segoe UI", 8.5f),
+        };
+        tip.SetToolTip(sync, "Sync the time range with the Trace View");
+        sync.CheckedChanged += (_, _) => Panel.SyncToView = sync.Checked;
+
+        var resolution = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 104,
+            Location = new Point(62, 3),
+            Font = new Font("Segoe UI", 8.5f),
+        };
+        foreach (string name in CpuLoadPanel.ResolutionNames)
+        {
+            resolution.Items.Add(name);
+        }
+        resolution.SelectedIndex = 2;
+        tip.SetToolTip(resolution, "Resolution");
+        resolution.SelectedIndexChanged += (_, _) =>
+        {
+            if (resolution.SelectedIndex >= 0)
+            {
+                Panel.Resolution = CpuLoadPanel.ResolutionValues[
+                    resolution.SelectedIndex];
+            }
+        };
+
+        var source = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 82,
+            Location = new Point(172, 3),
+            Font = new Font("Segoe UI", 8.5f),
+        };
+        source.Items.Add("CPU 0");
+        source.SelectedIndex = 0;
+        tip.SetToolTip(source, "CPU Load Graph");
+        source.Enabled = false;
+
+        header.Controls.Add(sync);
+        header.Controls.Add(resolution);
+        header.Controls.Add(source);
+
+        Panel = new CpuLoadPanel { Dock = DockStyle.Fill };
+        Controls.Add(Panel);
+        Controls.Add(header);
+    }
+
+    protected override string GetPersistString() => "CPU";
+}
+
+public sealed class EventLogPanel : DockContent
+{
+    private readonly DataGridView _grid = new();
+    private readonly TextBox _filter = new();
+    private readonly ComboBox _kind = new();
+    private readonly List<LogRow> _all = new();
+    private readonly List<LogRow> _visible = new();
+    private DemoTrace _trace;
+    private bool _populating;
+
+    public event EventHandler<TraceEventLabel> EventActivated;
+
+    /// <summary>Raised for a synthesized context-switch row.</summary>
+    public event EventHandler<ContextSwitchRow> ContextSwitchActivated;
+
+    /// <summary>
+    /// Official "Sync on Click" (default ON): clicking a row selects the
+    /// event in the Trace View and navigates to it.
+    /// </summary>
+    public bool SyncOnClick { get; set; } = true;
+
+    /// <summary>
+    /// Shared Filter panel state. Set once by MainForm before the first trace
+    /// is loaded; <see cref="RefreshView"/> re-applies it after a change.
+    /// </summary>
+    public TraceFilter Filter { get; set; }
+
+    public EventLogPanel()
+    {
+        Text = "Event Log";
+        TabText = "Event Log";
+        HideOnClose = true;
+        CloseButton = true;
+        CloseButtonVisible = true;
+        BackColor = Color.White;
+
+        var header = new Panel { Dock = DockStyle.Top, Height = 30 };
+        var title = new Label
+        {
+            Text = "EVENT LOG",
+            AutoSize = true,
+            Location = new Point(8, 8),
+            ForeColor = Color.FromArgb(0x6B, 0x72, 0x80),
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+        };
+        _kind.DropDownStyle = ComboBoxStyle.DropDownList;
+        _kind.Items.AddRange(new object[]
+        {
+            "All events", "Context", "Kernel / service", "User events", "ISR",
+        });
+        _kind.SelectedIndex = 0;
+        _kind.Width = 130;
+        _kind.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _kind.Location = new Point(Width - 140, 4);
+        _kind.SelectedIndexChanged += (_, _) => ApplyFilter();
+
+        _filter.Width = 220;
+        _filter.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _filter.Location = new Point(Width - 370, 5);
+        _filter.TextChanged += (_, _) => ApplyFilter();
+        header.Controls.Add(title);
+        header.Controls.Add(_filter);
+        header.Controls.Add(_kind);
+        header.Resize += (_, _) =>
+        {
+            _kind.Left = Math.Max(120, header.Width - 140);
+            _filter.Left = Math.Max(120, header.Width - 372);
+        };
+
+        _grid.Dock = DockStyle.Fill;
+        _grid.AllowUserToAddRows = false;
+        _grid.AllowUserToDeleteRows = false;
+        _grid.AllowUserToResizeRows = false;
+        _grid.ReadOnly = true;
+        _grid.RowHeadersVisible = false;
+        _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        _grid.MultiSelect = false;
+        _grid.BackgroundColor = Color.White;
+        _grid.BorderStyle = BorderStyle.None;
+        _grid.EnableHeadersVisualStyles = false;
+        _grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(0xF7, 0xF8, 0xFA);
+        _grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(0x55, 0x5F, 0x6B);
+        _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+        _grid.DefaultCellStyle.Font = new Font("Segoe UI", 8.5f);
+        _grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(0xCC, 0xE4, 0xFF);
+        _grid.DefaultCellStyle.SelectionForeColor = Color.Black;
+        _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        _grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            HeaderText = "Timestamp",
+            Width = 90,
+            MinimumWidth = 80,
+            FillWeight = 12,
+            SortMode = DataGridViewColumnSortMode.NotSortable,
+        });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            HeaderText = "Actor",
+            Width = 180,
+            MinimumWidth = 120,
+            FillWeight = 22,
+            SortMode = DataGridViewColumnSortMode.NotSortable,
+        });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            HeaderText = "Event Text",
+            MinimumWidth = 240,
+            FillWeight = 66,
+            SortMode = DataGridViewColumnSortMode.NotSortable,
+        });
+
+        // Live streaming can produce tens of thousands of rows per second;
+        // materializing them as DataGridView rows froze the UI. Render the
+        // filtered list on demand instead, like Tracealyzer's event log.
+        _grid.VirtualMode = true;
+        _grid.CellValueNeeded += Grid_CellValueNeeded;
+        _grid.CellFormatting += Grid_CellFormatting;
+        _grid.SelectionChanged += (_, _) => RaiseSelection();
+        // Official double-click only activates when Sync on Click is off
+        // (Application.decompiled.cs:285598); otherwise the single click
+        // already selected and navigated.
+        _grid.CellDoubleClick += (_, e) =>
+        {
+            if (SyncOnClick || e.RowIndex < 0) return;
+            ActivateRow(e.RowIndex);
+        };
+
+        Controls.Add(_grid);
+        Controls.Add(header);
+    }
+
+    protected override string GetPersistString() => "EventLog";
+
+    public void SetTrace(DemoTrace trace, bool followTail = false)
+    {
+        bool wasAtBottom = IsScrolledToBottom();
+        // A live refresh rebuilds every row object; carry the selected row
+        // over by source id / timestamp (official refresh keeps the row).
+        LogRow previous = followTail ? SelectedRow() : null;
+        _trace = trace;
+        _all.Clear();
+        if (trace == null)
+        {
+            ApplyFilter();
+            return;
+        }
+
+        foreach (var cs in trace.ContextSwitches)
+        {
+            _all.Add(new LogRow
+            {
+                Time = cs.Time,
+                Actor = cs.ToActor?.Name ?? cs.To,
+                Text = $"Context switch on CPU {cs.Cpu} to {cs.To}",
+                Category = "Context",
+                IsContext = true,
+                Context = cs,
+            });
+        }
+        if (trace.Log.Count > 0)
+        {
+            // Full event stream: every record, independent of the Trace View
+            // label budget.
+            foreach (var entry in trace.Log)
+            {
+                _all.Add(new LogRow
+                {
+                    Time = entry.Time,
+                    Actor = entry.ActorName,
+                    Text = entry.Text,
+                    Category = entry.Category,
+                    Entry = entry,
+                    Kind = entry.Kind,
+                });
+            }
+        }
+        else
+        {
+            foreach (var ev in trace.Events)
+            {
+                _all.Add(new LogRow
+                {
+                    Time = ev.Time,
+                    Actor = ev.Actor.Name,
+                    Text = ev.Text,
+                    Category = ev.Kind == EventKind.UserEvent
+                        ? "User events" : "Kernel / service",
+                    Event = ev,
+                    Kind = ev.Kind,
+                });
+            }
+        }
+        _all.Sort((a, b) => a.Time.CompareTo(b.Time));
+        ApplyFilter();
+        if (previous != null)
+        {
+            int index = _visible.FindIndex(r => SameRow(r, previous));
+            if (index >= 0) SelectRow(index, ensureVisible: false);
+        }
+        if (followTail || wasAtBottom) ScrollToBottom();
+        if (previous == null && _grid.IsHandleCreated)
+        {
+            BeginInvoke(new Action(() =>
+            {
+                if (_grid.IsDisposed) return;
+                _grid.ClearSelection();
+                _grid.CurrentCell = null;
+            }));
+        }
+    }
+
+    private bool IsScrolledToBottom()
+    {
+        // An empty grid must not count as "at the bottom": a freshly loaded
+        // file should start at its first event, not its last.
+        if (_grid.RowCount == 0 || _grid.FirstDisplayedScrollingRowIndex < 0)
+        {
+            return false;
+        }
+        return _grid.FirstDisplayedScrollingRowIndex +
+               _grid.DisplayedRowCount(false) >= _grid.RowCount - 1;
+    }
+
+    private void ScrollToBottom()
+    {
+        if (_grid.RowCount == 0) return;
+        int displayed = Math.Max(1, _grid.DisplayedRowCount(false));
+        int index = Math.Max(0, _grid.RowCount - displayed);
+        if (_grid.FirstDisplayedScrollingRowIndex != index)
+        {
+            _grid.FirstDisplayedScrollingRowIndex = index;
+        }
+    }
+
+    /// <summary>
+    /// Re-applies the current Event Log filter and the shared Filter panel
+    /// state without rebuilding the row source.
+    /// </summary>
+    public void RefreshView() => ApplyFilter();
+
+    /// <summary>
+    /// Selects and reveals the row backing a Trace View event. Rows that are
+    /// filtered out or no longer retained leave the current selection alone
+    /// (official EventLogContent.a(acx), Application.decompiled.cs:282114).
+    /// </summary>
+    public bool SelectEventRow(TraceEventLabel label)
+    {
+        if (label == null || _visible.Count == 0) return false;
+        int lo = 0, hi = _visible.Count - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) / 2;
+            if (_visible[mid].Time < label.Time) lo = mid + 1;
+            else hi = mid - 1;
+        }
+        for (int i = lo; i < _visible.Count; i++)
+        {
+            LogRow row = _visible[i];
+            if (row.Time > label.Time + 5e-9) break;
+            bool match = ReferenceEquals(row.Event, label) ||
+                (label.SourceId != 0 &&
+                 (row.Event?.SourceId == label.SourceId ||
+                  row.Entry?.SourceId == label.SourceId));
+            if (!match) continue;
+            if (_grid.SelectedRows.Count == 1 &&
+                _grid.SelectedRows[0].Index == i)
+            {
+                return true;
+            }
+            SelectRow(i, ensureVisible: true);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Timestamp of the top displayed row (official e5).</summary>
+    public double? TopRowTime
+    {
+        get
+        {
+            int index = _grid.FirstDisplayedScrollingRowIndex;
+            return index >= 0 && index < _visible.Count
+                ? _visible[index].Time
+                : (double?)null;
+        }
+    }
+
+    /// <summary>Selects the first row at/after a time and activates it (official e4).</summary>
+    public bool SelectRowAtTime(double time, bool ensureVisible)
+    {
+        if (_visible.Count == 0) return false;
+        int lo = 0, hi = _visible.Count - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) / 2;
+            if (_visible[mid].Time < time) lo = mid + 1;
+            else hi = mid - 1;
+        }
+        if (lo >= _visible.Count) return false;
+        SelectRow(lo, ensureVisible);
+        ActivateRow(lo);
+        return true;
+    }
+
+    private void ApplyFilter()
+    {
+        string text = _filter.Text.Trim();
+        string kind = _kind.SelectedItem as string ?? "All events";
+        int top = _grid.RowCount > 0
+            ? _grid.FirstDisplayedScrollingRowIndex
+            : -1;
+        LogRow previous = SelectedRow();
+        _populating = true;
+        try
+        {
+            _visible.Clear();
+            foreach (var row in _all)
+            {
+                if (kind == "Context" && row.Category != "Context") continue;
+                if (kind == "Kernel / service" && row.Category != "Kernel / service") continue;
+                if (kind == "User events" && row.Category != "User events") continue;
+                if (kind == "ISR" &&
+                    row.Event?.Actor?.IsIsr != true &&
+                    row.Entry?.Actor?.IsIsr != true)
+                {
+                    continue;
+                }
+                if (Filter != null)
+                {
+                    if (row.IsContext)
+                    {
+                        if (!Filter.IsContextSwitchVisible(row.Context)) continue;
+                    }
+                    else
+                    {
+                        if (!Filter.IsActorVisible(row.ActorRef)) continue;
+                        if (!Filter.IsCategoryVisible(
+                            TraceFilter.CategoryOf(row.Kind)))
+                        {
+                            continue;
+                        }
+                    }
+                }
+                if (text.Length > 0 &&
+                    row.Actor.IndexOf(text, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    row.Text.IndexOf(text, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    continue;
+                }
+
+                _visible.Add(row);
+            }
+
+            // In virtual mode the grid only asks for the cells it paints;
+            // do not create a row object per log entry.
+            _grid.RowCount = 0;
+            _grid.RowCount = _visible.Count;
+            if (top >= 0 && _grid.RowCount > 0)
+            {
+                _grid.FirstDisplayedScrollingRowIndex =
+                    Math.Min(top, _grid.RowCount - 1);
+            }
+            // Keep the selected row across filter changes while it is still
+            // in the filtered model (official refresh does the same).
+            int restore = previous != null ? _visible.IndexOf(previous) : -1;
+            if (restore >= 0)
+            {
+                SelectRow(restore, ensureVisible: false);
+            }
+            else
+            {
+                _grid.ClearSelection();
+            }
+            _grid.Invalidate();
+        }
+        finally
+        {
+            _populating = false;
+        }
+    }
+
+    private LogRow SelectedRow()
+    {
+        if (_grid.SelectedRows.Count == 0) return null;
+        int index = _grid.SelectedRows[0].Index;
+        return index >= 0 && index < _visible.Count ? _visible[index] : null;
+    }
+
+    private void SelectRow(int index, bool ensureVisible)
+    {
+        if (index < 0 || index >= _grid.RowCount) return;
+        bool previous = _populating;
+        _populating = true;
+        try
+        {
+            _grid.ClearSelection();
+            _grid.CurrentCell = _grid.Rows[index].Cells[0];
+            _grid.Rows[index].Selected = true;
+            if (ensureVisible) EnsureRowVisible(index);
+        }
+        finally
+        {
+            _populating = previous;
+        }
+    }
+
+    private void EnsureRowVisible(int index)
+    {
+        if (index < 0 || index >= _grid.RowCount) return;
+        int first = _grid.FirstDisplayedScrollingRowIndex;
+        if (first < 0) return;
+        int displayed = Math.Max(1, _grid.DisplayedRowCount(false));
+        if (index < first)
+        {
+            _grid.FirstDisplayedScrollingRowIndex = index;
+        }
+        else if (index >= first + displayed)
+        {
+            _grid.FirstDisplayedScrollingRowIndex = index - displayed + 1;
+        }
+    }
+
+    private static bool SameRow(LogRow a, LogRow b)
+    {
+        if (a == null || b == null) return false;
+        if (a.IsContext != b.IsContext) return false;
+        if (a.IsContext)
+        {
+            return Math.Abs(a.Time - b.Time) < 1e-12 &&
+                   string.Equals(a.Context?.To, b.Context?.To,
+                       StringComparison.Ordinal);
+        }
+        long id = a.Entry?.SourceId ?? a.Event?.SourceId ?? 0;
+        long other = b.Entry?.SourceId ?? b.Event?.SourceId ?? 0;
+        if (id != 0 && other != 0) return id == other;
+        return Math.Abs(a.Time - b.Time) < 1e-12 &&
+               string.Equals(a.Actor, b.Actor, StringComparison.Ordinal) &&
+               string.Equals(a.Text, b.Text, StringComparison.Ordinal);
+    }
+
+    private void Grid_CellValueNeeded(object sender,
+        DataGridViewCellValueEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.RowIndex >= _visible.Count) return;
+        LogRow row = _visible[e.RowIndex];
+        switch (e.ColumnIndex)
+        {
+            case 0:
+                e.Value = TraceFormat.Clock(row.Time);
+                break;
+            case 1:
+                e.Value = row.Actor;
+                break;
+            case 2:
+                e.Value = row.Text;
+                break;
+        }
+    }
+
+    private void Grid_CellFormatting(object sender,
+        DataGridViewCellFormattingEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.RowIndex >= _visible.Count) return;
+        Color? back = _visible[e.RowIndex].Kind switch
+        {
+            EventKind.Block => Color.FromArgb(0xFD, 0xE7, 0xE7),
+            EventKind.Return => Color.FromArgb(0xE8, 0xF5, 0xE9),
+            EventKind.Timeout => Color.FromArgb(0xFF, 0xF1, 0xDC),
+            EventKind.UserEvent => Color.FromArgb(0xFF, 0xFA, 0xD6),
+            EventKind.Notice => Color.FromArgb(0xE7, 0xF3, 0xFF),
+            _ => (Color?)null,
+        };
+        if (back.HasValue) e.CellStyle.BackColor = back.Value;
+    }
+
+    private void RaiseSelection()
+    {
+        if (_populating || !SyncOnClick || !_grid.ContainsFocus) return;
+        if (_grid.SelectedRows.Count == 0) return;
+        ActivateRow(_grid.SelectedRows[0].Index);
+    }
+
+    private void ActivateRow(int index)
+    {
+        if (index < 0 || index >= _visible.Count) return;
+        LogRow row = _visible[index];
+        if (row.IsContext)
+        {
+            // Official context switches are ac6 task-switch events and map
+            // to a fragment selection of the switched-in actor.
+            ContextSwitchActivated?.Invoke(this, row.Context);
+            return;
+        }
+        if (row.Event != null)
+        {
+            EventActivated?.Invoke(this, row.Event);
+            return;
+        }
+        if (row.Entry?.Actor != null)
+        {
+            // Full-log rows may not have a Trace View label (the canvas has
+            // a smaller label budget). Build a transient label for selection;
+            // SourceId lets the viewer resolve the real canvas label.
+            EventActivated?.Invoke(this, new TraceEventLabel
+            {
+                Time = row.Entry.Time,
+                Actor = row.Entry.Actor,
+                Text = row.Entry.Text,
+                Kind = row.Entry.Kind,
+                SourceId = row.Entry.SourceId,
+            });
+        }
+    }
+
+    private sealed class LogRow
+    {
+        public double Time;
+        public string Actor = "";
+        public string Text = "";
+        public string Category = "";
+        public EventKind Kind;
+        public TraceEventLabel Event;
+        public TraceLogEntry Entry;
+        public bool IsContext;
+        public ContextSwitchRow Context;
+
+        public TraceActor ActorRef =>
+            Event != null ? Event.Actor : Entry?.Actor;
+    }
+}
+
+public sealed class SelectionDetailsPanel : DockContent
+{
+    private readonly TreeView _tree = new();
+    private readonly Button _previous = new();
+    private readonly Button _next = new();
+    private readonly Font _italic = new("Segoe UI", 8.5f, FontStyle.Italic);
+    private DemoTrace _trace;
+    private TraceActor _actor;
+    private List<TraceInstance> _instances;
+    private TraceInstance _instance;
+
+    /// <summary>Previous/Next instance navigation request.</summary>
+    public event EventHandler<TraceInstance> InstanceRequested;
+
+    /// <summary>Double-click on a tagged node (timestamp / instance / event).</summary>
+    public event EventHandler<object> NodeActivated;
+
+    public SelectionDetailsPanel()
+    {
+        Text = "Selection Details";
+        TabText = "Selection Details";
+        HideOnClose = true;
+        CloseButton = true;
+        CloseButtonVisible = true;
+        BackColor = Color.White;
+
+        // Official designer: 5 columns (80 / 50% / 60 / 50% / 80) with
+        // Previous and Next in the outer columns of the first row.
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 5,
+            RowCount = 2,
+            BackColor = Color.White,
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80f));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60f));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80f));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+        var tip = new ToolTip();
+        _previous.Text = "Previous";
+        _previous.Size = new Size(74, 28);
+        _previous.Anchor = AnchorStyles.Left;
+        _previous.Enabled = false;
+        tip.SetToolTip(_previous, "Select Previous");
+        _previous.Click += (_, _) => RequestInstance(
+            _instance == null || _instances == null ? null :
+                TraceInstanceQueries.Previous(_instances, _instance));
+
+        _next.Text = "Next";
+        _next.Size = new Size(74, 28);
+        _next.Anchor = AnchorStyles.Right;
+        _next.Enabled = false;
+        tip.SetToolTip(_next, "Select Next");
+        _next.Click += (_, _) => RequestInstance(
+            _instance == null || _instances == null ? null :
+                TraceInstanceQueries.Next(_instances, _instance));
+
+        layout.Controls.Add(_previous, 0, 0);
+        layout.Controls.Add(_next, 4, 0);
+
+        _tree.Dock = DockStyle.Fill;
+        _tree.BorderStyle = BorderStyle.None;
+        _tree.ShowLines = false;
+        _tree.ShowNodeToolTips = true;
+        _tree.FullRowSelect = true;
+        _tree.HideSelection = false;
+        _tree.ItemHeight = 22;
+        _tree.Font = new Font("Segoe UI", 8.5f);
+        _tree.BackColor = Color.White;
+        _tree.NodeMouseDoubleClick += (_, e) =>
+        {
+            if (e.Node?.Tag != null) NodeActivated?.Invoke(this, e.Node.Tag);
+        };
+        layout.Controls.Add(_tree, 0, 1);
+        layout.SetColumnSpan(_tree, 5);
+        Controls.Add(layout);
+
+        UpdateSelection(null, null);
+    }
+
+    protected override string GetPersistString() => "SelectionDetails";
+
+    public void UpdateSelection(TraceSelectionEventArgs selection, DemoTrace trace)
+    {
+        _trace = trace;
+        _tree.BeginUpdate();
+        try
+        {
+            _tree.Nodes.Clear();
+            _actor = null;
+            _instances = null;
+            _instance = null;
+            _previous.Enabled = false;
+            _next.Enabled = false;
+
+            if (selection?.Actor == null)
+            {
+                _tree.Nodes.Add("(Nothing Selected)");
+                Text = "Selection Details";
+                TabText = "Selection Details";
+                return;
+            }
+
+            _actor = selection.Actor;
+            Text = "Selection Details - " + _actor.Name;
+            TabText = Text;
+
+            // Official m7: data-event selections show event details; the
+            // instance metrics tree is for fragment/instance selections.
+            if (selection.Source == TraceSelectionSource.Event &&
+                selection.Label != null)
+            {
+                BuildEventTree(selection);
+            }
+            else
+            {
+                BuildInstanceTree(selection);
+            }
+        }
+        finally
+        {
+            _tree.EndUpdate();
+        }
+    }
+
+    private void BuildEventTree(TraceSelectionEventArgs selection)
+    {
+        var root = _tree.Nodes.Add(selection.Label.Text);
+        root.Tag = selection.Label;
+        root.Nodes.Add("Actor: " + _actor.Name);
+        root.Nodes.Add("Time: " + TraceFormat.Clock(selection.Time));
+        root.Nodes.Add("Event type: " + selection.Label.Kind);
+        root.ExpandAll();
+    }
+
+    private void BuildInstanceTree(TraceSelectionEventArgs selection)
+    {
+        _instances = TraceInstanceQueries.ForActor(_actor);
+        _instance = selection.Fragment != null
+            ? TraceInstanceQueries.FindByFragment(_instances, selection.Fragment)
+            : TraceInstanceQueries.FindByTime(_instances, selection.Time);
+        if (_instance == null && _instances.Count > 0)
+        {
+            _instance = _instances
+                .OrderBy(i => Math.Abs(i.Start - selection.Time))
+                .FirstOrDefault();
+        }
+        if (_instance == null)
+        {
+            var fallback = _tree.Nodes.Add(_actor.Name);
+            fallback.Nodes.Add("Priority: " + _actor.Priority);
+            fallback.ExpandAll();
+            return;
+        }
+
+        var root = _tree.Nodes.Add(
+            $"{_actor.Name} inst {_instance.Index + 1}");
+        root.Tag = _instance;
+
+        if (selection.SliceStart.HasValue && selection.SliceEnd.HasValue)
+        {
+            double sliceStart = selection.SliceStart.Value;
+            double sliceEnd = selection.SliceEnd.Value;
+            double length = Math.Max(1e-12, sliceEnd - sliceStart);
+            root.Nodes.Add("Interval: " + TraceFormat.Clock(sliceStart) +
+                " - " + TraceFormat.Clock(sliceEnd));
+            root.Nodes.Add("Usage in slice: " +
+                TraceFormat.Duration(selection.SliceUsageSeconds) +
+                " (" + (100.0 * selection.SliceUsageSeconds / length)
+                    .ToString("0.00") + " %)");
+        }
+
+        var instanceNode = root.Nodes.Add(
+            $"Instance: {_instance.Index + 1}/{_instances.Count}");
+        instanceNode.Tag = _instance;
+
+        var cores = _instance.Fragments.Select(f => f.Core)
+            .Distinct().OrderBy(c => c).ToList();
+        instanceNode.Nodes.Add("Executing on: " +
+            (cores.Count == 0
+                ? "CPU 0"
+                : string.Join(", ", cores.Select(c => "CPU " + c))));
+
+        var starts = instanceNode.Nodes.Add(
+            "Starts at: " + TraceFormat.Clock(_instance.Start));
+        starts.Tag = _instance.Start;
+        var finish = instanceNode.Nodes.Add(
+            "Finish at: " + TraceFormat.Clock(_instance.End));
+        finish.Tag = _instance.End;
+
+        var previous = TraceInstanceQueries.Previous(_instances, _instance);
+        var next = TraceInstanceQueries.Next(_instances, _instance);
+        AddNeighbor(instanceNode, "Previous Start: ", previous, _instance,
+            previousSide: true);
+        AddNeighbor(instanceNode, "Next Start: ", next, _instance,
+            previousSide: false);
+
+        TraceInstanceQueries.ExecutionStats(_instances,
+            out double execMin, out double execAvg, out double execMax);
+        var execution = root.Nodes.Add(
+            "Execution Time: " + TraceFormat.Duration(_instance.Execution));
+        execution.Nodes.Add("Lowest: " + TraceFormat.Duration(execMin));
+        execution.Nodes.Add("Average: " + TraceFormat.Duration(execAvg));
+        execution.Nodes.Add("Highest: " + TraceFormat.Duration(execMax));
+
+        TraceInstanceQueries.ResponseStats(_instances,
+            out double respMin, out double respAvg, out double respMax);
+        var response = root.Nodes.Add(
+            "Response Time: " + TraceFormat.Duration(_instance.Response));
+        response.Nodes.Add("Lowest: " + TraceFormat.Duration(respMin));
+        response.Nodes.Add("Average: " + TraceFormat.Duration(respAvg));
+        response.Nodes.Add("Highest: " + TraceFormat.Duration(respMax));
+
+        TraceInstanceQueries.FragmentationStats(_instances,
+            out int fragMin, out double fragAvg, out int fragMax);
+        var fragmentation = root.Nodes.Add(
+            "Fragmentation: " + _instance.Fragmentation);
+        fragmentation.Nodes.Add("Lowest: " + fragMin);
+        fragmentation.Nodes.Add("Average: " + fragAvg.ToString("0.##"));
+        fragmentation.Nodes.Add("Highest: " + fragMax);
+
+        double span = _trace == null
+            ? 0
+            : Math.Max(1e-12, _trace.End - _trace.Start);
+        double executionTotal = _instances.Sum(i => i.Execution);
+        double cpu = span > 0 ? 100.0 * executionTotal / span : 0;
+        root.Nodes.Add("CPU Usage: " + cpu.ToString("0.0") + " %");
+        root.Nodes.Add("Priority: " + _actor.Priority);
+
+        if (_instance.Incomplete)
+        {
+            foreach (var node in new[] { instanceNode, execution, response, fragmentation })
+            {
+                node.NodeFont = _italic;
+                node.ToolTipText =
+                    "Instance is potentially incomplete, values could be wrong";
+            }
+        }
+
+        root.ExpandAll();
+        _previous.Enabled = previous != null;
+        _next.Enabled = next != null;
+    }
+
+    private void AddNeighbor(TreeNode parent, string prefix,
+        TraceInstance neighbor, TraceInstance current, bool previousSide)
+    {
+        if (neighbor == null)
+        {
+            parent.Nodes.Add(prefix + "-");
+            return;
+        }
+        var node = parent.Nodes.Add(prefix + TraceFormat.Clock(neighbor.Start));
+        node.Tag = neighbor.Start;
+        if (previousSide)
+        {
+            node.Nodes.Add("Separation: " +
+                (current.Start >= neighbor.End
+                    ? TraceFormat.Duration(current.Start - neighbor.End)
+                    : "-"));
+            node.Nodes.Add("Period: " +
+                TraceFormat.Duration(current.Start - neighbor.Start));
+        }
+        else
+        {
+            node.Nodes.Add("Separation: " +
+                (neighbor.Start >= current.End
+                    ? TraceFormat.Duration(neighbor.Start - current.End)
+                    : "-"));
+            node.Nodes.Add("Period: " +
+                TraceFormat.Duration(neighbor.Start - current.Start));
+        }
+    }
+
+    private void RequestInstance(TraceInstance instance)
+    {
+        if (instance == null) return;
+        InstanceRequested?.Invoke(this, instance);
+    }
+}
+
+/// <summary>
+/// Official Tracealyzer 4.12 "Actor Overview": actor selector, instance
+/// table (Start/End/Execution/Response/Fragmentation), embedded Instance
+/// Details tree and a Performed Events list. The official window floats and
+/// lays these out left/right; our docked pane stacks them vertically.
+/// Stack usage is intentionally NOT shown here - official has a separate
+/// Stack Usage view (unused-stack plot).
+/// </summary>
+public sealed class ActorInformationPanel : DockContent
+{
+    private const int EmSetCueBanner = 0x1501;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll",
+        CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg,
+        IntPtr wParam, string lParam);
+
+    private readonly ComboBox _actorCombo = new();
+    private readonly DataGridView _instanceGrid = new();
+    private readonly TreeView _details = new();
+    private readonly TextBox _eventFilter = new();
+    private readonly ListView _eventList = new();
+    private readonly Label _eventCount = new();
+    private readonly Font _italic = new("Segoe UI", 8.5f, FontStyle.Italic);
+    private DemoTrace _trace;
+    private Dictionary<TraceActor, List<TraceLogEntry>> _eventsByActor = new();
+    private TraceActor _actor;
+    private List<TraceInstance> _instances = new();
+    private TraceInstance _instance;
+    private List<TraceLogEntry> _eventRows = new();
+    private bool _updating;
+
+    /// <summary>Instance row / tagged tree node navigation request.</summary>
+    public event EventHandler<TraceSelectionEventArgs> NavigateRequested;
+
+    /// <summary>Double-click on a Performed Events row.</summary>
+    public event EventHandler<TraceLogEntry> EventActivated;
+
+    public ActorInformationPanel()
+    {
+        Text = "Actor Overview";
+        TabText = "Actor Overview";
+        HideOnClose = true;
+        CloseButton = true;
+        CloseButtonVisible = true;
+        BackColor = Color.White;
+
+        var top = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 32,
+            Padding = new Padding(4, 4, 4, 2),
+            BackColor = Color.White,
+        };
+        _actorCombo.Dock = DockStyle.Fill;
+        _actorCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+        _actorCombo.DrawMode = DrawMode.OwnerDrawFixed;
+        _actorCombo.ItemHeight = 20;
+        _actorCombo.Font = new Font("Segoe UI", 8.5f);
+        _actorCombo.DrawItem += ActorCombo_DrawItem;
+        _actorCombo.SelectedIndexChanged += (_, _) =>
+        {
+            if (_updating) return;
+            if (_actorCombo.SelectedItem is ActorChoice choice)
+            {
+                SetActor(choice.Actor, null);
+            }
+        };
+        top.Controls.Add(_actorCombo);
+
+        _instanceGrid.Dock = DockStyle.Fill;
+        _instanceGrid.AllowUserToAddRows = false;
+        _instanceGrid.AllowUserToDeleteRows = false;
+        _instanceGrid.AllowUserToResizeRows = false;
+        _instanceGrid.ReadOnly = true;
+        _instanceGrid.RowHeadersVisible = false;
+        _instanceGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        _instanceGrid.MultiSelect = false;
+        _instanceGrid.BackgroundColor = Color.White;
+        _instanceGrid.BorderStyle = BorderStyle.None;
+        _instanceGrid.EnableHeadersVisualStyles = false;
+        _instanceGrid.ColumnHeadersDefaultCellStyle.BackColor =
+            Color.FromArgb(0xF7, 0xF8, 0xFA);
+        _instanceGrid.ColumnHeadersDefaultCellStyle.ForeColor =
+            Color.FromArgb(0x55, 0x5F, 0x6B);
+        _instanceGrid.ColumnHeadersDefaultCellStyle.Font =
+            new Font("Segoe UI", 8f, FontStyle.Bold);
+        _instanceGrid.DefaultCellStyle.Font = new Font("Segoe UI", 8f);
+        _instanceGrid.DefaultCellStyle.SelectionBackColor =
+            Color.FromArgb(0xCC, 0xE4, 0xFF);
+        _instanceGrid.DefaultCellStyle.SelectionForeColor = Color.Black;
+        // Official columns are fixed width; the narrow dock pane scrolls
+        // horizontally instead of squeezing/clipping the headers.
+        _instanceGrid.AutoSizeColumnsMode =
+            DataGridViewAutoSizeColumnsMode.None;
+        _instanceGrid.RowTemplate.Height = 25;
+        _instanceGrid.ColumnHeadersHeight = 25;
+        string[] instanceHeaders =
+        {
+            "Start Time", "End Time", "Execution Time",
+            "Response Time", "Fragmentation",
+        };
+        int[] instanceWidths = { 92, 92, 96, 96, 90 };
+        for (int i = 0; i < instanceHeaders.Length; i++)
+        {
+            _instanceGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = instanceHeaders[i],
+                Width = instanceWidths[i],
+                MinimumWidth = 64,
+                SortMode = DataGridViewColumnSortMode.NotSortable,
+            });
+        }
+        _instanceGrid.SelectionChanged += (_, _) =>
+        {
+            if (_updating) return;
+            if (_instanceGrid.SelectedRows.Count == 0) return;
+            if (_instanceGrid.SelectedRows[0].Tag is TraceInstance instance)
+            {
+                SelectInstance(instance, navigate: true);
+            }
+        };
+
+        _details.Dock = DockStyle.Fill;
+        _details.BorderStyle = BorderStyle.None;
+        _details.ShowLines = false;
+        _details.ShowNodeToolTips = true;
+        _details.FullRowSelect = true;
+        _details.HideSelection = false;
+        _details.ItemHeight = 22;
+        _details.Font = new Font("Segoe UI", 8.5f);
+        _details.BackColor = Color.White;
+        _details.NodeMouseClick += Details_NodeMouseClick;
+
+        var detailsBox = new GroupBox
+        {
+            Text = "Instance Details",
+            Dock = DockStyle.Fill,
+            Padding = new Padding(6, 18, 6, 6),
+        };
+        detailsBox.Controls.Add(_details);
+
+        _eventFilter.Dock = DockStyle.Top;
+        _eventFilter.Height = 24;
+        _eventFilter.Font = new Font("Segoe UI", 8.5f);
+        _eventFilter.TextChanged += (_, _) => UpdateEventList();
+
+        _eventCount.Dock = DockStyle.Bottom;
+        _eventCount.Height = 18;
+        _eventCount.TextAlign = ContentAlignment.MiddleLeft;
+        _eventCount.Font = new Font("Segoe UI", 8f);
+        _eventCount.ForeColor = Color.FromArgb(0x55, 0x5F, 0x6B);
+        _eventCount.Text = "Showing 0 event(s)";
+
+        _eventList.Dock = DockStyle.Fill;
+        _eventList.View = View.Details;
+        _eventList.FullRowSelect = true;
+        _eventList.MultiSelect = false;
+        _eventList.HideSelection = false;
+        _eventList.VirtualMode = true;
+        _eventList.Font = new Font("Segoe UI", 8.5f);
+        _eventList.Columns.Add("Timestamp", 100);
+        _eventList.Columns.Add("Event", 260);
+        _eventList.RetrieveVirtualItem += EventList_RetrieveVirtualItem;
+        _eventList.DoubleClick += (_, _) =>
+        {
+            if (_eventList.SelectedIndices.Count == 0) return;
+            int index = _eventList.SelectedIndices[0];
+            if (index >= 0 && index < _eventRows.Count)
+                EventActivated?.Invoke(this, _eventRows[index]);
+        };
+        _eventList.Resize += (_, _) =>
+        {
+            if (_eventList.Columns.Count < 2) return;
+            _eventList.Columns[1].Width = Math.Max(120,
+                _eventList.ClientSize.Width - _eventList.Columns[0].Width - 24);
+        };
+
+        var eventsBox = new GroupBox
+        {
+            Text = "Performed Events",
+            Dock = DockStyle.Fill,
+            Padding = new Padding(6, 18, 6, 6),
+        };
+        eventsBox.Controls.Add(_eventList);
+        eventsBox.Controls.Add(_eventCount);
+        eventsBox.Controls.Add(_eventFilter);
+
+        var lower = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+        };
+        lower.RowStyles.Add(new RowStyle(SizeType.Percent, 45f));
+        lower.RowStyles.Add(new RowStyle(SizeType.Percent, 55f));
+        lower.Controls.Add(detailsBox, 0, 0);
+        lower.Controls.Add(eventsBox, 0, 1);
+
+        var body = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+        };
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 35f));
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 65f));
+        body.Controls.Add(_instanceGrid, 0, 0);
+        body.Controls.Add(lower, 0, 1);
+
+        Controls.Add(body);
+        Controls.Add(top);
+
+        UpdateSelection(null, null);
+    }
+
+    protected override string GetPersistString() => "ActorInformation";
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (_eventFilter.IsHandleCreated)
+        {
+            SendMessage(_eventFilter.Handle, EmSetCueBanner, (IntPtr)1,
+                "Filter events by text");
+        }
+    }
+
+    /// <summary>Rebuilds the actor list and per-actor event index.</summary>
+    public void SetTrace(DemoTrace trace)
+    {
+        string previousName = _actor?.Name;
+        double? previousInstanceStart = _instance?.Start;
+        _trace = trace;
+        _eventsByActor = new Dictionary<TraceActor, List<TraceLogEntry>>();
+        if (trace != null)
+        {
+            foreach (var entry in trace.Log)
+            {
+                if (entry.Actor == null) continue;
+                if (!_eventsByActor.TryGetValue(entry.Actor, out var list))
+                {
+                    list = new List<TraceLogEntry>();
+                    _eventsByActor[entry.Actor] = list;
+                }
+                list.Add(entry);
+            }
+        }
+
+        _updating = true;
+        try
+        {
+            _actorCombo.Items.Clear();
+            if (trace != null)
+            {
+                foreach (var actor in trace.Actors)
+                {
+                    _actorCombo.Items.Add(new ActorChoice(actor));
+                }
+            }
+            int index = 0;
+            if (previousName != null)
+            {
+                for (int i = 0; i < _actorCombo.Items.Count; i++)
+                {
+                    if (string.Equals(
+                        ((ActorChoice)_actorCombo.Items[i]).Actor.Name,
+                        previousName, StringComparison.Ordinal))
+                    {
+                        index = i;
+                        break;
+                    }
+                }
+            }
+            if (_actorCombo.Items.Count > 0)
+            {
+                _actorCombo.SelectedIndex = index;
+            }
+        }
+        finally
+        {
+            _updating = false;
+        }
+
+        if (_actorCombo.SelectedItem is ActorChoice choice)
+        {
+            SetActor(choice.Actor, previousInstanceStart);
+        }
+        else
+        {
+            SetActor(null, null);
+        }
+    }
+
+    public void UpdateSelection(TraceSelectionEventArgs selection, DemoTrace trace)
+    {
+        if (trace != null && !ReferenceEquals(trace, _trace))
+        {
+            SetTrace(trace);
+        }
+        if (selection?.Actor == null)
+        {
+            // Live refresh clears the viewer selection; keep the last actor.
+            if (_actor != null && _instance == null) BuildActorSummary();
+            return;
+        }
+
+        double time = selection.Fragment?.Start ?? selection.Time;
+        if (!ReferenceEquals(selection.Actor, _actor))
+        {
+            SelectComboActor(selection.Actor);
+            SetActor(selection.Actor, time);
+            return;
+        }
+        var instance = selection.Fragment != null
+            ? TraceInstanceQueries.FindByFragment(_instances, selection.Fragment)
+            : TraceInstanceQueries.FindByTime(_instances, selection.Time);
+        if (instance != null)
+        {
+            SelectInstance(instance, navigate: false);
+        }
+        else
+        {
+            BuildActorSummary();
+        }
+    }
+
+    private void SelectComboActor(TraceActor actor)
+    {
+        _updating = true;
+        try
+        {
+            for (int i = 0; i < _actorCombo.Items.Count; i++)
+            {
+                if (ReferenceEquals(
+                    ((ActorChoice)_actorCombo.Items[i]).Actor, actor))
+                {
+                    _actorCombo.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    private void SetActor(TraceActor actor, double? selectTime)
+    {
+        _actor = actor;
+        _instances = actor == null
+            ? new List<TraceInstance>()
+            : TraceInstanceQueries.ForActor(actor);
+        _instance = null;
+        Text = actor == null
+            ? "Actor Overview"
+            : "Actor Overview - " + actor.Name;
+        TabText = Text;
+
+        _updating = true;
+        try
+        {
+            _instanceGrid.Rows.Clear();
+            foreach (var instance in _instances)
+            {
+                int index = _instanceGrid.Rows.Add(
+                    TraceFormat.Clock(instance.Start),
+                    TraceFormat.Clock(instance.End),
+                    TraceFormat.Duration(instance.Execution),
+                    TraceFormat.Duration(instance.Response),
+                    instance.Fragmentation.ToString());
+                _instanceGrid.Rows[index].Tag = instance;
+            }
+            _instanceGrid.ClearSelection();
+        }
+        finally
+        {
+            _updating = false;
+        }
+
+        if (selectTime.HasValue && _instances.Count > 0)
+        {
+            var instance = TraceInstanceQueries.FindByTime(_instances,
+                    selectTime.Value) ??
+                _instances.OrderBy(i => Math.Abs(i.Start - selectTime.Value))
+                    .FirstOrDefault();
+            SelectInstance(instance, navigate: false);
+        }
+        else
+        {
+            BuildActorSummary();
+            UpdateEventList();
+        }
+    }
+
+    private void SelectInstance(TraceInstance instance, bool navigate)
+    {
+        _instance = instance;
+        if (instance == null)
+        {
+            BuildActorSummary();
+            UpdateEventList();
+            return;
+        }
+
+        int index = _instances.IndexOf(instance);
+        _updating = true;
+        try
+        {
+            _instanceGrid.ClearSelection();
+            if (index >= 0 && index < _instanceGrid.Rows.Count)
+            {
+                _instanceGrid.CurrentCell =
+                    _instanceGrid.Rows[index].Cells[0];
+                _instanceGrid.Rows[index].Selected = true;
+            }
+        }
+        finally
+        {
+            _updating = false;
+        }
+
+        BuildInstanceDetails(instance);
+        UpdateEventList();
+        if (navigate)
+        {
+            NavigateRequested?.Invoke(this, SelectionFor(instance));
+        }
+    }
+
+    private TraceSelectionEventArgs SelectionFor(TraceInstance instance) =>
+        new()
+        {
+            Actor = instance.Actor,
+            Time = instance.Start,
+            Fragment = instance.Fragments.Count > 0
+                ? instance.Fragments[0]
+                : null,
+            Label = null,
+            Source = TraceSelectionSource.Fragment,
+        };
+
+    private void BuildActorSummary()
+    {
+        _details.BeginUpdate();
+        try
+        {
+            _details.Nodes.Clear();
+            if (_actor == null)
+            {
+                _details.Nodes.Add("(no actor selected)");
+                return;
+            }
+            var root = _details.Nodes.Add(_actor.Name);
+            root.Nodes.Add("Instances: " + _instances.Count);
+            double span = _trace == null
+                ? 0
+                : Math.Max(1e-12, _trace.End - _trace.Start);
+            double execution = _instances.Sum(i => i.Execution);
+            double wait = _instances.Sum(i =>
+                Math.Max(0, i.Response - i.Execution));
+            double percent = span > 0 ? 100.0 * execution / span : 0;
+            root.Nodes.Add("Total CPU time: " +
+                TraceFormat.Duration(execution) +
+                " (" + percent.ToString("0.0") + " %)");
+            root.Nodes.Add("Total Wait time: " +
+                TraceFormat.Duration(wait));
+            root.ExpandAll();
+        }
+        finally
+        {
+            _details.EndUpdate();
+        }
+    }
+
+    private void BuildInstanceDetails(TraceInstance instance)
+    {
+        _details.BeginUpdate();
+        try
+        {
+            _details.Nodes.Clear();
+            var root = _details.Nodes.Add(instance.Actor.Name);
+            root.Tag = instance;
+
+            var instanceNode = root.Nodes.Add(
+                $"Instance: {instance.Index + 1}/{_instances.Count}");
+            instanceNode.Tag = instance;
+            var cores = instance.Fragments.Select(f => f.Core)
+                .Distinct().OrderBy(c => c).ToList();
+            instanceNode.Nodes.Add("Executing on: " +
+                (cores.Count == 0
+                    ? "CPU 0"
+                    : string.Join(", ", cores.Select(c => "CPU " + c))));
+
+            var starts = instanceNode.Nodes.Add(
+                "Starts at: " + TraceFormat.Clock(instance.Start));
+            starts.Tag = instance.Start;
+            var finish = instanceNode.Nodes.Add(
+                "Finish at: " + TraceFormat.Clock(instance.End));
+            finish.Tag = instance.End;
+
+            var previous = TraceInstanceQueries.Previous(_instances, instance);
+            var next = TraceInstanceQueries.Next(_instances, instance);
+            AddNeighbor(instanceNode, "Previous Start: ", previous, instance,
+                previousSide: true);
+            AddNeighbor(instanceNode, "Next Start: ", next, instance,
+                previousSide: false);
+
+            TraceInstanceQueries.ExecutionStats(_instances,
+                out double execMin, out double execAvg, out double execMax);
+            var execution = root.Nodes.Add(
+                "Execution Time: " + TraceFormat.Duration(instance.Execution));
+            execution.Nodes.Add(LowestNode("Lowest: ",
+                TraceFormat.Duration(execMin), _instances, i => i.Execution,
+                lowest: true));
+            execution.Nodes.Add("Average: " + TraceFormat.Duration(execAvg));
+            execution.Nodes.Add(LowestNode("Highest: ",
+                TraceFormat.Duration(execMax), _instances, i => i.Execution,
+                lowest: false));
+
+            TraceInstanceQueries.ResponseStats(_instances,
+                out double respMin, out double respAvg, out double respMax);
+            var response = root.Nodes.Add(
+                "Response Time: " + TraceFormat.Duration(instance.Response));
+            response.Nodes.Add(LowestNode("Lowest: ",
+                TraceFormat.Duration(respMin), _instances, i => i.Response,
+                lowest: true));
+            response.Nodes.Add("Average: " + TraceFormat.Duration(respAvg));
+            response.Nodes.Add(LowestNode("Highest: ",
+                TraceFormat.Duration(respMax), _instances, i => i.Response,
+                lowest: false));
+
+            TraceInstanceQueries.FragmentationStats(_instances,
+                out int fragMin, out double fragAvg, out int fragMax);
+            var fragmentation = root.Nodes.Add(
+                "Fragmentation: " + instance.Fragmentation);
+            fragmentation.Nodes.Add(LowestNode("Lowest: ", fragMin.ToString(),
+                _instances, i => i.Fragmentation, lowest: true));
+            fragmentation.Nodes.Add("Average: " + fragAvg.ToString("0.##"));
+            fragmentation.Nodes.Add(LowestNode("Highest: ", fragMax.ToString(),
+                _instances, i => i.Fragmentation, lowest: false));
+
+            double span = _trace == null
+                ? 0
+                : Math.Max(1e-12, _trace.End - _trace.Start);
+            double executionTotal = _instances.Sum(i => i.Execution);
+            double cpu = span > 0 ? 100.0 * executionTotal / span : 0;
+            root.Nodes.Add("CPU Usage: " + cpu.ToString("0.0") + " %");
+            root.Nodes.Add("Priority: " + instance.Actor.Priority);
+
+            if (instance.Incomplete)
+            {
+                foreach (var node in new[]
+                {
+                    instanceNode, execution, response, fragmentation,
+                })
+                {
+                    node.NodeFont = _italic;
+                    node.ToolTipText =
+                        "Instance is potentially incomplete, values could be wrong";
+                }
+            }
+
+            root.ExpandAll();
+        }
+        finally
+        {
+            _details.EndUpdate();
+        }
+    }
+
+    private static TreeNode LowestNode(string prefix, string text,
+        List<TraceInstance> instances, Func<TraceInstance, double> selector,
+        bool lowest)
+    {
+        var node = new TreeNode(prefix + text);
+        TraceInstance match = null;
+        double best = lowest ? double.MaxValue : double.MinValue;
+        foreach (var instance in instances)
+        {
+            double value = selector(instance);
+            if (lowest ? value < best : value > best)
+            {
+                best = value;
+                match = instance;
+            }
+        }
+        if (match != null) node.Tag = match;
+        return node;
+    }
+
+    private void AddNeighbor(TreeNode parent, string prefix,
+        TraceInstance neighbor, TraceInstance current, bool previousSide)
+    {
+        if (neighbor == null)
+        {
+            parent.Nodes.Add(prefix + "-");
+            return;
+        }
+        var node = parent.Nodes.Add(prefix + TraceFormat.Clock(neighbor.Start));
+        node.Tag = neighbor.Start;
+        if (previousSide)
+        {
+            node.Nodes.Add("Separation: " +
+                (current.Start >= neighbor.End
+                    ? TraceFormat.Duration(current.Start - neighbor.End)
+                    : "-"));
+            node.Nodes.Add("Period: " +
+                TraceFormat.Duration(current.Start - neighbor.Start));
+        }
+        else
+        {
+            node.Nodes.Add("Separation: " +
+                (neighbor.Start >= current.End
+                    ? TraceFormat.Duration(neighbor.Start - current.End)
+                    : "-"));
+            node.Nodes.Add("Period: " +
+                TraceFormat.Duration(neighbor.Start - current.Start));
+        }
+    }
+
+    private void Details_NodeMouseClick(object sender,
+        TreeNodeMouseClickEventArgs e)
+    {
+        if (e.Node?.Tag is double time)
+        {
+            NavigateRequested?.Invoke(this, new TraceSelectionEventArgs
+            {
+                Actor = _actor,
+                Time = time,
+                Source = TraceSelectionSource.Actor,
+            });
+        }
+        else if (e.Node?.Tag is TraceInstance instance)
+        {
+            SelectInstance(instance, navigate: true);
+        }
+    }
+
+    private void UpdateEventList()
+    {
+        _eventRows = new List<TraceLogEntry>();
+        int total = 0;
+        if (_actor != null &&
+            _eventsByActor.TryGetValue(_actor, out var all))
+        {
+            total = all.Count;
+            string filter = _eventFilter.Text.Trim();
+            foreach (var entry in all)
+            {
+                if (_instance != null &&
+                    (entry.Time < _instance.Start ||
+                     entry.Time > _instance.End))
+                {
+                    continue;
+                }
+                if (filter.Length > 0 &&
+                    entry.Text.IndexOf(filter,
+                        StringComparison.OrdinalIgnoreCase) < 0 &&
+                    entry.ActorName.IndexOf(filter,
+                        StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    continue;
+                }
+                _eventRows.Add(entry);
+            }
+        }
+        _eventList.VirtualListSize = _eventRows.Count;
+        _eventList.Invalidate();
+        _eventCount.Text = _eventFilter.Text.Trim().Length == 0
+            ? $"Showing {_eventRows.Count} event(s)"
+            : $"Showing {_eventRows.Count} (of {total}) event(s)";
+    }
+
+    private void EventList_RetrieveVirtualItem(object sender,
+        RetrieveVirtualItemEventArgs e)
+    {
+        if (e.ItemIndex < 0 || e.ItemIndex >= _eventRows.Count) return;
+        var entry = _eventRows[e.ItemIndex];
+        var item = new ListViewItem(TraceFormat.Clock(entry.Time));
+        item.SubItems.Add(entry.Text);
+        e.Item = item;
+    }
+
+    private void ActorCombo_DrawItem(object sender, DrawItemEventArgs e)
+    {
+        e.DrawBackground();
+        if (e.Index < 0 || e.Index >= _actorCombo.Items.Count) return;
+        if (_actorCombo.Items[e.Index] is not ActorChoice choice) return;
+        var bounds = e.Bounds;
+        using (var brush = new SolidBrush(choice.Actor.Color))
+        {
+            e.Graphics.FillRectangle(brush, bounds.Left + 4,
+                bounds.Top + Math.Max(0, (bounds.Height - 12) / 2),
+                12, 12);
+        }
+        bool selected = (e.State & DrawItemState.Selected) != 0;
+        using var textBrush = new SolidBrush(selected
+            ? SystemColors.HighlightText
+            : SystemColors.ControlText);
+        e.Graphics.DrawString(choice.Actor.Name, e.Font, textBrush,
+            bounds.Left + 22, bounds.Top + 2);
+    }
+
+    private sealed class ActorChoice
+    {
+        public readonly TraceActor Actor;
+        public ActorChoice(TraceActor actor) { Actor = actor; }
+        public override string ToString() => Actor.Name;
+    }
+}
+
+public sealed class FilterPanel : DockContent
+{
+    private readonly CheckedListBox _actors = new();
+    private readonly CheckedListBox _events = new();
+    private readonly TraceFilter _filter = new();
+    private DemoTrace _trace;
+    private bool _syncing;
+
+    public event EventHandler FilterChanged;
+
+    public TraceFilter Filter => _filter;
+
+    public FilterPanel()
+    {
+        Text = "Filter";
+        TabText = "Filter";
+        HideOnClose = true;
+        CloseButton = true;
+        CloseButtonVisible = true;
+        BackColor = Color.White;
+        Padding = new Padding(8);
+
+        var actorTitle = new Label
+        {
+            Text = "Actors",
+            Dock = DockStyle.Top,
+            Height = 22,
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(0x55, 0x5F, 0x6B),
+        };
+        _actors.Dock = DockStyle.Top;
+        _actors.Height = 190;
+        _actors.BorderStyle = BorderStyle.None;
+        _actors.CheckOnClick = true;
+        _actors.Font = new Font("Segoe UI", 8.5f);
+        _actors.ItemCheck += (_, e) =>
+        {
+            if (_syncing) return;
+            if (e.Index < 0 || e.Index >= _actors.Items.Count) return;
+            if (_actors.Items[e.Index] is ActorItem item)
+            {
+                bool visible = e.NewValue == CheckState.Checked;
+                item.Actor.Visible = visible;
+                _filter.SetActorVisible(item.Actor.Name, visible);
+                BeginInvoke(new Action(() =>
+                    FilterChanged?.Invoke(this, EventArgs.Empty)));
+            }
+        };
+
+        var eventTitle = new Label
+        {
+            Text = "Event Types",
+            Dock = DockStyle.Top,
+            Height = 26,
+            Padding = new Padding(0, 8, 0, 0),
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(0x55, 0x5F, 0x6B),
+        };
+        _events.Dock = DockStyle.Fill;
+        _events.BorderStyle = BorderStyle.None;
+        _events.CheckOnClick = true;
+        _events.Font = new Font("Segoe UI", 8.5f);
+        // Official Tracealyzer 4.12 event types (z9.h): User, Scheduling,
+        // Notice, Service, Raw. Raw Events only appear for traces with raw
+        // events, which this reader does not model yet.
+        foreach (var category in new[]
+        {
+            TraceEventCategory.User, TraceEventCategory.Scheduling,
+            TraceEventCategory.Notice, TraceEventCategory.Service,
+        })
+        {
+            _events.Items.Add(new EventTypeItem(category), true);
+        }
+        _events.ItemCheck += (_, e) =>
+        {
+            if (_syncing) return;
+            if (e.Index < 0 || e.Index >= _events.Items.Count) return;
+            if (_events.Items[e.Index] is EventTypeItem item)
+            {
+                _filter.SetCategoryVisible(item.Category,
+                    e.NewValue == CheckState.Checked);
+                BeginInvoke(new Action(() =>
+                    FilterChanged?.Invoke(this, EventArgs.Empty)));
+            }
+        };
+
+        Controls.Add(_events);
+        Controls.Add(eventTitle);
+        Controls.Add(_actors);
+        Controls.Add(actorTitle);
+    }
+
+    protected override string GetPersistString() => "FilterTool";
+
+    /// <summary>
+    /// Populates the actor list for a trace. The retained hidden-actor
+    /// selection is applied to the new actor objects first, so a live
+    /// refresh (which rebuilds the whole model once per second) does not
+    /// resurrect actors the user hid.
+    /// </summary>
+    public void SetTrace(DemoTrace trace)
+    {
+        _trace = trace;
+        _syncing = true;
+        try
+        {
+            _actors.BeginUpdate();
+            _actors.Items.Clear();
+            if (trace != null)
+            {
+                _filter.ApplyActorVisibility(trace);
+                foreach (var actor in trace.Actors.OrderBy(a => a.Priority))
+                {
+                    _actors.Items.Add(new ActorItem(actor), actor.Visible);
+                }
+            }
+        }
+        finally
+        {
+            _actors.EndUpdate();
+            _syncing = false;
+        }
+    }
+
+    /// <summary>
+    /// Mirrors actor visibility that was toggled elsewhere (canvas lane
+    /// header, Actors menu) back into the checkbox list and the retained
+    /// hidden-name set.
+    /// </summary>
+    public void SyncActorChecks()
+    {
+        if (_trace == null) return;
+        _syncing = true;
+        try
+        {
+            for (int i = 0; i < _actors.Items.Count; i++)
+            {
+                if (_actors.Items[i] is ActorItem item &&
+                    _actors.GetItemChecked(i) != item.Actor.Visible)
+                {
+                    _actors.SetItemChecked(i, item.Actor.Visible);
+                }
+            }
+            _filter.CaptureActorVisibility(_trace);
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private sealed class ActorItem
+    {
+        public TraceActor Actor;
+        public ActorItem(TraceActor actor) { Actor = actor; }
+        public override string ToString() => Actor.Name;
+    }
+
+    private sealed class EventTypeItem
+    {
+        public TraceEventCategory Category;
+        public EventTypeItem(TraceEventCategory category) { Category = category; }
+        public override string ToString() => Category switch
+        {
+            TraceEventCategory.User => "User Events",
+            TraceEventCategory.Scheduling => "Scheduling Events",
+            TraceEventCategory.Notice => "Notice Events",
+            TraceEventCategory.Service => "Service Events",
+            _ => Category.ToString() + " Events",
+        };
+    }
+}
