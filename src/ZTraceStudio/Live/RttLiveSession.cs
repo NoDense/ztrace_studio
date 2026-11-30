@@ -40,6 +40,7 @@ public sealed class RttLiveSession : IDisposable
     private readonly object _gate = new();
     private readonly List<byte> _buffer = new();
     private readonly Dictionary<ulong, string> _actorNames = new();
+    private readonly Dictionary<ulong, PsfActorInfo> _actorInfo = new();
     private readonly PsfLoadOptions _options;
     private readonly int _maxBufferBytes;
     private TcpClient _client;
@@ -50,6 +51,7 @@ public sealed class RttLiveSession : IDisposable
     private volatile bool _running;
     private volatile bool _started;
     private volatile bool _restartRequested;
+    private int _sessionGeneration;
     private DateTime _lastCommandUtc;
     private DateTime _lastDataUtc;
     private DateTime _lastParseSuccessUtc;
@@ -63,7 +65,10 @@ public sealed class RttLiveSession : IDisposable
         _options = new PsfLoadOptions
         {
             KeepLatestLabels = true,
-            MaxLogEntries = 50000,
+            // The live view keeps a larger tail of the event stream; the
+            // raw byte budget still bounds the full-reparse cost.
+            MaxEventLabels = 30000,
+            MaxLogEntries = 100000,
             KeepLatestLogEntries = true,
         };
     }
@@ -323,24 +328,39 @@ public sealed class RttLiveSession : IDisposable
     {
         byte[] data;
         Dictionary<ulong, string> names;
+        Dictionary<ulong, PsfActorInfo> actors;
+        int generation;
         lock (_gate)
         {
             if (_buffer.Count < 0x48) return;
             data = _buffer.ToArray();
             names = new Dictionary<ulong, string>(_actorNames);
+            actors = new Dictionary<ulong, PsfActorInfo>(_actorInfo);
+            generation = _sessionGeneration;
         }
 
         try
         {
             _options.ActorNameCache = names;
+            _options.ActorCache = actors;
             var result = PsfTraceLoader.Load(data, "live.psf", _options);
+            bool stale;
             lock (_gate)
             {
-                foreach (var pair in result.ActorNames)
+                stale = generation != _sessionGeneration;
+                if (!stale)
                 {
-                    _actorNames[pair.Key] = pair.Value;
+                    foreach (var pair in result.ActorNames)
+                    {
+                        _actorNames[pair.Key] = pair.Value;
+                    }
+                    foreach (var pair in result.ActorInfo)
+                    {
+                        _actorInfo[pair.Key] = pair.Value;
+                    }
                 }
             }
+            if (stale) return;
             _started = true;
             _lastParseSuccessUtc = DateTime.UtcNow;
             _lastParseError = null;
@@ -382,9 +402,11 @@ public sealed class RttLiveSession : IDisposable
             if (i > 0)
             {
                 _buffer.RemoveRange(0, i);
-                // Threads of a restarted session are new objects; names from
-                // the previous one must not leak into them.
+                _sessionGeneration++;
+                // Threads of a restarted session are new objects; names and
+                // metadata from the previous one must not leak into them.
                 _actorNames.Clear();
+                _actorInfo.Clear();
                 if (_recording != null)
                 {
                     _recording.Dispose();

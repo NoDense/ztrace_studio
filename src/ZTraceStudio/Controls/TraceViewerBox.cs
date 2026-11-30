@@ -122,6 +122,7 @@ public sealed class TraceViewerBox : Control
         TraceFieldDisplayMode.Gantt;
     private bool _showSmallFragmentMarkers;
     private bool _showEventHotspots = true;
+    private bool _showDynamicLegend = true;
     private static readonly Pen SmallMarkerBlack = new(Color.Black, 2f);
     private static readonly Pen SmallMarkerWhite = new(Color.White, 2f);
     private static readonly Color TimeSelectionFill =
@@ -212,6 +213,23 @@ public sealed class TraceViewerBox : Control
         {
             if (_showEventHotspots == value) return;
             _showEventHotspots = value;
+            Invalidate();
+            ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>
+    /// Official View > Show Dynamic Legend. True draws the actor names in a
+    /// header above the vertical lanes (or a left name column horizontally);
+    /// false draws them inside the lane background, freeing that space.
+    /// </summary>
+    public bool ShowDynamicLegend
+    {
+        get => _showDynamicLegend;
+        set
+        {
+            if (_showDynamicLegend == value) return;
+            _showDynamicLegend = value;
             Invalidate();
             ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -770,7 +788,7 @@ public sealed class TraceViewerBox : Control
         int height = ClientSize.Height;
 
         PrepareActorVisibility(start, end);
-        _dataTop = HeaderHeight + LegendHeight + 10;
+        _dataTop = HeaderHeight + (ShowDynamicLegend ? LegendHeight : 0) + 10;
         _dataBottom = height - 10;
         _scheduleLeft = 6;
         var columns = BuildActorColumns();
@@ -793,7 +811,10 @@ public sealed class TraceViewerBox : Control
         }
 
         DrawVerticalHeader(g);
-        if (columns.Count > 0) DrawVerticalLegend(g, columns);
+        if (ShowDynamicLegend && columns.Count > 0)
+        {
+            DrawVerticalLegend(g, columns);
+        }
         DrawVerticalBackground(g, columns, start, end);
         DrawVerticalStates(g, start, end);
         if (columns.Count > 0)
@@ -821,7 +842,7 @@ public sealed class TraceViewerBox : Control
         PrepareActorVisibility(start, end);
         var actors = VisibleActors();
 
-        const int nameWidth = 168;
+        int nameWidth = ShowDynamicLegend ? 168 : 0;
         const int bottomReserve = 34;   // time axis below everything
         int top = HeaderHeight + 4;
 
@@ -1135,6 +1156,53 @@ public sealed class TraceViewerBox : Control
         }
         g.DrawLine(axis, (float)(_eventLeft - 3), (float)_dataTop,
             (float)(_eventLeft - 3), (float)_dataBottom);
+
+        if (!ShowDynamicLegend)
+        {
+            DrawVerticalBackgroundLegend(g, columns);
+        }
+    }
+
+    /// <summary>
+    /// Background Legend: no header row; actor and state names are drawn
+    /// rotated inside their lane, with a thin actor color strip at the top.
+    /// </summary>
+    private void DrawVerticalBackgroundLegend(Graphics g,
+        List<ActorColumn> columns)
+    {
+        Color labelColor = Color.FromArgb(120, TextColor);
+        foreach (var column in columns)
+        {
+            var actor = column.Actor;
+            var size = g.MeasureString(actor.Name, _fontActor, 1000,
+                StringFormat.GenericTypographic);
+            DrawRotatedText(g, actor.Name, _fontActor, labelColor,
+                column.Center, _dataTop + size.Width + 8);
+
+            using (var chip = new SolidBrush(actor.Color))
+            {
+                g.FillRectangle(chip, (float)(column.X + 2),
+                    (float)_dataTop + 2,
+                    (float)Math.Max(4, column.Width - 4), 3);
+            }
+
+            int height = (int)Math.Min(size.Width + 8,
+                Math.Max(0, _dataBottom - _dataTop));
+            _actorHits.Add(new ActorHit(
+                new Rectangle((int)column.X, (int)_dataTop,
+                    (int)column.Width, Math.Max(1, height)), actor));
+        }
+
+        for (int i = 0; i < _trace.States.Count; i++)
+        {
+            var state = _trace.States[i];
+            var size = g.MeasureString(state.Name, _fontSmall, 1000,
+                StringFormat.GenericTypographic);
+            double center = _stateLeft + i * StateColumnWidth +
+                            StateColumnWidth / 2.0;
+            DrawRotatedText(g, state.Name, _fontSmall, labelColor,
+                center, _dataTop + size.Width + 8);
+        }
     }
 
     private void DrawTimeBands(Graphics g, double start, double end,
@@ -1755,8 +1823,12 @@ public sealed class TraceViewerBox : Control
         using var bold = new SolidBrush(TextColor);
         g.DrawString("Trace View - Horizontal", _fontBold, bold, 8, 4);
         using var muted = new SolidBrush(MutedColor);
-        g.DrawString("CPU 0", _fontSmall, muted,
-            (float)_scheduleLeft + 4, 5);
+        // With Background Legend the schedule starts at x=0, so keep the
+        // CPU label clear of the "Trace View - Horizontal" title.
+        float cpuX = ShowDynamicLegend
+            ? (float)_scheduleLeft + 4
+            : 190f;
+        g.DrawString("CPU 0", _fontSmall, muted, cpuX, 5);
     }
 
     private void DrawHorizontalGrid(Graphics g, List<TraceActor> actors,
@@ -1770,14 +1842,23 @@ public sealed class TraceViewerBox : Control
             int y = (int)_dataTop + i * laneHeight;
             g.DrawLine(grid, 0, y, ClientSize.Width, y);
 
+            bool background = !ShowDynamicLegend;
             using var chip = new SolidBrush(actor.Color);
             g.FillRectangle(chip, 8, y + laneHeight / 2 - 5, 10, 10);
-            using var text = new SolidBrush(TextColor);
+            using var text = new SolidBrush(background
+                ? Color.FromArgb(130, TextColor)
+                : TextColor);
             g.DrawString(actor.Name, _fontBold, text, 24, y + 2);
+            using var prio = new SolidBrush(background
+                ? Color.FromArgb(110, Color.DimGray)
+                : Color.DimGray);
             g.DrawString($"prio {actor.Priority}", _fontTiny,
-                Brushes.DimGray, 24, y + 14);
-            _actorHits.Add(new ActorHit(new Rectangle(0, y, nameWidth, laneHeight),
-                actor));
+                prio, 24, y + 14);
+            int hitWidth = background
+                ? Math.Max(nameWidth, 168)
+                : nameWidth;
+            _actorHits.Add(new ActorHit(
+                new Rectangle(0, y, hitWidth, laneHeight), actor));
         }
 
         double bottom = _horizontalFieldVisible ? _eventBottom : _dataBottom;
@@ -2589,6 +2670,13 @@ public sealed class TraceViewerBox : Control
                     Invalidate();
                     ViewChanged?.Invoke(this, EventArgs.Empty);
                     return true;
+                case Keys.L:
+                    if ((keyData & (Keys.Control | Keys.Alt)) == 0)
+                    {
+                        ShowDynamicLegend = !ShowDynamicLegend;
+                        return true;
+                    }
+                    break;
                 case Keys.Escape:
                     if (_selections.Count > 0 || _hasCurrentTime)
                     {

@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using WeifenLuo.WinFormsUI.Docking;
 using ZTraceStudio.Controls;
@@ -114,8 +117,17 @@ public sealed class EventLogPanel : DockContent
     private readonly DataGridView _grid = new();
     private readonly TextBox _filter = new();
     private readonly ComboBox _kind = new();
+    private readonly DataGridViewTextBoxColumn _timestampColumn = new();
+    private readonly DataGridViewTextBoxColumn _actorColumn = new();
+    private readonly DataGridViewTextBoxColumn _cpuColumn = new();
     private readonly List<LogRow> _all = new();
     private readonly List<LogRow> _visible = new();
+    private readonly EventLogFilterState _advancedState = new();
+    private List<Regex> _includeRegexes = new();
+    private List<Regex> _excludeRegexes = new();
+    private double? _excludeBefore;
+    private double? _excludeAfter;
+    private EventLogFilterForm _advancedForm;
     private DemoTrace _trace;
     private bool _populating;
 
@@ -169,19 +181,36 @@ public sealed class EventLogPanel : DockContent
         _filter.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _filter.Location = new Point(Width - 370, 5);
         _filter.TextChanged += (_, _) => ApplyFilter();
+
+        var advanced = new Button
+        {
+            Text = "Advanced",
+            Width = 84,
+            Height = 24,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Location = new Point(Width - 92, 3),
+        };
+        advanced.Click += (_, _) => ShowAdvancedFilter();
+
         header.Controls.Add(title);
         header.Controls.Add(_filter);
         header.Controls.Add(_kind);
+        header.Controls.Add(advanced);
         header.Resize += (_, _) =>
         {
-            _kind.Left = Math.Max(120, header.Width - 140);
-            _filter.Left = Math.Max(120, header.Width - 372);
+            advanced.Left = Math.Max(120,
+                header.Width - 8 - advanced.Width);
+            _kind.Left = Math.Max(120,
+                advanced.Left - 10 - _kind.Width);
+            _filter.Left = Math.Max(120,
+                _kind.Left - 10 - _filter.Width);
         };
 
         _grid.Dock = DockStyle.Fill;
         _grid.AllowUserToAddRows = false;
         _grid.AllowUserToDeleteRows = false;
         _grid.AllowUserToResizeRows = false;
+        _grid.AllowUserToOrderColumns = false;
         _grid.ReadOnly = true;
         _grid.RowHeadersVisible = false;
         _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
@@ -196,27 +225,29 @@ public sealed class EventLogPanel : DockContent
         _grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(0xCC, 0xE4, 0xFF);
         _grid.DefaultCellStyle.SelectionForeColor = Color.Black;
         _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            HeaderText = "Timestamp",
-            Width = 90,
-            MinimumWidth = 80,
-            FillWeight = 12,
-            SortMode = DataGridViewColumnSortMode.NotSortable,
-        });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            HeaderText = "Actor",
-            Width = 180,
-            MinimumWidth = 120,
-            FillWeight = 22,
-            SortMode = DataGridViewColumnSortMode.NotSortable,
-        });
+        _timestampColumn.HeaderText = "Timestamp";
+        _timestampColumn.Width = 90;
+        _timestampColumn.MinimumWidth = 80;
+        _timestampColumn.FillWeight = 11;
+        _timestampColumn.SortMode = DataGridViewColumnSortMode.NotSortable;
+        _actorColumn.HeaderText = "Actor";
+        _actorColumn.Width = 180;
+        _actorColumn.MinimumWidth = 120;
+        _actorColumn.FillWeight = 20;
+        _actorColumn.SortMode = DataGridViewColumnSortMode.NotSortable;
+        _cpuColumn.HeaderText = "CPU";
+        _cpuColumn.Width = 50;
+        _cpuColumn.MinimumWidth = 40;
+        _cpuColumn.FillWeight = 6;
+        _cpuColumn.SortMode = DataGridViewColumnSortMode.NotSortable;
+        _grid.Columns.Add(_timestampColumn);
+        _grid.Columns.Add(_actorColumn);
+        _grid.Columns.Add(_cpuColumn);
         _grid.Columns.Add(new DataGridViewTextBoxColumn
         {
             HeaderText = "Event Text",
             MinimumWidth = 240,
-            FillWeight = 66,
+            FillWeight = 63,
             SortMode = DataGridViewColumnSortMode.NotSortable,
         });
 
@@ -242,6 +273,189 @@ public sealed class EventLogPanel : DockContent
 
     protected override string GetPersistString() => "EventLog";
 
+    public int VisibleRowCount => _visible.Count;
+
+    public int TotalRowCount => _all.Count;
+
+    /// <summary>
+    /// Exports the currently filtered rows using the Event Log's visible
+    /// columns. CSV gets RFC-style quoting; text uses tab separators.
+    /// </summary>
+    public int Export(string path)
+    {
+        bool csv = path.EndsWith(".csv",
+            StringComparison.OrdinalIgnoreCase);
+        using var writer = new StreamWriter(path, false,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+        var header = new List<string>();
+        if (ShowTimestamps) header.Add("Timestamp");
+        if (ShowActor) header.Add("Actor");
+        if (ShowCpu) header.Add("CPU");
+        header.Add("Event Text");
+        WriteExportLine(writer, header, csv);
+
+        foreach (LogRow row in _visible)
+        {
+            var fields = new List<string>();
+            if (ShowTimestamps) fields.Add(TraceFormat.Clock(row.Time));
+            if (ShowActor) fields.Add(row.Actor);
+            if (ShowCpu) fields.Add(row.Cpu.ToString());
+            fields.Add(row.Text);
+            WriteExportLine(writer, fields, csv);
+        }
+        return _visible.Count;
+    }
+
+    private static void WriteExportLine(TextWriter writer,
+        IList<string> fields, bool csv)
+    {
+        if (csv)
+        {
+            var quoted = new string[fields.Count];
+            for (int i = 0; i < fields.Count; i++)
+            {
+                string value = fields[i] ?? "";
+                quoted[i] = "\"" + value.Replace("\"", "\"\"") + "\"";
+            }
+            writer.WriteLine(string.Join(",", quoted));
+        }
+        else
+        {
+            writer.WriteLine(string.Join("\t", fields.ToArray()));
+        }
+    }
+
+    public bool ShowTimestamps
+    {
+        get => _timestampColumn.Visible;
+        set => _timestampColumn.Visible = value;
+    }
+
+    public bool ShowActor
+    {
+        get => _actorColumn.Visible;
+        set => _actorColumn.Visible = value;
+    }
+
+    public bool ShowCpu
+    {
+        get => _cpuColumn.Visible;
+        set => _cpuColumn.Visible = value;
+    }
+
+    public List<TraceActor> ActorList =>
+        _trace?.Actors ?? new List<TraceActor>();
+
+    /// <summary>Snapshot of the applied advanced filter for the dialog.</summary>
+    public EventLogFilterState AdvancedFilterState =>
+        _advancedState.Clone();
+
+    /// <summary>
+    /// Validates and applies the advanced filter. Invalid regexes or
+    /// timestamps leave the previous filter in place and return the error
+    /// text for the dialog's status line.
+    /// </summary>
+    public bool ApplyAdvancedFilter(EventLogFilterState state,
+        out string error)
+    {
+        error = null;
+        if (state == null) return false;
+
+        List<Regex> include = CompilePatterns(
+            state.IncludePatterns, "include", out error);
+        if (error != null) return false;
+        List<Regex> exclude = CompilePatterns(
+            state.ExcludePatterns, "exclude", out error);
+        if (error != null) return false;
+
+        if (!TryParseOptionalTime(state.ExcludeBefore,
+                out double? before, out error))
+        {
+            return false;
+        }
+        if (!TryParseOptionalTime(state.ExcludeAfter,
+                out double? after, out error))
+        {
+            return false;
+        }
+        if (before.HasValue && after.HasValue &&
+            before.Value > after.Value)
+        {
+            error = "Exclude before must not be after exclude after.";
+            return false;
+        }
+
+        _advancedState.CopyFrom(state);
+        _includeRegexes = include;
+        _excludeRegexes = exclude;
+        _excludeBefore = before;
+        _excludeAfter = after;
+        ApplyFilter();
+        return true;
+    }
+
+    private void ShowAdvancedFilter()
+    {
+        if (_advancedForm == null || _advancedForm.IsDisposed)
+        {
+            _advancedForm = new EventLogFilterForm(this);
+            _advancedForm.FormClosed += (_, _) => _advancedForm = null;
+            Form owner = FindForm();
+            if (owner != null) _advancedForm.Show(owner);
+            else _advancedForm.Show();
+        }
+        else
+        {
+            _advancedForm.Activate();
+        }
+    }
+
+    private static List<Regex> CompilePatterns(string text,
+        string label, out string error)
+    {
+        error = null;
+        var regexes = new List<Regex>();
+        if (string.IsNullOrWhiteSpace(text)) return regexes;
+
+        string[] lines = text.Replace("\r\n", "\n")
+            .Replace('\r', '\n').Split('\n');
+        foreach (string line in lines)
+        {
+            string pattern = line.Trim();
+            if (pattern.Length == 0) continue;
+            try
+            {
+                regexes.Add(new Regex(pattern,
+                    RegexOptions.Compiled |
+                    RegexOptions.IgnoreCase |
+                    RegexOptions.CultureInvariant));
+            }
+            catch (ArgumentException ex)
+            {
+                error = $"Invalid {label} regex '{pattern}': {ex.Message}";
+                return regexes;
+            }
+        }
+        return regexes;
+    }
+
+    private static bool TryParseOptionalTime(string text,
+        out double? value, out string error)
+    {
+        value = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(text)) return true;
+        if (!TraceFormat.TryParseClock(text, out double seconds))
+        {
+            error = "Invalid timestamp '" + text +
+                    "'. Use m:ss.fff.uuu or seconds.";
+            return false;
+        }
+        value = seconds;
+        return true;
+    }
+
     public void SetTrace(DemoTrace trace, bool followTail = false)
     {
         bool wasAtBottom = IsScrolledToBottom();
@@ -249,6 +463,10 @@ public sealed class EventLogPanel : DockContent
         // over by source id / timestamp (official refresh keeps the row).
         LogRow previous = followTail ? SelectedRow() : null;
         _trace = trace;
+        if (_advancedForm != null && !_advancedForm.IsDisposed)
+        {
+            _advancedForm.RefreshActors(_trace?.Actors);
+        }
         _all.Clear();
         if (trace == null)
         {
@@ -264,6 +482,7 @@ public sealed class EventLogPanel : DockContent
                 Actor = cs.ToActor?.Name ?? cs.To,
                 Text = $"Context switch on CPU {cs.Cpu} to {cs.To}",
                 Category = "Context",
+                Cpu = cs.Cpu,
                 IsContext = true,
                 Context = cs,
             });
@@ -280,6 +499,7 @@ public sealed class EventLogPanel : DockContent
                     Actor = entry.ActorName,
                     Text = entry.Text,
                     Category = entry.Category,
+                    Cpu = entry.Cpu,
                     Entry = entry,
                     Kind = entry.Kind,
                 });
@@ -458,6 +678,7 @@ public sealed class EventLogPanel : DockContent
                 {
                     continue;
                 }
+                if (IsAdvancedFilteredOut(row)) continue;
 
                 _visible.Add(row);
             }
@@ -490,6 +711,65 @@ public sealed class EventLogPanel : DockContent
         }
     }
 
+    private bool IsAdvancedFilteredOut(LogRow row)
+    {
+        if (_excludeBefore.HasValue &&
+            row.Time < _excludeBefore.Value)
+        {
+            return true;
+        }
+        if (_excludeAfter.HasValue &&
+            row.Time > _excludeAfter.Value)
+        {
+            return true;
+        }
+        if (_advancedState.HiddenCategories.Contains(
+                AdvancedCategory(row)))
+        {
+            return true;
+        }
+        string actor = AdvancedActor(row);
+        if (!string.IsNullOrEmpty(actor) &&
+            _advancedState.HiddenActors.Contains(actor))
+        {
+            return true;
+        }
+        if (_includeRegexes.Count > 0 &&
+            !MatchesAny(_includeRegexes, row))
+        {
+            return true;
+        }
+        return MatchesAny(_excludeRegexes, row);
+    }
+
+    private static bool MatchesAny(List<Regex> regexes, LogRow row)
+    {
+        if (regexes.Count == 0) return false;
+        string text = row.SearchText;
+        foreach (Regex regex in regexes)
+        {
+            if (regex.IsMatch(text)) return true;
+        }
+        return false;
+    }
+
+    private static string AdvancedCategory(LogRow row)
+    {
+        if (row.IsContext) return "Context switches";
+        if (row.Kind == EventKind.UserEvent) return "User events";
+        if (row.Kind == EventKind.Notice) return "Info / notice";
+        return "Service";
+    }
+
+    private static string AdvancedActor(LogRow row)
+    {
+        if (row.IsContext)
+        {
+            return row.Context?.To ?? row.Actor;
+        }
+        return row.ActorRef?.Name ?? row.Actor;
+    }
+
     private LogRow SelectedRow()
     {
         if (_grid.SelectedRows.Count == 0) return null;
@@ -505,7 +785,14 @@ public sealed class EventLogPanel : DockContent
         try
         {
             _grid.ClearSelection();
-            _grid.CurrentCell = _grid.Rows[index].Cells[0];
+            DataGridViewCell cell = null;
+            foreach (DataGridViewColumn column in _grid.Columns)
+            {
+                if (!column.Visible) continue;
+                cell = _grid.Rows[index].Cells[column.Index];
+                break;
+            }
+            _grid.CurrentCell = cell ?? _grid.Rows[index].Cells[0];
             _grid.Rows[index].Selected = true;
             if (ensureVisible) EnsureRowVisible(index);
         }
@@ -563,6 +850,9 @@ public sealed class EventLogPanel : DockContent
                 e.Value = row.Actor;
                 break;
             case 2:
+                e.Value = row.Cpu;
+                break;
+            case 3:
                 e.Value = row.Text;
                 break;
         }
@@ -629,14 +919,20 @@ public sealed class EventLogPanel : DockContent
         public string Actor = "";
         public string Text = "";
         public string Category = "";
+        public int Cpu;
         public EventKind Kind;
         public TraceEventLabel Event;
         public TraceLogEntry Entry;
         public bool IsContext;
         public ContextSwitchRow Context;
+        private string _searchText;
 
         public TraceActor ActorRef =>
             Event != null ? Event.Actor : Entry?.Actor;
+
+        /// <summary>Lazy combined actor + text cache for advanced regexes.</summary>
+        public string SearchText =>
+            _searchText ?? (_searchText = Actor + " " + Text);
     }
 }
 

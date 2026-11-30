@@ -32,6 +32,7 @@ public sealed class PsfDemoTraceProjector
         {
             objects.ObserveEntry(entry);
         }
+        SeedActorCache(objects, options.ActorCache);
 
         var firstConverter = new PsfTimestampConverter(doc.Header.Timestamp);
         double minTime = double.PositiveInfinity;
@@ -70,14 +71,25 @@ public sealed class PsfDemoTraceProjector
             Start = minTime,
             End = maxTime,
             CoreCount = Math.Max(1, doc.Header.Cores),
-            TickSeconds = doc.Header.Timestamp.Frequency > 0
-                ? 1.0 / doc.Header.Timestamp.Frequency
+            TickSeconds = firstConverter.Frequency > 0
+                ? 1.0 / firstConverter.Frequency
                 : 1e-6,
         };
         var actorsByHandle = CreateActors(trace, objects, options);
         foreach (var pair in actorsByHandle)
         {
             result.ActorNames[pair.Key] = pair.Value.Name;
+            if (objects.TryGet(pair.Key, out PsfObject obj))
+            {
+                result.ActorInfo[pair.Key] = new PsfActorInfo
+                {
+                    Handle = pair.Key,
+                    Name = pair.Value.Name,
+                    Kind = obj.Kind,
+                    Priority = obj.Priority,
+                    StackSize = obj.StackSize,
+                };
+            }
         }
         var tracker = new TraceInstanceTracker(actorsByHandle);
 
@@ -135,6 +147,29 @@ public sealed class PsfDemoTraceProjector
         result.RecordCount = recordCount;
         result.LabelCount = trace.Events.Count;
         return result;
+    }
+
+    private static void SeedActorCache(PsfObjectTable objects,
+        IDictionary<ulong, PsfActorInfo> cache)
+    {
+        if (cache == null) return;
+        foreach (PsfActorInfo info in cache.Values)
+        {
+            if (info == null) continue;
+            PsfObject obj = objects.GetOrAdd(info.Handle);
+            if (string.IsNullOrEmpty(obj.Name) &&
+                !string.IsNullOrEmpty(info.Name))
+            {
+                obj.Name = info.Name;
+            }
+            if (obj.Kind == PsfObjectKind.Unknown &&
+                info.Kind != PsfObjectKind.Unknown)
+            {
+                obj.Kind = info.Kind;
+            }
+            if (!obj.Priority.HasValue) obj.Priority = info.Priority;
+            if (!obj.StackSize.HasValue) obj.StackSize = info.StackSize;
+        }
     }
 
     private static Dictionary<ulong, TraceActor> CreateActors(
@@ -381,6 +416,7 @@ public sealed class PsfDemoTraceProjector
             Category = kind == EventKind.UserEvent
                 ? "User events"
                 : "Kernel / service",
+            Cpu = record.Core,
             SourceId = sourceId,
         });
     }

@@ -65,6 +65,8 @@ public sealed class TraceLogEntry
     public string Text = "";
     public EventKind Kind;
     public string Category = "";
+    /// <summary>CPU/core that produced the record (single-core = 0).</summary>
+    public int Cpu;
     /// <summary>PSF record offset; shared with the canvas label.</summary>
     public long SourceId;
 }

@@ -26,12 +26,14 @@ public sealed class MainForm : Form
     private readonly SelectionDetailsPanel _selection = new();
     private readonly ActorInformationPanel _actorInfo = new();
     private readonly FilterPanel _filter = new();
+    private FinderForm _finder;
     private readonly ToolStripStatusLabel _status = new();
     private readonly ToolStripComboBox _windowCombo = new();
     private readonly ToolStripComboBox _orientationCombo = new();
     private readonly ToolStripComboBox _modeCombo = new();
     private readonly ToolStripButton _followButton = new();
     private readonly ToolStripButton _dynamicLegendButton = new();
+    private ToolStripMenuItem _dynamicLegendItem;
     private ToolStripDropDownButton _actorsButton;
     private ToolStripButton _connectButton;
     private ToolStripButton _disconnectButton;
@@ -120,6 +122,8 @@ public sealed class MainForm : Form
             (_, _) => OpenTraceDialog(), Keys.Control | Keys.O));
         file.DropDownItems.Add(new ToolStripMenuItem("Save Trace As...", null,
             (_, _) => SaveTraceAs()));
+        file.DropDownItems.Add(new ToolStripMenuItem(
+            "Export Event Log...", null, (_, _) => ExportEventLog()));
         file.DropDownItems.Add(new ToolStripSeparator());
         file.DropDownItems.Add(new ToolStripMenuItem("Exit", null,
             (_, _) => Close()));
@@ -206,15 +210,15 @@ public sealed class MainForm : Form
             "Clear Selection", null,
             (_, _) => _traceDoc.Viewer.ClearSelection()));
         view.DropDownItems.Add(new ToolStripSeparator());
-        _dynamicLegendButton.Checked = true;
-        var legendItem = new ToolStripMenuItem("Show Dynamic Legend");
-        legendItem.Checked = true;
-        legendItem.Click += (_, _) =>
+        _dynamicLegendButton.Checked = _traceDoc.Viewer.ShowDynamicLegend;
+        _dynamicLegendItem = new ToolStripMenuItem("Show Dynamic Legend")
         {
-            legendItem.Checked = !legendItem.Checked;
-            _dynamicLegendButton.Checked = legendItem.Checked;
+            Checked = _traceDoc.Viewer.ShowDynamicLegend,
+            CheckOnClick = true,
         };
-        view.DropDownItems.Add(legendItem);
+        _dynamicLegendItem.Click += (_, _) =>
+            SetDynamicLegend(_dynamicLegendItem.Checked);
+        view.DropDownItems.Add(_dynamicLegendItem);
         // Official View menu group "Empty Columns" (jb), order
         // Always / Never / Auto. Default Never (jf.r).
         var emptyColumns = new ToolStripMenuItem("Empty Columns");
@@ -247,6 +251,35 @@ public sealed class MainForm : Form
         view.DropDownItems.Add(new ToolStripMenuItem("Get View Area from Current",
             null, (_, _) => GetViewAreaFromTrace()));
 
+        // Official Event Log View menu (location simplified to top-level View).
+        var eventLogView = new ToolStripMenuItem("Event Log");
+        var showTimestamps = new ToolStripMenuItem("Show Timestamps")
+        {
+            Checked = true,
+            CheckOnClick = true,
+        };
+        showTimestamps.Click += (_, _) =>
+            _eventLog.ShowTimestamps = showTimestamps.Checked;
+        var showActorColumn = new ToolStripMenuItem("Show Actor")
+        {
+            Checked = true,
+            CheckOnClick = true,
+        };
+        showActorColumn.Click += (_, _) =>
+            _eventLog.ShowActor = showActorColumn.Checked;
+        var showCpu = new ToolStripMenuItem("Show CPU")
+        {
+            Checked = true,
+            CheckOnClick = true,
+        };
+        showCpu.Click += (_, _) =>
+            _eventLog.ShowCpu = showCpu.Checked;
+        eventLogView.DropDownItems.Add(showTimestamps);
+        eventLogView.DropDownItems.Add(showActorColumn);
+        eventLogView.DropDownItems.Add(showCpu);
+        view.DropDownItems.Add(new ToolStripSeparator());
+        view.DropDownItems.Add(eventLogView);
+
         // Official View > Tool Windows (first group).
         var toolWindows = new ToolStripMenuItem("Tool Windows");
         var showSelection = new ToolStripMenuItem("Show Selection Details",
@@ -255,16 +288,34 @@ public sealed class MainForm : Form
             (_, _) => ShowPanel(_filter));
         var showActor = new ToolStripMenuItem("Show Actor Overview", null,
             (_, _) => ShowPanel(_actorInfo));
+        var showFinder = new ToolStripMenuItem("Show Finder", null,
+            (_, _) => ShowFinder());
         toolWindows.DropDownItems.Add(showSelection);
         toolWindows.DropDownItems.Add(showFilter);
         toolWindows.DropDownItems.Add(showActor);
+        toolWindows.DropDownItems.Add(showFinder);
         toolWindows.DropDownOpening += (_, _) =>
         {
             showSelection.Checked = _selection.Visible;
             showFilter.Checked = _filter.Visible;
             showActor.Checked = _actorInfo.Visible;
+            showFinder.Checked = _finder?.Visible == true;
         };
         view.DropDownItems.Insert(0, toolWindows);
+
+        // Official Finder commands: Ctrl+F opens the Finder, F3 / Shift+F3
+        // cycle results and Ctrl+G goes to a timestamp.
+        var find = new ToolStripMenuItem("Find");
+        find.DropDownItems.Add(new ToolStripMenuItem("Find...", null,
+            (_, _) => ShowFinder(), Keys.Control | Keys.F));
+        find.DropDownItems.Add(new ToolStripMenuItem("Find Next", null,
+            (_, _) => FindNext(), Keys.F3));
+        find.DropDownItems.Add(new ToolStripMenuItem("Find Previous", null,
+            (_, _) => FindPrevious(), Keys.Shift | Keys.F3));
+        find.DropDownItems.Add(new ToolStripSeparator());
+        find.DropDownItems.Add(new ToolStripMenuItem(
+            "Go to Timestamp...", null, (_, _) => ShowGotoTimestamp(),
+            Keys.Control | Keys.G));
 
         var layout = new ToolStripMenuItem("Layout");
         layout.DropDownItems.Add(new ToolStripMenuItem(
@@ -330,6 +381,8 @@ public sealed class MainForm : Form
         views.DropDownItems.Add(new ToolStripSeparator());
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Event Log", null, (_, _) => ShowPanel(_eventLog)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Finder", null, (_, _) => ShowFinder()));
         views.DropDownItems.Add(new ToolStripSeparator());
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Selection Details", null, (_, _) => ShowPanel(_selection)));
@@ -362,6 +415,7 @@ public sealed class MainForm : Form
 
         menu.Items.Add(file);
         menu.Items.Add(view);
+        menu.Items.Add(find);
         menu.Items.Add(layout);
         menu.Items.Add(views);
         menu.Items.Add(trace);
@@ -473,11 +527,19 @@ public sealed class MainForm : Form
         };
 
         _dynamicLegendButton.CheckOnClick = true;
-        _dynamicLegendButton.Checked = true;
+        _dynamicLegendButton.Checked = _traceDoc.Viewer.ShowDynamicLegend;
         _dynamicLegendButton.Text = "Legend";
+        _dynamicLegendButton.ToolTipText =
+            "Toggle dynamic/background legend (L)";
         _dynamicLegendButton.CheckedChanged += (_, _) =>
         {
-            _traceDoc.Viewer.Invalidate();
+            _traceDoc.Viewer.ShowDynamicLegend =
+                _dynamicLegendButton.Checked;
+            if (_dynamicLegendItem != null)
+            {
+                _dynamicLegendItem.Checked =
+                    _dynamicLegendButton.Checked;
+            }
         };
 
         tools.Items.Add(open);
@@ -509,9 +571,9 @@ public sealed class MainForm : Form
         tools.Items.Add(new ToolStripSeparator());
         var find = new ToolStripButton(null, IconFactory.Create(IconFactory.Kind.Find))
         {
-            ToolTipText = "Find",
+            ToolTipText = "Find (Ctrl+F)",
         };
-        find.Click += (_, _) => NotYet("Finder");
+        find.Click += (_, _) => ShowFinder();
         tools.Items.Add(find);
         return tools;
     }
@@ -685,6 +747,10 @@ public sealed class MainForm : Form
             {
                 _eventLog.SelectEventRow(e.Label);
             }
+            if (_finder != null && !_finder.IsDisposed)
+            {
+                _finder.SyncSelection(e);
+            }
         };
         _selection.InstanceRequested += (_, instance) =>
             _traceDoc.Viewer.SelectInstance(instance);
@@ -733,11 +799,19 @@ public sealed class MainForm : Form
             };
             _traceDoc.Viewer.SelectEvent(label);
         };
-        _traceDoc.Viewer.ViewChanged += (_, _) => SyncWindowCombo();
+        _traceDoc.Viewer.ViewChanged += (_, _) =>
+        {
+            SyncWindowCombo();
+            if (_finder != null && !_finder.IsDisposed)
+            {
+                _finder.ViewStart = _traceDoc.Viewer.ViewStart;
+            }
+        };
         _traceDoc.Viewer.ViewOptionsChanged += (_, _) =>
         {
             SyncHideInactiveMenu();
             SyncDisplayMenus();
+            SyncLegendMenus();
         };
         _traceDoc.Viewer.VisibilityChanged += (_, _) =>
         {
@@ -836,6 +910,10 @@ public sealed class MainForm : Form
             preserveView: live && _liveViewInitialized);
         _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _eventLog.SetTrace(_trace, live);
+        if (_finder != null && !_finder.IsDisposed)
+        {
+            _finder.SetTrace(_trace);
+        }
         _actorInfo.SetTrace(_trace);
         _selection.UpdateSelection(null, _trace);
         _actorInfo.UpdateSelection(null, _trace);
@@ -1062,6 +1140,40 @@ public sealed class MainForm : Form
             MessageBox.Show(this,
                 "Could not save trace:\n" + ex.Message,
                 "ZTrace Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ExportEventLog()
+    {
+        if (_trace == null) return;
+        string baseName = Path.GetFileNameWithoutExtension(_trace.Name);
+        if (string.IsNullOrWhiteSpace(baseName)) baseName = "trace";
+        using var dialog = new SaveFileDialog
+        {
+            Filter = "CSV (*.csv)|*.csv|Text (*.txt)|*.txt",
+            DefaultExt = "csv",
+            FileName = baseName + "-events.csv",
+            Title = "Export Event Log",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+        try
+        {
+            UseWaitCursor = true;
+            int count = _eventLog.Export(dialog.FileName);
+            _status.Text = $"Exported {count} events to " +
+                           Path.GetFileName(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Could not export Event Log:\n" + ex.Message,
+                "ZTrace Studio", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+        finally
+        {
+            UseWaitCursor = false;
         }
     }
 
@@ -1457,6 +1569,25 @@ public sealed class MainForm : Form
         }
     }
 
+    private void SetDynamicLegend(bool enabled)
+    {
+        _traceDoc.Viewer.ShowDynamicLegend = enabled;
+        SyncLegendMenus();
+    }
+
+    private void SyncLegendMenus()
+    {
+        bool enabled = _traceDoc.Viewer.ShowDynamicLegend;
+        if (_dynamicLegendButton.Checked != enabled)
+        {
+            _dynamicLegendButton.Checked = enabled;
+        }
+        if (_dynamicLegendItem != null)
+        {
+            _dynamicLegendItem.Checked = enabled;
+        }
+    }
+
     /// <summary>
     /// Live snapshots rebuild every actor/fragment/event object. Re-resolve
     /// the previous selection by actor name and source id so Selection
@@ -1506,8 +1637,122 @@ public sealed class MainForm : Form
         _eventLog.SelectRowAtTime(_traceDoc.Viewer.ViewStart, true);
     }
 
-    private void NotYet(string feature)
+    private FinderForm EnsureFinder()
     {
-        _status.Text = feature + " is not wired yet in this UI build.";
+        if (_finder == null || _finder.IsDisposed)
+        {
+            _finder = new FinderForm();
+            _finder.ResultActivated += (_, result) =>
+                ActivateFinderResult(result);
+            _finder.GoToTimestampRequested += (_, _) =>
+                ShowGotoTimestamp();
+            _finder.ViewStart = _traceDoc.Viewer.ViewStart;
+            _finder.SetTrace(_trace);
+        }
+        return _finder;
+    }
+
+    private void ShowFinder()
+    {
+        FinderForm finder = EnsureFinder();
+        if (!finder.Visible) finder.Show(this);
+        else finder.Activate();
+        finder.FocusSearch();
+    }
+
+    private void FindNext()
+    {
+        FinderForm finder = EnsureFinder();
+        if (!finder.Visible) finder.Show(this);
+        if (!finder.FindNext()) finder.FocusSearch();
+    }
+
+    private void FindPrevious()
+    {
+        FinderForm finder = EnsureFinder();
+        if (!finder.Visible) finder.Show(this);
+        if (!finder.FindPrevious()) finder.FocusSearch();
+    }
+
+    private void ShowGotoTimestamp()
+    {
+        if (_trace == null) return;
+        using var dialog = new GotoTimestampForm();
+        Form owner = _finder != null && _finder.Visible &&
+                     ActiveForm == _finder
+            ? _finder
+            : this;
+        if (dialog.ShowDialog(owner) != DialogResult.OK) return;
+
+        double time = Math.Max(_trace.Start,
+            Math.Min(_trace.End, dialog.Timestamp));
+        _traceDoc.Viewer.GoToTime(time);
+        _traceDoc.Viewer.SetTimeSelection(time, time);
+        _status.Text = "Timestamp " + TraceFormat.Clock(time);
+    }
+
+    private void ActivateFinderResult(TraceSearchResult result)
+    {
+        if (result == null || _trace == null) return;
+        switch (result.Kind)
+        {
+            case TraceSearchKind.Timestamp:
+                _traceDoc.Viewer.GoToTime(result.Time);
+                _traceDoc.Viewer.SetTimeSelection(result.Time, result.Time);
+                break;
+
+            case TraceSearchKind.Interval:
+                _traceDoc.Viewer.SetTimeSelection(result.Time,
+                    result.EndTime);
+                _traceDoc.Viewer.EnsureTimeRangeVisible(result.Time,
+                    result.EndTime);
+                break;
+
+            case TraceSearchKind.Instance:
+                if (result.Instance != null)
+                {
+                    _traceDoc.Viewer.SelectInstance(result.Instance);
+                }
+                break;
+
+            case TraceSearchKind.Event:
+                if (result.IsContextSwitch)
+                {
+                    _traceDoc.Viewer.SelectContextSwitch(
+                        result.ContextSwitch);
+                    break;
+                }
+                TraceActor actor = result.Actor ??
+                    _trace.Actors.FirstOrDefault(a => string.Equals(
+                        a.Name, result.ActorName,
+                        StringComparison.Ordinal));
+                if (actor == null)
+                {
+                    _traceDoc.Viewer.GoToTime(result.Time);
+                    break;
+                }
+                TraceEventLabel label = null;
+                if (result.SourceId != 0)
+                {
+                    label = _trace.Events.FirstOrDefault(e =>
+                        e.SourceId == result.SourceId);
+                }
+                label ??= result.Event;
+                if (label == null)
+                {
+                    label = new TraceEventLabel
+                    {
+                        Time = result.Time,
+                        Actor = actor,
+                        Text = result.LogEntry?.Text ?? "",
+                        Kind = result.LogEntry != null
+                            ? result.LogEntry.Kind
+                            : EventKind.Notice,
+                        SourceId = result.SourceId,
+                    };
+                }
+                _traceDoc.Viewer.SelectEvent(label);
+                break;
+        }
     }
 }

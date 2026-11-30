@@ -100,6 +100,20 @@ public sealed class PsfRecord
     public ulong[] Params = Array.Empty<ulong>();
 }
 
+/// <summary>
+/// Actor identity retained across live-buffer trims. The entry table and
+/// thread-init records may be cut; seeding the object table with this cache
+/// keeps every actor lane in the model.
+/// </summary>
+public sealed class PsfActorInfo
+{
+    public ulong Handle;
+    public string Name = "";
+    public PsfObjectKind Kind;
+    public int? Priority;
+    public int? StackSize;
+}
+
 public sealed class PsfLoadOptions
 {
     public bool IncludeBusyWaitEvents;
@@ -113,6 +127,9 @@ public sealed class PsfLoadOptions
     // Live history trimming drops the session's thread-name events; the
     // session fills this cache after each parse and feeds it back in.
     public IDictionary<ulong, string> ActorNameCache;
+
+    // Full actor identity (kind/priority/stack) retained across live trims.
+    public IDictionary<ulong, PsfActorInfo> ActorCache;
 
     // Event Log rows are built for every record, independently of the
     // Trace View label budget above.
@@ -137,6 +154,9 @@ public sealed class PsfLoadResult
 
     // Handle -> actor name learned while projecting, for live name caching.
     public Dictionary<ulong, string> ActorNames = new();
+
+    // Handle -> full actor identity, for live-buffer trim retention.
+    public Dictionary<ulong, PsfActorInfo> ActorInfo = new();
 }
 
 public sealed class PsfSnapshotCoreInfo

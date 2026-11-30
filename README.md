@@ -5,10 +5,12 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 ## 功能
 
 - **多种数据来源**：flat `.psf`、`.psfs` snapshot、原始 RAM dump（`.bin`），以及通过 OpenOCD RTT 的实时采集；支持保存与录制为 `.psf`。
-- **实时采集**：自动启动 OpenOCD、RTT stop/start 同步、断线/目标复位后自动重连、滚动解析与录制。
+- **时间戳兼容**：PSF timestamp type 1–6（free-running、OS timer、custom periodic，递增/递减）。
+- **实时采集**：自动启动 OpenOCD、RTT stop/start 同步、断线/目标复位后自动重连、滚动解析与录制；裁剪历史时保留 actor 元数据，实时 Event Log 保留最新 100k 行。
 - **Trace View**：竖向/横向布局、Gantt/Flat 模式、缩放、平移、Fit/Follow、playhead、可见窗口时间标签、时间区间选择与 Measure、多选与右键菜单。
-- **显示设置**：Display Size（Minimum/Small/Medium/Large）、Small Fragment Markers、Event Hotspots、Hide Inactive Actors（Always/Never/Auto）。
-- **事件视图**：事件标签、Event Log、事件类型与 Actor 过滤，日志与画布双向选择联动。
+- **显示设置**：Display Size（Minimum/Small/Medium/Large）、Dynamic / Background Legend、Small Fragment Markers、Event Hotspots、Hide Inactive Actors（Always/Never/Auto）。
+- **事件视图**：事件标签、Event Log、事件类型与 Actor 过滤、高级过滤（正则 include/exclude、时间范围、Sources 树）、列显隐（Timestamp/Actor/CPU）与 CSV/TAB 导出，日志与画布双向选择联动。
+- **查找**：Finder 搜索事件文本、Actor 实例和时间戳/区间，支持 F3/Shift+F3 导航、Goto Timestamp、Quick Help，并与画布/日志选择联动。
 - **选择详情**：实例指标（Execution/Response/Fragmentation/CPU Usage、Separation/Period）、上一/下一实例导航、区间用量。
 - **Actor Overview**：Actor 选择器、实例表、Instance Details、Performed Events。
 - **CPU Load Graphs**：按时间窗口切片、分辨率切换、堆叠柱、tooltip、选择、缩放与 Trace View 视口同步。
