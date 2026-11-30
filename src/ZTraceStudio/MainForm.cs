@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
@@ -22,11 +23,15 @@ public sealed class MainForm : Form
     private readonly DockPanel _dock = new();
     private readonly TraceViewDocument _traceDoc = new();
     private readonly CpuLoadDocument _cpuDoc = new();
+    private readonly StackUsageDocument _stackDoc = new();
     private readonly EventLogPanel _eventLog = new();
     private readonly SelectionDetailsPanel _selection = new();
     private readonly ActorInformationPanel _actorInfo = new();
     private readonly FilterPanel _filter = new();
     private FinderForm _finder;
+    private readonly List<TraceBookmark> _bookmarks = new();
+    private string _bookmarkKey;
+    private BookmarkOrganizerForm _bookmarkOrganizer;
     private readonly ToolStripStatusLabel _status = new();
     private readonly ToolStripComboBox _windowCombo = new();
     private readonly ToolStripComboBox _orientationCombo = new();
@@ -86,6 +91,7 @@ public sealed class MainForm : Form
         // Event Log; the Filter panel owns the instance.
         _traceDoc.Viewer.Filter = _filter.Filter;
         _eventLog.Filter = _filter.Filter;
+        _traceDoc.Viewer.Bookmarks = _bookmarks;
 
         MainMenuStrip = BuildMenu();
         Controls.Add(BuildToolBar());
@@ -317,6 +323,14 @@ public sealed class MainForm : Form
             "Go to Timestamp...", null, (_, _) => ShowGotoTimestamp(),
             Keys.Control | Keys.G));
 
+        var bookmarks = new ToolStripMenuItem("Bookmarks");
+        bookmarks.DropDownItems.Add(new ToolStripMenuItem(
+            "Add Bookmark", null, (_, _) => AddBookmark(),
+            Keys.Control | Keys.B));
+        bookmarks.DropDownItems.Add(new ToolStripMenuItem(
+            "Bookmark Organizer...", null,
+            (_, _) => ShowBookmarkOrganizer()));
+
         var layout = new ToolStripMenuItem("Layout");
         layout.DropDownItems.Add(new ToolStripMenuItem(
             "Reset to Default Layout", null, (_, _) =>
@@ -378,6 +392,9 @@ public sealed class MainForm : Form
         views.DropDownItems.Add(new ToolStripSeparator());
         views.DropDownItems.Add(new ToolStripMenuItem(
             "CPU Load Graphs", null, (_, _) => ShowPanel(_cpuDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Stack Usage - Unused Stack", null,
+            (_, _) => ShowPanel(_stackDoc)));
         views.DropDownItems.Add(new ToolStripSeparator());
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Event Log", null, (_, _) => ShowPanel(_eventLog)));
@@ -416,6 +433,7 @@ public sealed class MainForm : Form
         menu.Items.Add(file);
         menu.Items.Add(view);
         menu.Items.Add(find);
+        menu.Items.Add(bookmarks);
         menu.Items.Add(layout);
         menu.Items.Add(views);
         menu.Items.Add(trace);
@@ -633,6 +651,7 @@ public sealed class MainForm : Form
     {
         _traceDoc.Hide();
         _cpuDoc.Hide();
+        _stackDoc.Hide();
         _eventLog.Hide();
         _selection.Hide();
         _actorInfo.Hide();
@@ -641,7 +660,8 @@ public sealed class MainForm : Form
 
     private DockContent[] AllPanels() => new DockContent[]
     {
-        _traceDoc, _cpuDoc, _eventLog, _selection, _actorInfo, _filter,
+        _traceDoc, _cpuDoc, _stackDoc, _eventLog, _selection, _actorInfo,
+        _filter,
     };
 
     private void ShowPanel(DockContent panel)
@@ -664,6 +684,7 @@ public sealed class MainForm : Form
         {
             case "TraceView": return _traceDoc;
             case "CPU": return _cpuDoc;
+            case "StackUsage": return _stackDoc;
             case "EventLog": return _eventLog;
             case "SelectionDetails": return _selection;
             case "FilterTool": return _filter;
@@ -728,6 +749,7 @@ public sealed class MainForm : Form
     private void WireEvents()
     {
         _cpuDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _stackDoc.Panel.SetViewer(_traceDoc.Viewer);
         _cpuDoc.Panel.SelectionChanged += (_, e) =>
             _traceDoc.Viewer.SelectSelection(e);
         _traceDoc.Viewer.SelectionChanged += (_, e) =>
@@ -752,6 +774,8 @@ public sealed class MainForm : Form
                 _finder.SyncSelection(e);
             }
         };
+        _traceDoc.Viewer.BookmarkRequested += (_, time) =>
+            AddBookmarkAt(time);
         _selection.InstanceRequested += (_, instance) =>
             _traceDoc.Viewer.SelectInstance(instance);
         _selection.NodeActivated += (_, tag) =>
@@ -847,6 +871,7 @@ public sealed class MainForm : Form
                 var result = PsfTraceLoader.Load(path);
                 _rawTraceBytes = result.RawBytes;
                 ApplyTrace(result.Trace, result.Warnings.Count);
+                LoadBookmarksFor(path);
                 return;
             }
             catch (Exception ex)
@@ -857,6 +882,7 @@ public sealed class MainForm : Form
 
         _rawTraceBytes = null;
         ApplyTrace(DemoTraceFactory.Create(), 0);
+        LoadBookmarksFor(null);
     }
 
     private void OpenTraceDialog()
@@ -879,6 +905,7 @@ public sealed class MainForm : Form
             var result = PsfTraceLoader.Load(path);
             _rawTraceBytes = result.RawBytes;
             ApplyTrace(result.Trace, result.Warnings.Count);
+            LoadBookmarksFor(path);
             _status.Text += $"  ·  loaded {Path.GetFileName(path)}";
             if (result.Snapshot != null)
             {
@@ -909,6 +936,7 @@ public sealed class MainForm : Form
         _traceDoc.Viewer.UpdateTrace(_trace,
             preserveView: live && _liveViewInitialized);
         _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
+        _stackDoc.Panel.UpdateTrace(_trace);
         _eventLog.SetTrace(_trace, live);
         if (_finder != null && !_finder.IsDisposed)
         {
@@ -962,6 +990,7 @@ public sealed class MainForm : Form
     private async void ConnectLiveAsync()
     {
         if (_live != null) return;
+        LoadBookmarksFor(null);
         _connectButton.Enabled = false;
         _status.Text = "Starting OpenOCD RTT server...";
         try
@@ -1672,6 +1701,79 @@ public sealed class MainForm : Form
         FinderForm finder = EnsureFinder();
         if (!finder.Visible) finder.Show(this);
         if (!finder.FindPrevious()) finder.FocusSearch();
+    }
+
+    private void AddBookmark()
+    {
+        if (_trace == null) return;
+        AddBookmarkAt(_traceDoc.Viewer.CurrentTimeForBookmark);
+    }
+
+    private void AddBookmarkAt(double time)
+    {
+        if (_trace == null) return;
+        string suggested = "Bookmark " + (_bookmarks.Count + 1);
+        using var dialog = new BookmarkCreationForm(suggested);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+        time = Math.Max(_trace.Start, Math.Min(_trace.End, time));
+        string name = string.IsNullOrWhiteSpace(dialog.BookmarkName)
+            ? suggested
+            : dialog.BookmarkName;
+        _bookmarks.Add(new TraceBookmark
+        {
+            Time = time,
+            Name = name,
+            Comment = dialog.Comment,
+        });
+        _bookmarks.Sort((a, b) => a.Time.CompareTo(b.Time));
+        _traceDoc.Viewer.Invalidate();
+        _bookmarkOrganizer?.RefreshList();
+        SaveBookmarks();
+        _status.Text = "Bookmark added at " + TraceFormat.Clock(time);
+    }
+
+    private void ShowBookmarkOrganizer()
+    {
+        if (_bookmarkOrganizer == null ||
+            _bookmarkOrganizer.IsDisposed)
+        {
+            _bookmarkOrganizer = new BookmarkOrganizerForm(
+                _bookmarks, BookmarksChanged);
+            _bookmarkOrganizer.FormClosed += (_, _) =>
+                _bookmarkOrganizer = null;
+            _bookmarkOrganizer.Show(this);
+        }
+        else
+        {
+            _bookmarkOrganizer.Activate();
+        }
+    }
+
+    private void BookmarksChanged()
+    {
+        _traceDoc.Viewer.Invalidate();
+        SaveBookmarks();
+    }
+
+    private void SaveBookmarks()
+    {
+        if (string.IsNullOrEmpty(_bookmarkKey)) return;
+        BookmarkStore.Save(_bookmarkKey, _bookmarks);
+    }
+
+    private void LoadBookmarksFor(string path)
+    {
+        _bookmarkKey = string.IsNullOrEmpty(path)
+            ? null
+            : Path.GetFullPath(path);
+        _bookmarks.Clear();
+        if (_bookmarkKey != null)
+        {
+            _bookmarks.AddRange(BookmarkStore.Load(_bookmarkKey));
+        }
+        _traceDoc.Viewer.Invalidate();
+        _bookmarkOrganizer?.RefreshList();
     }
 
     private void ShowGotoTimestamp()

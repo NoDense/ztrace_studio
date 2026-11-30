@@ -11,9 +11,11 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 - **显示设置**：Display Size（Minimum/Small/Medium/Large）、Dynamic / Background Legend、Small Fragment Markers、Event Hotspots、Hide Inactive Actors（Always/Never/Auto）。
 - **事件视图**：事件标签、Event Log、事件类型与 Actor 过滤、高级过滤（正则 include/exclude、时间范围、Sources 树）、列显隐（Timestamp/Actor/CPU）与 CSV/TAB 导出，日志与画布双向选择联动。
 - **查找**：Finder 搜索事件文本、Actor 实例和时间戳/区间，支持 F3/Shift+F3 导航、Goto Timestamp、Quick Help，并与画布/日志选择联动。
+- **Bookmarks**：添加命名/注释书签、绿色画布标记、Bookmark Organizer，并按 trace 保存。
 - **选择详情**：实例指标（Execution/Response/Fragmentation/CPU Usage、Separation/Period）、上一/下一实例导航、区间用量。
 - **Actor Overview**：Actor 选择器、实例表、Instance Details、Performed Events。
 - **CPU Load Graphs**：按时间窗口切片、分辨率切换、堆叠柱、tooltip、选择、缩放与 Trace View 视口同步。
+- **Stack Usage**：0x0EA 未用栈采样曲线、actor 图例、Sync 跟随 Trace View 可见时间范围。
 - **界面布局**：可停靠面板、面板显隐、布局保存/恢复、窗口位置记忆。
 - **命令行**：`--live` 实时连接、`--horizontal` 横向启动、`--open <file>` 启动时打开 trace。
 

@@ -24,10 +24,18 @@ public sealed class TraceActor
     public bool Visible = true;
     public List<TraceFragment> Fragments = new();
     public List<TraceInstance> Instances = new();
+    /// <summary>Stack high-water samples from 0x0EA; for Stack Usage.</summary>
+    public List<TraceStackSample> StackSamples = new();
     /// <summary>Stack size from THREAD_INIT (0x010); for the Stack Usage view.</summary>
     public int? StackSize;
     /// <summary>Lowest unused-stack value from 0x0EA; for the Stack Usage view.</summary>
     public int? MinUnusedStack;
+}
+
+public sealed class TraceStackSample
+{
+    public double Time;
+    public int Unused;
 }
 
 public sealed class TraceFragment
@@ -92,6 +100,14 @@ public sealed class ContextSwitchRow
     public TraceActor FromActor;
     public TraceActor ToActor;
     public int Cpu;
+}
+
+/// <summary>Official bookmark: a named/comment location in the trace.</summary>
+public sealed class TraceBookmark
+{
+    public double Time;
+    public string Name = "";
+    public string Comment = "";
 }
 
 public sealed class DemoTrace

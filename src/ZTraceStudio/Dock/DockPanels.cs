@@ -112,6 +112,47 @@ public sealed class CpuLoadDocument : DockContent
     protected override string GetPersistString() => "CPU";
 }
 
+public sealed class StackUsageDocument : DockContent
+{
+    public StackUsagePanel Panel { get; }
+
+    public StackUsageDocument()
+    {
+        Text = "Stack Usage - Unused Stack";
+        TabText = "Stack Usage - Unused Stack";
+        HideOnClose = true;
+        CloseButton = true;
+        CloseButtonVisible = true;
+        BackColor = Color.White;
+        Padding = new Padding(2);
+
+        var header = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 27,
+            BackColor = Color.White,
+        };
+        var sync = new CheckBox
+        {
+            Text = "Sync",
+            Checked = true,
+            AutoSize = true,
+            Location = new Point(6, 5),
+            Font = new Font("Segoe UI", 8.5f),
+        };
+        var tip = new ToolTip();
+        tip.SetToolTip(sync, "Sync the time range with the Trace View");
+        sync.CheckedChanged += (_, _) => Panel.SyncToView = sync.Checked;
+        header.Controls.Add(sync);
+
+        Panel = new StackUsagePanel { Dock = DockStyle.Fill };
+        Controls.Add(Panel);
+        Controls.Add(header);
+    }
+
+    protected override string GetPersistString() => "StackUsage";
+}
+
 public sealed class EventLogPanel : DockContent
 {
     private readonly DataGridView _grid = new();

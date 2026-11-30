@@ -37,8 +37,10 @@
 - Event Log 高级过滤：Advanced 按钮打开无模式 “Event Log Filter” 窗口——Include/Exclude 每行一条正则（IgnoreCase，匹配 actor + 事件文本）、Exclude Events Before/After Timestamp（m:ss.fff.uuu 或秒）、Sources 复选树（Context switches / User events / Service / Info / notice + actors）；Apply 即时过滤，Clear 重置，非法正则/时间在状态栏报错并保留旧过滤；与快速文本过滤、类型下拉、共享 Filter 面板为 AND 关系，状态跨实时刷新保持。
 - Event Log 列/导出：CPU 列（`LogRow.Cpu`，事件取 `TraceLogEntry.Cpu = record.Core`，context-switch 取 `ContextSwitchRow.Cpu`）、View > Event Log 子菜单 Show Timestamps / Show Actor / Show CPU；File > Export Event Log 导出当前过滤后的可见行，CSV 对全部字段做引号转义、Text 为 TAB 分隔，并遵守列显隐。
 - Finder：工具栏 Find、顶层 Find 菜单和 Ctrl+F 打开浮动 Finder 窗口（官方 Finder 默认浮动，已按截图近似复刻 query / Start Search from Trace Start|active View / Text·Type·Description 列表 / Quick Help / Found N matches）。搜索全事件流、actor 实例和 context switch；支持 `event` / `actor` / `instance` / `time` 前缀，单时间戳与区间（`time a b`、`time a to b`、`time between a and b`，接受 m:ss.fff.uuu、ss.fff.uuu、秒及 us/ms/s 后缀）；F3 / Shift+F3 / Enter 循环结果，Ctrl+G 打开官方 Goto Timestamp 小窗，结果与 Trace View / Event Log 双向联动；Quick Help 显示选中事件或实例及 actor min/avg/max 指标。结果上限 5000 条并显示 “showing first N”；TQL where 子句、view/help 搜索、Quick Finder 内嵌条/pin/detach 未实现。
+- Bookmarks：顶层 Bookmarks 菜单 / Ctrl+B / 画布右键 Time > Add Bookmark；官方风格 Add Bookmark 名称+注释窗口；位置取 playhead、选中事件、区间起点或窗口中心。Bookmark Organizer 为无模式窗口（列表、Name/Timestamp/Comment、Remove/Close，编辑即时生效），画布竖向/横向绘制绿色虚线 + 旗标。按 trace 全路径保存到 `%APPDATA%\ZTraceStudio\bookmarks.json`（官方为内部目录、随 trace 保存，已记录简化）；live 会话仅内存保存。未实现：点击画布 bookmark 选择/Remove Bookmark 右键项、Organizer 点击跳转、Export/Import Bookmarks。
 - Selection Details 按官方结构重写：实例模型（ready/activation 起点、阻塞/InstanceEnd 终点、fragment 分组）、Previous/Next 实例导航、Instance n/total、Executing on、Starts/Finish、Previous/Next Start + Separation/Period、Execution/Response/Fragmentation min/avg/max、CPU Usage、Priority、不完整实例斜体提示、带标签节点双击跳转时间；事件选择显示简化事件树；实时刷新按 actor 名 + SourceId 恢复选择。Triggered by/Triggers、Priority Changed 历史、Extended Information、底部动作按钮未实现（需要激活/对象状态数据）。
-- Actor Overview（原 Actor Information 停靠页）按官方内容重写：actor 选择器（12 px 色块 + 名字）、实例表（Start Time / End Time / Execution Time / Response Time / Fragmentation，25 px 行高）、Instance Details 树（官方指标顺序、min/avg/max、CPU Usage、Priority、点击时间/实例节点导航）、Performed Events（官方 cue banner“Filter events by text”、Timestamp/Event 两列、Showing N event(s)、双击事件导航）；因停靠面板宽度布局改为纵向堆叠（官方为宽浮动窗左右布局，已记录为简化）；栈使用不在该面板显示（官方为独立 Stack Usage 视图），`TraceActor.StackSize` / `MinUnusedStack` 已入模型备用。
+- Actor Overview（原 Actor Information 停靠页）按官方内容重写：actor 选择器（12 px 色块 + 名字）、实例表（Start Time / End Time / Execution Time / Response Time / Fragmentation，25 px 行高）、Instance Details 树（官方指标顺序、min/avg/max、CPU Usage、Priority、点击时间/实例节点导航）、Performed Events（官方 cue banner“Filter events by text”、Timestamp/Event 两列、Showing N event(s)、双击事件导航）；因停靠面板宽度布局改为纵向堆叠（官方为宽浮动窗左右布局，已记录为简化）；栈使用不在该面板显示，由独立 Stack Usage 视图使用 `TraceActor.StackSize` / `MinUnusedStack` / `StackSamples`。
+- Stack Usage - Unused Stack：独立 Dock 视图（Views 菜单）；0x0EA 未用栈采样写入 `TraceActor.StackSamples`（每 actor 上限 10000，超限丢最旧 2500），按 actor 颜色画 step line + 4 px 采样点，Y 轴为 unused stack（0 到 max(StackSize)+10% 取整），X 轴时间网格，右侧 actor 图例；工具栏 Sync 默认开，跟随 Trace View 可见时间窗，关闭时显示整条 trace。未实现官方 zoom/preset/View 菜单、tooltip、点击选中和 per-actor 高水位统计表。
 - Hide Inactive Actors 官方三态：View > Empty Columns 的 Always/Never/Auto（官方顺序），TraceViewerBox 右键 Hide Empty Actor Columns 子菜单同源；active 判定为“可见时间窗内有实例交集”（实例覆盖激活到结束，含阻塞区间）；Auto 仅在内容放不下时隐藏（竖向按宽度、横向按高度的近似阈值），Flat 不生效；隐藏仅影响画布泳道，不改 `actor.Visible`/Filter/日志/CPU Load；全部隐藏时仍保留表头、整宽时间带与状态栏。
 - CPU Load Graphs 按官方重写：Sync / Resolution（Very Low 10 … Single 1，默认 Medium 50）/ CPU 0 工具栏；切片基于 Trace View 可见范围并按 1/2/5 对齐，idle 按官方名称正则排除，Y 轴自动取峰值；堆叠柱、tooltip（时间范围 + `Usage in slice: N us (P:x.xx %)`）、点击选中（Selection Details 显示 Interval / Usage in slice）、双击缩放到切片 ±10%、Ctrl+滚轮锚点缩放、普通滚轮平移、灰色 Trace View 视口矩形、右键 Draw Intervals / Display Mode(Histogram) / Resolution / Data Source。当前单核，`All CPUs`、Polygon 模式和手动 Y 轴对话框未实现。
 - 时间区间选择 + Measure：左键空白拖拽选择区间（>3 px；端点钳到可见窗口；清空对象选择），双击空白设置零长 timestamp/playhead；区间带（ARGB 128,128,128,255）+ 括号 + 时长/端点时间（竖向精确、横向文字方向为近似）；View > Measure 与工具栏 Measure 打开官方 “Set Selected Interval” 模型窗口（Selection / Used Value / Interval Start/End + Use / Length / OK/Apply/Cancel；Ready Time 禁用；Clock 解析、无效 Salmon）；Apply 仅平移/缩小到包含区间（len/20 padding，不放大）；左键平移改为中键（状态栏提示更新）。未实现：Selection Details 的 Selected Interval 节点、Shift+点击测量、区间右键菜单、250 ms 防抖。
@@ -98,7 +100,6 @@
 - 次级（跨实例）标签槽：`LabelSlotSecondary=40` 已声明未使用；无灰色文字/灰框/4+40 px 标签链（当前模型没有跨实例标签）。
 - 时间轴滚动条（垂直 VScrollBar / 横向底部时间条）；playhead 当前时间光标与可见窗口起止标签已实现。
 - 缩放/导航剩余：左键拖拽区间选择（官方左键为时间选择，当前仍用于平移）、350 ms 缩放动画、用户预设持久化、官方自定义横向时间滚动条。
-- Bookmarks：模型、画布绿色标记、Organizer、菜单全部缺失。
 - Interval channels/sets、state-machine 字段、Add Interval、区间高亮、Compress State Machines。
 - Field setup：Add Field/Setup Fields、Actor Names/Metrics/Async Event/External Data 字段、字段增删排序、字段头按钮。
 - 分析叠加：Data Event Markers、Instance Lines、Activated By。
@@ -118,7 +119,7 @@
 - CPU Load Graphs 高级项：Polygon / Polygon (Per Channel) 绘制、Configure Y-Axis 手动范围对话框、Sync 下拉（Sync with … / Reset all views to default View Port）、拖拽区间选择、per-CPU / All CPUs（需多核模型）。
 - Object History / Object List / Object Utilization。
 - Kernel service-call 分析：Service Call Intensity、Service Call Block Time、Communication Flow、Priority Changes。
-- Stack Usage 视图；Heap Utilization 视图。
+- Heap Utilization 视图。
 - Statistics 报告与 Report Viewer。
 - User Event Log + User Event Signal Plot（当前用户事件只是日志文本）。
 - Trace Warnings / Application Warnings 诊断视图（当前只有状态栏计数，warning 最多保留 32 条）。
@@ -171,6 +172,8 @@
 - Timestamp converter：合成 type 1–6 回归全部通过——type 1 `0/500/1000` → `0/0.5/1 s`，type 2 `0xFFFFFFFF/0xFFFFFFFE/0xFFFFFFFD` → `0/1/2 ms`，type 3/4 的 24+8 复合值在 period=1000、1 MHz 下按 `0/100 us/1 ms/1.1 ms` 递增，type 5/6 custom periodic 回绕正确；demo type 1 仍为 196,812 records / 10 actors / 2,851 labels / 1,648 switches / 0 warnings，start `0.501373291`、end `14.459686279`、tick `30.517578 us` 不变；snapshot fixture 仍为 261/3/159/201/60、0.80000025 s。
 - Live actor cache：完整 demo 解析得到 10 actors/10 ActorInfo；把 demo 从 75% 记录处截断后无缓存只剩 9 个十六进制名 actor，带 `ActorCache` 恢复 10 个带 name/priority/stack 的 actor。2 MB live slice + 30k labels/100k log/actor cache：184,441 records、2,714 labels、83,229 log、10 actors、0 warnings，全量重解析约 313–404 ms。
 - Finder：demo fixture 离屏探针通过——`event main` 4,921 hits、`actor Philosopher` 69 instances、`event context switch` 1,648、`time` 单时间戳/区间/`between` 均返回 1 条；`FinderForm.SetQuery` 填充结果数一致。in-process 冒烟测试通过：`MainForm.ShowFinder` 打开 FinderForm（Visible，936×639），`event thread` 853、`actor Philosopher` 69、`FindNext` 返回 true。实际窗口截图已验证：event / instance 两种查询均正常，列宽自动填满且无水平滚动条，Quick Help 显示选中事件与实例指标。
+- Stack Usage：demo 0x0EA 共 271 samples / 8 actors（Philosopher 4 为 33，其余 34），minUnused：idle 212、TzCtrl 72、Philosopher 0–5 392；main/Zephyr ISR 无采样不绘制。视图截图验证 Sync 跟随 Trace View、Y 轴 0–850、3 个时间标签不重叠、右侧图例。
+- Bookmarks：JSON 持久化 roundtrip 通过（乱序 1.25/2.5 s 保存后按时间加载，空列表可清空）；in-process 截图验证竖向/横向绿色虚线与旗标（4.2/4.7 s）、Add Bookmark 窗口、Bookmark Organizer（名称/时间/注释/Remove/Close）。
 - Legend：in-process 截图验证 vertical/horizontal × dynamic/background 四种组合；viewer / 工具栏 Legend / View 菜单三处状态同步（均为 true 或 false）；横向 Background 的 “CPU 0” 标签已避开 “Trace View - Horizontal” 标题。
 - Event Log 高级过滤：demo fixture 基线 197,204 行（195,556 事件 + 1,648 context）；`include thread` 853、`exclude ^main` 192,287、时间 1.0–1.5 s 4,323、隐藏 idle 00 196,455、隐藏 Context switches 195,556、组合过滤 5,621；非法正则/时间返回错误且保持上一次结果。窗体 Apply 实测 85 行、hiddenCategories=1、hiddenActors=1；对话框与 Event Log 头部 Advanced 按钮已截图验证。
 - Event Log 列/导出：`include thread` 853 行导出 CSV 共 854 行（含 header），首行 `"Timestamp","Actor","CPU","Event Text"`，`thread "main"` 引号正确转义；隐藏 Timestamp/Actor 后 TEXT 首行为 `CPU<TAB>Event Text`；CPU 列已截图验证。
@@ -183,4 +186,4 @@
 - 提交信息用中文；提交前 `dotnet build` 通过，且先退出 ZTraceStudio 以免 exe 被锁。
 - 不提交截图、采集文件、探针 exe；`*.png`、`tools/*.exe` 已在 .gitignore。
 - 实时采集依赖固件的 `START_FROM_HOST` 与 stop/start 握手；OpenOCD 必须用 `stlink-dap`，`rtt polling_interval 5`。
-- 当前基线：本文件所在提交（2026-12-01，`git log -1` 查看）；包含 Finder、Dynamic/Background Legend、Event Log 高级过滤/列/导出、Timestamp type 1–6、实时 actor 元数据缓存与预算调整。
+- 当前基线：本文件所在提交（2026-12-01，`git log -1` 查看）；在 `9a76cdf` 基础上增加 Bookmarks 与 Stack Usage - Unused Stack 视图。

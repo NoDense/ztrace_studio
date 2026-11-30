@@ -123,6 +123,7 @@ public sealed class TraceViewerBox : Control
     private bool _showSmallFragmentMarkers;
     private bool _showEventHotspots = true;
     private bool _showDynamicLegend = true;
+    private List<TraceBookmark> _bookmarks = new();
     private static readonly Pen SmallMarkerBlack = new(Color.Black, 2f);
     private static readonly Pen SmallMarkerWhite = new(Color.White, 2f);
     private static readonly Color TimeSelectionFill =
@@ -146,6 +147,19 @@ public sealed class TraceViewerBox : Control
     public event EventHandler ViewChanged;
     public event EventHandler VisibilityChanged;
     public event EventHandler ViewOptionsChanged;
+
+    /// <summary>Add Bookmark from the canvas context menu (time).</summary>
+    public event EventHandler<double> BookmarkRequested;
+
+    public List<TraceBookmark> Bookmarks
+    {
+        get => _bookmarks;
+        set
+        {
+            _bookmarks = value ?? new List<TraceBookmark>();
+            Invalidate();
+        }
+    }
 
     /// <summary>
     /// Official "Empty Columns" setting (jf.r): Never by default. Hides lanes
@@ -412,6 +426,21 @@ public sealed class TraceViewerBox : Control
             : ((double, double)?)null;
 
     public event EventHandler TimeSelectionChanged;
+
+    /// <summary>
+    /// Time used by Add Bookmark: playhead, selected event, interval start,
+    /// or the center of the current window.
+    /// </summary>
+    public double CurrentTimeForBookmark
+    {
+        get
+        {
+            if (_hasCurrentTime) return _currentTime;
+            if (_selection != null) return _selection.Time;
+            if (TimeSelection is { } interval) return interval.Start;
+            return ViewStart + WindowSeconds / 2.0;
+        }
+    }
 
     public void SetTimeSelection(double start, double end)
     {
@@ -823,6 +852,7 @@ public sealed class TraceViewerBox : Control
             DrawVerticalEventLabels(g, columns, start, end);
         }
         DrawEventSummary(g);
+        DrawBookmarks(g, start, end);
         DrawPlayhead(g, start, end);
         DrawWindowLabels(g);
 
@@ -902,6 +932,7 @@ public sealed class TraceViewerBox : Control
             DrawHorizontalEventLabels(g, actors, laneHeight, start, end);
         }
         DrawHorizontalTimeAxis(g, start, end, nameWidth);
+        DrawBookmarks(g, start, end);
         DrawPlayhead(g, start, end);
         DrawWindowLabels(g);
     }
@@ -1670,6 +1701,50 @@ public sealed class TraceViewerBox : Control
     /// Official playhead/current-time band (ARGB 128,128,128,255) with the
     /// black right-aligned clock label. Horizontal is transposed (approx.).
     /// </summary>
+    private void DrawBookmarks(Graphics g, double start, double end)
+    {
+        if (_bookmarks == null || _bookmarks.Count == 0) return;
+        using var pen = new Pen(Color.FromArgb(0x2E, 0x7D, 0x32), 1.4f)
+        {
+            DashStyle = DashStyle.Dash,
+        };
+        using var flag = new SolidBrush(Color.FromArgb(0xD0, 0x2E, 0x7D, 0x32));
+        foreach (TraceBookmark bookmark in _bookmarks)
+        {
+            if (bookmark == null || bookmark.Time < start ||
+                bookmark.Time > end)
+            {
+                continue;
+            }
+            if (_vertical)
+            {
+                float y = (float)MapY(bookmark.Time, start, end);
+                g.DrawLine(pen, 0f, y, (float)_eventRight, y);
+                g.FillPolygon(flag, new[]
+                {
+                    new PointF(0f, y - 4f),
+                    new PointF(7f, y),
+                    new PointF(0f, y + 4f),
+                });
+            }
+            else
+            {
+                float x = (float)MapX(bookmark.Time, start, end,
+                    _scheduleLeft, ClientSize.Width - 12);
+                float bottom = (float)(_horizontalFieldVisible
+                    ? _eventBottom
+                    : _dataBottom);
+                g.DrawLine(pen, x, (float)_dataTop, x, bottom);
+                g.FillPolygon(flag, new[]
+                {
+                    new PointF(x - 4f, (float)_dataTop),
+                    new PointF(x + 4f, (float)_dataTop),
+                    new PointF(x, (float)_dataTop + 6f),
+                });
+            }
+        }
+    }
+
     private void DrawPlayhead(Graphics g, double start, double end)
     {
         if (!_hasCurrentTime) return;
@@ -2379,7 +2454,8 @@ public sealed class TraceViewerBox : Control
         timeMenu.DropDownItems.Add(new ToolStripMenuItem(
             "Set as Relative Time Zero") { Enabled = false });
         timeMenu.DropDownItems.Add(new ToolStripMenuItem(
-            "Add Bookmark") { Enabled = false });
+            "Add Bookmark", null,
+            (_, _) => BookmarkRequested?.Invoke(this, time)));
         menu.Items.Add(timeMenu);
 
         var context = _selection ?? HitTestSelection(point);

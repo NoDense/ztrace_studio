@@ -112,6 +112,15 @@ public sealed class PsfDemoTraceProjector
                 {
                     stackActor.MinUnusedStack = unused;
                 }
+                if (stackActor.StackSamples.Count >= 10000)
+                {
+                    stackActor.StackSamples.RemoveRange(0, 2500);
+                }
+                stackActor.StackSamples.Add(new TraceStackSample
+                {
+                    Time = t,
+                    Unused = unused,
+                });
             }
             HandleSwitch(record, t, ref current, isrStack, fragmentStart,
                 actorsByHandle, trace, tracker);
