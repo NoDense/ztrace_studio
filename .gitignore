@@ -20,3 +20,6 @@ obj/
 
 # local build helpers
 tools/*.exe
+
+# release staging / archives
+release/

@@ -555,7 +555,8 @@ public sealed class MainForm : Form
         var help = new ToolStripMenuItem("Help");
         help.DropDownItems.Add(new ToolStripMenuItem("About ZTrace Studio", null,
             (_, _) => MessageBox.Show(this,
-                "ZTrace Studio\nInternal Tracealyzer-compatible trace viewer\n" +
+                "ZTrace Studio " + Application.ProductVersion +
+                "\nInternal Tracealyzer-compatible trace viewer\n" +
                 "WinForms / DockPanelSuite / GDI+",
                 "About", MessageBoxButtons.OK, MessageBoxIcon.Information)));
 

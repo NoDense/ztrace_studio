@@ -204,4 +204,4 @@
 - 提交信息用中文；提交前 `dotnet build` 通过，且先退出 ZTraceStudio 以免 exe 被锁。
 - 不提交截图、采集文件、探针 exe；`*.png`、`tools/*.exe` 已在 .gitignore。
 - 实时采集依赖固件的 `START_FROM_HOST` 与 stop/start 握手；OpenOCD 必须用 `stlink-dap`，`rtt polling_interval 5`。
-- 当前基线：`65c11d5` 之后的工作区（2026-12-01，增加 Trace Overview：元数据/PSF Header/Timeline/Warnings/Bookmarks 树与详情列表、Selection 复制）；提交后以 `git log -1` 为准。
+- 当前基线：`v1.0.0`（2026-12-02，单核内部发布；包含 Trace Overview 等上述功能）；提交与发布日期以 `git log` / tag 为准。
