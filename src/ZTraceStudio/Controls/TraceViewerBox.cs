@@ -151,6 +151,9 @@ public sealed class TraceViewerBox : Control
     /// <summary>Add Bookmark from the canvas context menu (time).</summary>
     public event EventHandler<double> BookmarkRequested;
 
+    /// <summary>Set as Relative Time Zero from the canvas context menu.</summary>
+    public event EventHandler<double> RelativeTimeZeroRequested;
+
     public List<TraceBookmark> Bookmarks
     {
         get => _bookmarks;
@@ -2450,9 +2453,9 @@ public sealed class TraceViewerBox : Control
         timeMenu.DropDownItems.Add(new ToolStripMenuItem(
             "Scroll All Views to Timestamp", null,
             (_, _) => GoToTime(time)));
-        // Disabled until the offset/bookmark models exist (official items).
         timeMenu.DropDownItems.Add(new ToolStripMenuItem(
-            "Set as Relative Time Zero") { Enabled = false });
+            "Set as Relative Time Zero", null,
+            (_, _) => RelativeTimeZeroRequested?.Invoke(this, time)));
         timeMenu.DropDownItems.Add(new ToolStripMenuItem(
             "Add Bookmark", null,
             (_, _) => BookmarkRequested?.Invoke(this, time)));

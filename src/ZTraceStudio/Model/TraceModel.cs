@@ -152,14 +152,102 @@ public sealed class TraceSelectionEventArgs : EventArgs
     public double SliceUsageSeconds;
 }
 
+/// <summary>Official View > Time Format modes (Application TimeFormatMode).</summary>
+public enum TimeFormatMode
+{
+    HumanReadable,
+    Ticks,
+    Order,
+    WallTime,
+}
+
+/// <summary>Official View > Time Offset modes.</summary>
+public enum TimestampOffsetMode
+{
+    TraceStart,
+    TraceEnd,
+    Absolute,
+    Offset,
+}
+
 public static class TraceFormat
 {
+    private static double _traceStart;
+    private static double _traceEnd;
+    private static double _tickSeconds = 1e-6;
+    private static double _customOffset;
+
+    /// <summary>Human Readable / Native Ticks; Order/WallTime are reserved.</summary>
+    public static TimeFormatMode Mode { get; set; } =
+        TimeFormatMode.HumanReadable;
+
+    /// <summary>Relative Earliest Event by default (official default).</summary>
+    public static TimestampOffsetMode OffsetMode { get; set; } =
+        TimestampOffsetMode.TraceStart;
+
+    public static double CustomOffset
+    {
+        get => _customOffset;
+        set => _customOffset = value;
+    }
+
+    public static double TickSeconds
+    {
+        get => _tickSeconds;
+        set => _tickSeconds = value > 0 ? value : 1e-6;
+    }
+
+    /// <summary>Sets the trace time base used by offsets and Native Ticks.</summary>
+    public static void Configure(double traceStart, double traceEnd,
+        double tickSeconds)
+    {
+        _traceStart = traceStart;
+        _traceEnd = traceEnd;
+        TickSeconds = tickSeconds;
+    }
+
+    public static double TraceStart => _traceStart;
+
+    public static double TraceEnd => _traceEnd;
+
+    /// <summary>Seconds subtracted before formatting/parsing a timestamp.</summary>
+    public static double OffsetSeconds
+    {
+        get
+        {
+            switch (OffsetMode)
+            {
+                case TimestampOffsetMode.TraceStart:
+                    return _traceStart;
+                case TimestampOffsetMode.TraceEnd:
+                    // Official Relative Last Event subtracts endTick - 1,
+                    // leaving the final event one tick after the origin.
+                    return _traceEnd - TickSeconds;
+                case TimestampOffsetMode.Offset:
+                    return _customOffset;
+                default:
+                    return 0;
+            }
+        }
+    }
+
     public static string Clock(double seconds)
     {
-        double total = seconds;
+        double value = seconds - OffsetSeconds;
+        if (Mode == TimeFormatMode.Ticks)
+        {
+            double ticks = Math.Round(value / TickSeconds);
+            return ticks.ToString("0",
+                System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return HumanClock(value);
+    }
+
+    private static string HumanClock(double total)
+    {
         if (total < 0)
         {
-            return "-" + Clock(-total);
+            return "-" + HumanClock(-total);
         }
         int minutes = (int)(total / 60.0);
         double rest = total - minutes * 60.0;
@@ -228,14 +316,36 @@ public static class TraceFormat
     }
 
     /// <summary>
-    /// Parses the clock formats used by the app/Measure editor:
-    /// "m:ss.fff.uuu", "ss.fff.uuu", or plain fractional seconds.
+    /// Parses a timestamp in the current display mode/offset. Native Ticks
+    /// accepts a tick count; Human Readable accepts "m:ss.fff.uuu",
+    /// "ss.fff.uuu", or plain fractional seconds.
     /// </summary>
     public static bool TryParseClock(string text, out double seconds)
     {
         seconds = 0;
         if (string.IsNullOrWhiteSpace(text)) return false;
         text = text.Trim();
+        if (Mode == TimeFormatMode.Ticks)
+        {
+            text = text.Replace(",", "").Replace(" ", "");
+            if (!double.TryParse(text,
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out double ticks))
+            {
+                return false;
+            }
+            seconds = ticks * TickSeconds + OffsetSeconds;
+            return true;
+        }
+        if (!TryParseHumanClock(text, out double value)) return false;
+        seconds = value + OffsetSeconds;
+        return true;
+    }
+
+    private static bool TryParseHumanClock(string text, out double seconds)
+    {
+        seconds = 0;
         double sign = 1;
         if (text.StartsWith("-", StringComparison.Ordinal))
         {

@@ -48,6 +48,7 @@
 - 多选与画布右键菜单：Ctrl+点击追加选择（头为当前，Blue 4 环；其余 Coral 4 环 + DarkCyan 3 px tick），空白点击/Esc 清除；右键不改选择，菜单含 Zoom（In/Out/Show Full Trace）、Time（Scroll All Views to Timestamp；Relative Time Zero / Add Bookmark 禁用）、当前 actor 对象子菜单（Instance Details/Actor Overview/Blocking Time Graph/Object History/Object Statistics 禁用）、Hide Empty Actor Columns；缩小后汇总追加 “(M in selection)”；View > Clear Selection。未实现：多选在实时刷新后的完整恢复、Shift+点击测量、对象视图、bookmark/offset、Finder 按多选过滤。
 - Views/Layout：View > Tool Windows（Show Selection Details / Show Filter / Show Actor Overview / Show Finder）；顶层 Views 菜单（Trace View, Vertical / Horizontal、CPU Load Graphs、Event Log、Finder、Selection Details / Filter / Actor Overview）；顶层 Find 菜单（Find… Ctrl+F、Find Next F3、Find Previous Shift+F3、Go to Timestamp… Ctrl+G）；Layout 菜单（Reset to Default Layout、Save Remembered Now、Load Remembered Now、Remember Layout 默认开、Clear Default Layout、Lock Layout、Layouts 动态列表、Save New Layout…、Manage Layout…）；面板改为可关闭（HideOnClose）并从菜单重开；布局存 `%APPDATA%\ZTraceStudio\settings.json` + `Layouts\*.layout.xml`（DockPanelSuite SaveAsXml，官方为 .layout ZIP，已记录简化），启动按 Remember 恢复 autosave，关闭保存 autosave/窗口位置。Manage Layout 为无模式窗口：新建、重命名、移除、设默认（列表显示 Default 列）；默认布局在无 autosave 时于启动与 Reset to Default Layout 应用。DockPanelSuite 只允许对空 DockPanel 调用 LoadFromXml，布局加载/恢复统一换入新 DockPanel 并重新挂载现有 DockContent，旧面板销毁；未出现在布局中的面板保持 detached，可从 Views 菜单重新打开（已修复此前 Remember/命名布局实际加载失败的问题）。Actor Overview 为内部扩展（官方无该标题），CPU/Event Log 停靠位置与官方默认不同。未实现：随安装命名布局、官方 .layout ZIP、Window 菜单、多文档。
 - 显示设置：View > Display Size（Minimum/Small/Medium/Large；官方条厚 3/7/17/25，gap 2/2/4/4，Medium 保持已记录的 24 px 泳道间距）、Display Mode（Gantt/Compact；单 actor 字段 Compact 等同 Gantt 并抑制 hotspots，Merged 禁用）、Event Hotspots（Ctrl+D，默认开，官方不透明灰阶）、Small Fragment Markers（Ctrl+L，默认关，≤3 px 片段画官方三笔十字标记，Minimum 尺寸抑制）；上述显示设置与竖向/横向、Gantt/Flat、Hide Inactive 模式、Event Log 列显隐/Sync on Click 均写入 `settings.json`，重启恢复。
+- 时间显示：View > Time Format（Trace Time / Native Ticks；Event Index 与 Wall Clock 禁用）和 View > Time Offset（Relative Earliest Event 默认 / Relative Last Event / Absolute）；画布右键 Time > Set as Relative Time Zero 设置自定义 Offset。格式统一作用于画布轴、Event Log、CPU/Stack、Selection/Actor Overview、Bookmark Organizer、Finder/Measure/Goto Timestamp 及过滤时间解析；Native Ticks 输出整数 tick，Relative Last Event 把最后事件显示为 1 tick，自定义 zero 后更早事件显示负时钟。
 - Dynamic / Background Legend：View > Show Dynamic Legend、工具栏 Legend 按钮和 L 键共用 `TraceViewerBox.ShowDynamicLegend`，默认 Dynamic。竖向 Dynamic 保留 132 px 顶部图例（旋转 actor 名、色块、显隐勾选），Background 隐藏表头、把半透明旋转 actor/state 名和 3 px actor 色条画进泳道背景；横向 Dynamic 保留 168 px 左侧名字列（名字/prio/色块），Background 去掉名字列、把名字和 prio 半透明画在泳道内，并把 “CPU 0” 标签右移避免与标题重叠。Background 下泳道顶部名字区域仍可点击选中 actor；官方动态图例左/右键查找上/下实例的语义尚未实现（当前为选中最近事件/actor）。
 - 缩放/导航：窗口模型按官方 nb.e（最小 10 tick、两侧 20% 边距、最大 5/3 trace span）；Zoom In/Out 为 x2 并保持锚点；Ctrl+滚轮 x2 按光标锚点、普通滚轮 7.5% 平移；中键拖拽平移、中键双击居中、XButton1/2 缩放；Add/Subtract、PageUp/PageDown、Home/End、Esc；时间轴标签用官方 26 档 tick 阶梯（按 2–20 标签选取）；Zoom Preset 为可编辑下拉，官方默认 tick 数（100 / 1.000 / …）并支持 “100 us” / “10 s” 输入；Fit/Follow、竖/横切换、Gantt/Flat 切换（Flat 仍是简化实现）；playhead 当前时间光标（点击/选中更新，官方 ARGB 带 + 时钟标签）与可见窗口起止标签（Esc 清除）。demo tick=30.5 µs（32.768 kHz），10 tick 下限=305 µs，官方 100 tick 预设≈3.05 ms；100 µs 窗口低于下限会被钳到 305 µs。
 - 标签点击/悬停、片段/actor 选择、Selection Details 与状态栏联动；`--horizontal` 已实机截图验证。
@@ -79,6 +80,7 @@
 - `tools/capture_window.ps1`：启动/附加 ZTraceStudio 并用 PrintWindow 截图（支持 `-Arguments`、`-Attach`）。
 - `tools/WorkspaceProbe.cs`：in-process 检查显示设置/Event Log 列恢复、Recent Traces 菜单、Trace View PNG 导出、布局加载/Reset/Manage Layouts（会读写 `%APPDATA%\ZTraceStudio` 的 settings/autosave，运行前先备份）。
 - `tools/EventLogProbe.cs`：加载 demo PSF，验证 Event Log 基线/过滤计数、Start/End 边界行、Show Start and End 开关、CSV 导出首末行。
+- `tools/TimeFormatProbe.cs`：验证 Human Readable/Native Ticks、三种内置 offset、自定义 zero、时间解析 roundtrip，并通过 MainForm 调用 SetTimeFormat/SetTimeOffset 导出 tick 轴 PNG。
 - `tools/watchdog_test.ps1`：kill OpenOCD 验证自动重启与重连。
 - 探针用 .NET Framework `csc.exe` 编译，引用 `src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe` + System.Drawing/System.Windows.Forms；`tools/*.exe` 已被 .gitignore 忽略。
 
@@ -153,7 +155,7 @@
 - Selection Details 时间区间节点（Selected Interval / Selected Time）、Shift+点击测量、区间右键菜单、Measure 250 ms 防抖与 Ready Time（需 ready/activation 数据）。
 - Hide Inactive 精确判定：官方 `jn.b` 的时间比较在反编译中不完全明确（完全包含 vs 相交），当前按实例区间相交；Auto 溢出阈值为近似（竖向宽度 / 横向高度）。
 - 事件类别/颜色完整性：Error/Async/Raw 目前并入 Return/Notice；blocked sleep 未用官方样式。
-- 时间戳显示模式（relative/ticks/wall time）与 offset 模式。
+- Event Index / Wall Clock 时间格式（Trace Time/Native Ticks 与 TraceStart/TraceEnd/Absolute/Custom Offset 已实现）。
 - View presets / 保存视图状态 / Manage Presets。
 - Trace metadata / session description / Trace Overview 信息 UI。
 - `.psf/.psfs` 文件关联（双击/Open With）。
@@ -176,8 +178,9 @@
 - Stack Usage：demo 0x0EA 共 271 samples / 8 actors（Philosopher 4 为 33，其余 34），minUnused：idle 212、TzCtrl 72、Philosopher 0–5 392；main/Zephyr ISR 无采样不绘制。视图截图验证 Sync 跟随 Trace View、Y 轴 0–850、3 个时间标签不重叠、右侧图例。
 - Bookmarks：JSON 持久化 roundtrip 通过（乱序 1.25/2.5 s 保存后按时间加载，空列表可清空）；in-process 截图验证竖向/横向绿色虚线与旗标（4.2/4.7 s）、Add Bookmark 窗口、Bookmark Organizer（名称/时间/注释/Remove/Close）。
 - Legend：in-process 截图验证 vertical/horizontal × dynamic/background 四种组合；viewer / 工具栏 Legend / View 菜单三处状态同步（均为 true 或 false）；横向 Background 的 “CPU 0” 标签已避开 “Trace View - Horizontal” 标题。
-- Event Log 高级过滤：demo fixture 基线 197,206 行（195,556 事件 + 1,648 context + 2 Start/End）；`include thread` 855、`exclude ^main` 192,289、时间 1.0–1.5 s 4,325、隐藏 idle 00 196,457、隐藏 Context switches 195,558；Start/End 行始终保留，故所有过滤结果相对旧基线 +2。非法正则/时间返回错误且保持上一次结果。窗体 Apply 实测 85 行、hiddenCategories=1、hiddenActors=1；对话框与 Event Log 头部 Advanced 按钮已截图验证。
-- Event Log 列/导出：`include thread` 855 行导出 CSV 共 856 行（含 header），首行 `"Timestamp","Actor","CPU","Event Text"`；过滤时首条数据为 `=== Trace Start ===`（边界行不参与过滤），`thread "main"` 引号正确转义；隐藏 Timestamp/Actor 后 TEXT 首行为 `CPU<TAB>Event Text`；CPU 列已截图验证。
+- Event Log 高级过滤：demo fixture 基线 197,206 行（195,556 事件 + 1,648 context + 2 Start/End）；`include thread` 855、`exclude ^main` 192,289、时间 1.0–1.5 s（相对最早事件）4,916、隐藏 idle 00 196,457、隐藏 Context switches 195,558；Start/End 行始终保留，故所有过滤结果相对旧基线 +2。非法正则/时间返回错误且保持上一次结果。窗体 Apply 实测 85 行、hiddenCategories=1、hiddenActors=1；对话框与 Event Log 头部 Advanced 按钮已截图验证。
+- Event Log 列/导出：`include thread` 855 行导出 CSV 共 856 行（含 header），首行 `"Timestamp","Actor","CPU","Event Text"`；过滤时首条数据为 `=== Trace Start ===`（边界行不参与过滤，时间 `0:00.000.000`），`thread "main"` 引号正确转义；隐藏 Timestamp/Actor 后 TEXT 首行为 `CPU<TAB>Event Text`；CPU 列已截图验证。
+- 时间格式：TimeFormatProbe 验证 demo（start `0.501373291`、tick `30.517578 us`）Human Readable 起点 `0:00.000.000`、+1 ms `0:00.001.000`；Native Ticks 起点 `0`、end `457386`；Relative Last Event 最后事件 `1`、首事件 `-457385`；Absolute 起点 `16429`；自定义 zero 后 `-0:01.000.000`/`0:00.000.000`；解析 "0:00.000.000"/"0"/"1,000" 均回到绝对秒。MainForm 的 SetTimeFormat/SetTimeOffset 调用后无异常，Trace View 导出显示整数 tick 轴标签；默认相对时间截图已验证。
 - Event Log Start/End 与标记：probe 验证首/末行为 `=== Trace Start ===`（0.501373 s）/ `=== Trace End ===`（14.459686 s），关闭 Show Start and End 后回到 197,204 行；截图验证 Event Text 左侧事件类型色条与文本不重叠，Actor 列隐藏时 actor 标记生效。
 - 工作区/布局：`tools/WorkspaceProbe.cs` in-process 验证 settings.json 的 Large/Compact/横向/Flat/背景图例/Small Markers/Auto hide 与 Event Log 列显隐/Sync 恢复；Recent Traces 菜单与 `--open` 正确写入并置顶（缺失路径提示后移除）；Trace View PNG 导出（1121×616）；启动 autosave 恢复、Reset/命名布局换新 DockPanel 后 6 个内容、布局外的 Stack Usage 保持 detached 且可经 ShowPanel 重开；Manage Layouts 列表 Default 列已截图。
 - 截图验证：`tools/capture_window.ps1 -Arguments "--live --horizontal"`（或 `--open <file>`）。
@@ -189,4 +192,4 @@
 - 提交信息用中文；提交前 `dotnet build` 通过，且先退出 ZTraceStudio 以免 exe 被锁。
 - 不提交截图、采集文件、探针 exe；`*.png`、`tools/*.exe` 已在 .gitignore。
 - 实时采集依赖固件的 `START_FROM_HOST` 与 stop/start 握手；OpenOCD 必须用 `stlink-dap`，`rtt polling_interval 5`。
-- 当前基线：工作区（2026-12-01，`9303ba9` 的工作区/布局管理、显示设置持久化、Recent Traces、拖放打开与 Trace View 图片导出之后，增加 Event Log Trace Start/End 行与事件类型/Actor 标记；提交后以 `git log -1` 为准）。
+- 当前基线：工作区（2026-12-01，在 `d2b8bae` 的 Event Log Start/End 与标记之后，增加 Time Format/Time Offset 与相对时间零；提交后以 `git log -1` 为准）。

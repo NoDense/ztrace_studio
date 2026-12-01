@@ -129,6 +129,9 @@ public sealed class MeasureToolForm : Form
 
     private void View_Changed(object sender, EventArgs e) => RefreshFromView();
 
+    /// <summary>Refreshes the displayed clocks after a Time Format change.</summary>
+    public void RefreshTimeFormat() => RefreshFromView();
+
     private void RefreshFromView()
     {
         if (_updating) return;

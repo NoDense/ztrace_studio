@@ -4,6 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
 using ZTraceStudio.Dock;
+using ZTraceStudio.Model;
 using ZTraceStudio.Psf;
 
 internal static class EventLogProbe
@@ -39,6 +40,8 @@ internal static class EventLogProbe
         var panel = new EventLogPanel();
         var result = PsfTraceLoader.Load(
             "D:/ztrace_studio/src/ZTraceStudio/assets/demo_zephyr.psf");
+        TraceFormat.Configure(result.Trace.Start, result.Trace.End,
+            result.Trace.TickSeconds);
         panel.SetTrace(result.Trace);
 
         Console.WriteLine("baseline visible=" + panel.VisibleRowCount +

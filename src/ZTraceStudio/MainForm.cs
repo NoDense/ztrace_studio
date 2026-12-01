@@ -69,6 +69,8 @@ public sealed class MainForm : Form
     private ToolStripMenuItem _mergedDisplayItem;
     private ToolStripMenuItem _hotspotsItem;
     private ToolStripMenuItem _smallMarkersItem;
+    private ToolStripMenuItem[] _timeFormatItems;
+    private ToolStripMenuItem[] _timeOffsetItems;
     private MeasureToolForm _measureTool;
     private readonly ZTraceLayoutSettings _layoutSettings = LayoutStore.LoadSettings();
     private ToolStripMenuItem _rememberLayoutItem;
@@ -200,6 +202,47 @@ public sealed class MainForm : Form
         displayMode.DropDownItems.Add(_compactDisplayItem);
         displayMode.DropDownItems.Add(_mergedDisplayItem);
         view.DropDownItems.Add(displayMode);
+
+        // Official View > Time Format / Time Offset. Event Index and Wall
+        // Clock need an event-order index or a wall-clock anchor that the
+        // PSF model does not expose yet; they stay disabled.
+        var timeFormat = new ToolStripMenuItem("Time Format");
+        _timeFormatItems = new ToolStripMenuItem[4];
+        string[] formatNames =
+        {
+            "Trace Time", "Native Ticks", "Event Index", "Wall Clock Time",
+        };
+        for (int i = 0; i < formatNames.Length; i++)
+        {
+            var mode = (TimeFormatMode)i;
+            var item = new ToolStripMenuItem(formatNames[i], null,
+                (_, _) => SetTimeFormat(mode));
+            if (mode == TimeFormatMode.Order ||
+                mode == TimeFormatMode.WallTime)
+            {
+                item.Enabled = false;
+                item.ToolTipText = "Not available for this trace data";
+            }
+            _timeFormatItems[i] = item;
+            timeFormat.DropDownItems.Add(item);
+        }
+        view.DropDownItems.Add(timeFormat);
+
+        var timeOffset = new ToolStripMenuItem("Time Offset");
+        _timeOffsetItems = new ToolStripMenuItem[3];
+        string[] offsetNames =
+        {
+            "Relative Earliest Event", "Relative Last Event", "Absolute",
+        };
+        for (int i = 0; i < offsetNames.Length; i++)
+        {
+            var mode = (TimestampOffsetMode)i;
+            var item = new ToolStripMenuItem(offsetNames[i], null,
+                (_, _) => SetTimeOffset(mode));
+            _timeOffsetItems[i] = item;
+            timeOffset.DropDownItems.Add(item);
+        }
+        view.DropDownItems.Add(timeOffset);
 
         _hotspotsItem = new ToolStripMenuItem("Event Hotspots")
         {
@@ -1165,6 +1208,13 @@ public sealed class MainForm : Form
         };
         _traceDoc.Viewer.BookmarkRequested += (_, time) =>
             AddBookmarkAt(time);
+        _traceDoc.Viewer.RelativeTimeZeroRequested += (_, time) =>
+        {
+            TraceFormat.CustomOffset = time;
+            TraceFormat.OffsetMode = TimestampOffsetMode.Offset;
+            RefreshTimeDisplay();
+            _status.Text = "Relative time zero set";
+        };
         _selection.InstanceRequested += (_, instance) =>
             _traceDoc.Viewer.SelectInstance(instance);
         _selection.NodeActivated += (_, tag) =>
@@ -1246,6 +1296,7 @@ public sealed class MainForm : Form
         };
         SyncHideInactiveMenu();
         SyncDisplayMenus();
+        SyncTimeMenus();
     }
 
     private void LoadTrace()
@@ -1323,6 +1374,14 @@ public sealed class MainForm : Form
             _traceDoc.Viewer.Selection;
         _trace = trace;
         _traceIsLive = live;
+        TraceFormat.Configure(_trace.Start, _trace.End, _trace.TickSeconds);
+        if (!live || !_liveViewInitialized)
+        {
+            // A custom relative-zero belongs to the previous trace/session;
+            // make a newly opened file or live session start at its own
+            // earliest retained event.
+            TraceFormat.CustomOffset = _trace.Start;
+        }
         // Apply the retained filter selection to the freshly projected
         // actors before the canvas reads their Visible flags.
         _filter.SetTrace(_trace);
@@ -1370,6 +1429,7 @@ public sealed class MainForm : Form
             }
         }
         SyncWindowCombo();
+        SyncTimeMenus();
         UpdateActorVisibility();
         Text = "ZTrace Studio - " + _trace.Name;
         _status.Text = $"{_trace.Name}  ·  {_trace.Actors.Count} actors  ·  " +
@@ -2019,6 +2079,65 @@ public sealed class MainForm : Form
         if (_smallMarkersItem != null)
         {
             _smallMarkersItem.Checked = viewer.ShowSmallFragmentMarkers;
+        }
+    }
+
+    private void SetTimeFormat(TimeFormatMode mode)
+    {
+        TraceFormat.Mode = mode;
+        RefreshTimeDisplay();
+    }
+
+    private void SetTimeOffset(TimestampOffsetMode mode)
+    {
+        TraceFormat.OffsetMode = mode;
+        RefreshTimeDisplay();
+    }
+
+    private void SyncTimeMenus()
+    {
+        if (_timeFormatItems != null)
+        {
+            for (int i = 0; i < _timeFormatItems.Length; i++)
+            {
+                _timeFormatItems[i].Checked =
+                    (TimeFormatMode)i == TraceFormat.Mode;
+            }
+        }
+        if (_timeOffsetItems != null)
+        {
+            for (int i = 0; i < _timeOffsetItems.Length; i++)
+            {
+                _timeOffsetItems[i].Checked =
+                    (TimestampOffsetMode)i == TraceFormat.OffsetMode;
+            }
+        }
+    }
+
+    /// <summary>Re-renders every view after a Time Format/Offset change.</summary>
+    private void RefreshTimeDisplay()
+    {
+        SyncTimeMenus();
+        _traceDoc.Viewer.Invalidate();
+        _cpuDoc.Panel.Invalidate();
+        _stackDoc.Panel.Invalidate();
+        _eventLog.RefreshView();
+        TraceSelectionEventArgs selection = _traceDoc.Viewer.Selection;
+        _selection.UpdateSelection(selection, _trace);
+        _actorInfo.UpdateSelection(selection, _trace);
+        if (_finder != null && !_finder.IsDisposed)
+        {
+            _finder.RefreshTimeFormat();
+        }
+        _measureTool?.RefreshTimeFormat();
+        _bookmarkOrganizer?.RefreshList();
+        if (selection != null)
+        {
+            _status.Text = $"{selection.Actor.Name}  ·  " +
+                TraceFormat.Clock(selection.Time) +
+                (selection.Fragment == null ? "" :
+                    $"  ·  {TraceFormat.Duration(
+                        selection.Fragment.End - selection.Fragment.Start)}");
         }
     }
 

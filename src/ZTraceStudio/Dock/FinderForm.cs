@@ -227,6 +227,13 @@ public sealed class FinderForm : Form
         RunSearch(preserveSelection: false);
     }
 
+    /// <summary>Re-runs the active search after a Time Format/Offset change.</summary>
+    public void RefreshTimeFormat()
+    {
+        if (_trace == null || string.IsNullOrWhiteSpace(_query.Text)) return;
+        RunSearch(preserveSelection: true);
+    }
+
     public void FocusSearch()
     {
         if (_dirty) RunSearch(preserveSelection: true);
