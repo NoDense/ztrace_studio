@@ -560,7 +560,11 @@ public sealed class MainForm : Form
         menu.Items.Add(layout);
         menu.Items.Add(views);
         menu.Items.Add(trace);
-        menu.Items.Add(new ToolStripMenuItem("Tools"));
+        var tools = new ToolStripMenuItem("Tools");
+        tools.DropDownItems.Add(new ToolStripMenuItem(
+            "Export Actor Data...", null,
+            (_, _) => ExportActorData()));
+        menu.Items.Add(tools);
         menu.Items.Add(help);
         return menu;
     }
@@ -1634,6 +1638,51 @@ public sealed class MainForm : Form
             MessageBox.Show(this,
                 "Could not save trace:\n" + ex.Message,
                 "ZTrace Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ExportActorData()
+    {
+        if (_trace == null)
+        {
+            _status.Text = "Export Actor Data: no trace loaded";
+            return;
+        }
+        using var dialog = new ExportActorDataForm(_trace);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+        string baseName = Path.GetFileNameWithoutExtension(_trace.Name);
+        if (string.IsNullOrWhiteSpace(baseName)) baseName = "trace";
+        using var save = new SaveFileDialog
+        {
+            Filter = "Text document (*.txt)|*.txt|All files (*.*)|*.*",
+            DefaultExt = "txt",
+            FileName = baseName + "_actordata.txt",
+            Title = "Export Actor Data",
+            AddExtension = true,
+        };
+        if (save.ShowDialog(this) != DialogResult.OK) return;
+
+        try
+        {
+            UseWaitCursor = true;
+            ActorDataExportResult result = ActorDataExporter.Export(
+                save.FileName, dialog.SelectedActors,
+                dialog.TabSeparated, dialog.IncludeStatistics);
+            _status.Text = $"Exported {result.ActorCount} actors / " +
+                           $"{result.InstanceCount} instances to " +
+                           Path.GetFileName(save.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Could not export Actor Data:\n" + ex.Message,
+                "ZTrace Studio", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+        finally
+        {
+            UseWaitCursor = false;
         }
     }
 

@@ -19,7 +19,7 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 - **Actor Instance Graphs**：Execution/Response/Interference/Fragmentation/Separation/Period 散点图、Actor 图例过滤、Sync、缩放、点选联动 Trace View。
 - **Stack Usage**：0x0EA 未用栈采样曲线、actor 图例、Sync 跟随 Trace View 可见时间范围。
 - **界面布局**：可停靠面板、面板显隐、布局保存/恢复、Manage Layouts（新建/重命名/移除/设默认）、默认布局与 Clear Default Layout、窗口位置记忆。
-- **文件工作流**：Recent Traces 最近打开列表、拖放 `.psf/.psfs/.bin` 打开、Export Trace View Image（PNG）。
+- **文件工作流**：Recent Traces 最近打开列表、拖放 `.psf/.psfs/.bin` 打开、Export Trace View Image（PNG）、Tools > Export Actor Data（Actor 多选/过滤、TAB/SPACE、统计摘要）。
 - **命令行**：`--live` 实时连接、`--horizontal` 横向启动、`--open <file>` 启动时打开 trace。
 
 ## 构建

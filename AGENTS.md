@@ -37,6 +37,7 @@
 - Event Log 高级过滤：Advanced 按钮打开无模式 “Event Log Filter” 窗口——Include/Exclude 每行一条正则（IgnoreCase，匹配 actor + 事件文本）、Exclude Events Before/After Timestamp（m:ss.fff.uuu 或秒）、Sources 复选树（Context switches / User events / Service / Info / notice + actors）；Apply 即时过滤，Clear 重置，非法正则/时间在状态栏报错并保留旧过滤；与快速文本过滤、类型下拉、共享 Filter 面板为 AND 关系，状态跨实时刷新保持。
 - Event Log 列/导出/标记：CPU 列（`LogRow.Cpu`，事件取 `TraceLogEntry.Cpu = record.Core`，context-switch 取 `ContextSwitchRow.Cpu`）、View > Event Log 子菜单 Show Timestamps / Show Actor / Show CPU / Show Start and End / Show Event Type Marker / Show Actor Marker；Trace Start/End 为合成边界行（文本 `=== Trace Start ===` / `=== Trace End ===`，默认显示，绕过快速/高级过滤，点击定位该时间）；Event Text 左侧 6×10 色条按事件类型着色（沿用画布 EventKind 近似色），Actor 列隐藏且关闭事件类型标记时改用 actor 颜色；File > Export Event Log 导出当前过滤后的可见行，CSV 对全部字段做引号转义、Text 为 TAB 分隔，并遵守列显隐。
 - 文件工作流：File > Recent Traces 保存最近 10 条（最近打开置顶、缺失文件提示并从列表移除、Clear Recent Traces）；拖放 `.psf/.psfs/.bin` 到窗口任意非文本面板打开；File > Export Trace View Image... 将当前 Trace View 客户区渲染为 PNG。
+- Tools > Export Actor Data...：官方对话框（actor 多选列表、Name filter Starts with/Contains、Select all in view / Invert selection / Clear、TAB/SPACE 列、Include Statistics Summary）；输出每 actor 的 `Task/Interrupt <name>`、Instance/Fragment count、Execution/Response/Periodicity/Separation/Fragmentation 统计，以及 `Start time / Execution time / Response time / Fragments` 实例行；时间使用当前 Time Format/Offset。
 - Finder：工具栏 Find、顶层 Find 菜单和 Ctrl+F 打开浮动 Finder 窗口（官方 Finder 默认浮动，已按截图近似复刻 query / Start Search from Trace Start|active View / Text·Type·Description 列表 / Quick Help / Found N matches）。搜索全事件流、actor 实例和 context switch；支持 `event` / `actor` / `instance` / `time` 前缀，单时间戳与区间（`time a b`、`time a to b`、`time between a and b`，接受 m:ss.fff.uuu、ss.fff.uuu、秒及 us/ms/s 后缀）；F3 / Shift+F3 / Enter 循环结果，Ctrl+G 打开官方 Goto Timestamp 小窗，结果与 Trace View / Event Log 双向联动；Quick Help 显示选中事件或实例及 actor min/avg/max 指标。结果上限 5000 条并显示 “showing first N”；TQL where 子句、view/help 搜索、Quick Finder 内嵌条/pin/detach 未实现。
 - Bookmarks：顶层 Bookmarks 菜单 / Ctrl+B / 画布右键 Time > Add Bookmark；官方风格 Add Bookmark 名称+注释窗口；位置取 playhead、选中事件、区间起点或窗口中心。Bookmark Organizer 为无模式窗口（列表、Name/Timestamp/Comment、Remove/Close，编辑即时生效），画布竖向/横向绘制绿色虚线 + 旗标。按 trace 全路径保存到 `%APPDATA%\ZTraceStudio\bookmarks.json`（官方为内部目录、随 trace 保存，已记录简化）；live 会话仅内存保存。未实现：点击画布 bookmark 选择/Remove Bookmark 右键项、Organizer 点击跳转、Export/Import Bookmarks。
 - Selection Details 按官方结构重写：实例模型（ready/activation 起点、阻塞/InstanceEnd 终点、fragment 分组）、Previous/Next 实例导航、Instance n/total、Executing on、Starts/Finish、Previous/Next Start + Separation/Period、Execution/Response/Fragmentation min/avg/max、CPU Usage、Priority、不完整实例斜体提示、带标签节点双击跳转时间；事件选择显示简化事件树；实时刷新按 actor 名 + SourceId 恢复选择。Triggered by/Triggers、Priority Changed 历史、Extended Information、底部动作按钮未实现（需要激活/对象状态数据）。
@@ -84,6 +85,7 @@
 - `tools/TimeFormatProbe.cs`：验证 Human Readable/Native Ticks、三种内置 offset、自定义 zero、时间解析 roundtrip，并通过 MainForm 调用 SetTimeFormat/SetTimeOffset 导出 tick 轴 PNG。
 - `tools/CpuLoadProbe.cs`：加载 demo，导出 Histogram/Polygon/Polygon (Per Channel)/手动 Y 轴截图，并模拟空白拖拽验证 Trace View 时间区间与单击清除。
 - `tools/ActorGraphProbe.cs`：加载 demo，导出 Execution/Response/Fragmentation/Separation/Period 图，验证点选实例、图例开关、Zoom/Fit、MainForm 标题/显示/范围同步。
+- `tools/ActorDataProbe.cs`：加载 demo，验证 Export Actor Data 文件内容（统计/TAB/SPACE）、默认全选、Name filter 与对话框布局截图。
 - `tools/watchdog_test.ps1`：kill OpenOCD 验证自动重启与重连。
 - 探针用 .NET Framework `csc.exe` 编译，引用 `src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe` + System.Drawing/System.Windows.Forms；`tools/*.exe` 已被 .gitignore 忽略。
 
@@ -132,7 +134,7 @@
 - Trace Warnings / Application Warnings 诊断视图（当前只有状态栏计数，warning 最多保留 32 条）。
 - Event Log 列/源分类剩余：官方 User/Service/Info/Raw/Log 分类与 Raw events；导出目前是 File 菜单（官方为 Events 菜单）、CSV/TAB 文本无官方格式对齐。高级过滤剩余：官方头部 User Events / Service / Info Events 快捷按钮、quick filter 的 Apply 语义、Sources 的 user-event channel 层级、每视图/同步组过滤状态、保存/加载过滤。
 - Filter 对象层级（Tasks/ISRs/Queues/Mutexes/Heaps…）、搜索、Enable All、保存/加载、按视图生效。
-- Layout 高级项：随安装命名布局、官方 .layout ZIP；Tools 菜单仍为空。
+- Layout 高级项：随安装命名布局、官方 .layout ZIP。
 - 多 trace 文档 / New Window / 并排比较（当前单文档，打开新文件替换）。
 - Docked Legend / 图例布局对话框；动态图例 actor 左/右键查找上/下一实例的官方语义（当前选中最近事件）。
 
@@ -147,7 +149,6 @@
 - Snapshot 采集工作流：无 Record Snapshot、target halt/resume/reset、RingBuffer snapshot 端口；固件只有 RTT streaming。
 - 采集配置 UI：RTT 地址/通道/端口/轮询、OpenOCD 路径、目标档案均硬编码；无 ELF 自动找 RTT 控制块；firmware demo 只支持 F411RE，H723ZG 未接入。
 - 事件丢失诊断：只保留前 32 个 counter gap 文本；无丢包统计/列表/recorder warning；RTT SKIP 模式的丢弃无法直接上报。
-- 导出：Actor Data（官方 Export Actor Data 工具）。
 - 大 trace 预览/部分加载/内存估计（当前整文件读入 + 全量投影）。
 
 ### P3
@@ -185,6 +186,7 @@
 - 时间格式：TimeFormatProbe 验证 demo（start `0.501373291`、tick `30.517578 us`）Human Readable 起点 `0:00.000.000`、+1 ms `0:00.001.000`；Native Ticks 起点 `0`、end `457386`；Relative Last Event 最后事件 `1`、首事件 `-457385`；Absolute 起点 `16429`；自定义 zero 后 `-0:01.000.000`/`0:00.000.000`；解析 "0:00.000.000"/"0"/"1,000" 均回到绝对秒。MainForm 的 SetTimeFormat/SetTimeOffset 调用后无异常，Trace View 导出显示整数 tick 轴标签；默认相对时间截图已验证。
 - CPU Load 高级项：CpuLoadProbe 导出 900×420 的 Histogram、Polygon、Polygon (Per Channel)、手动 Y=50% 截图（Per Channel 自动轴 8.02%）；模拟在空白处拖拽 120 px 得到 Trace View 区间 `14.409686..14.425991`，单击空白后区间清除；Configure Y-Axis 窗体 Auto=false/75% 读回正确。
 - Actor Instance Graphs：demo 464 instances；默认主 actor Philosopher 1（18 实例），Execution/Response/Fragmentation 18 点、Separation/Period 17 点；点选第一点触发 InstanceRequested（start 0.541）；图例勾选 TzCtrl 后 18→19 点；Zoom span 13.958→6.979、Fit 回 13.958；MainForm 标题 `Actor Instance Graphs - Philosopher 1`，Views 打开后 Visible/Docked，Sync 关闭时范围 0.501..14.460，开启 Sync 后跟随 Trace View（3.991..5.991）。视图截图已用真实窗口验证。
+- Export Actor Data：ActorDataProbe 全量导出 10 actors / 464 instances / 646 行，首个块 Task idle 00（603 fragments），含 Execution/Response 统计与 TAB 表头；仅选 Philosopher 1 + Zephyr ISR 时 2 actors / 410 instances，SPACE 表头与对齐正确；对话框默认 10/10 选中，`Starts with`/`Contains` 与 TAB/SPACE 分组互不影响，`Phil` 过滤 6 项、`Contains 'opher 2'` 过滤 1 项，截图已验证。
 - Event Log Start/End 与标记：probe 验证首/末行为 `=== Trace Start ===`（0.501373 s）/ `=== Trace End ===`（14.459686 s），关闭 Show Start and End 后回到 197,204 行；截图验证 Event Text 左侧事件类型色条与文本不重叠，Actor 列隐藏时 actor 标记生效。
 - 工作区/布局：`tools/WorkspaceProbe.cs` in-process 验证 settings.json 的 Large/Compact/横向/Flat/背景图例/Small Markers/Auto hide 与 Event Log 列显隐/Sync 恢复；Recent Traces 菜单与 `--open` 正确写入并置顶（缺失路径提示后移除）；Trace View PNG 导出（1121×616）；启动 autosave 恢复、Reset/命名布局换新 DockPanel 后 6 个内容、布局外的 Stack Usage 保持 detached 且可经 ShowPanel 重开；Manage Layouts 列表 Default 列已截图。
 - 截图验证：`tools/capture_window.ps1 -Arguments "--live --horizontal"`（或 `--open <file>`）。
@@ -196,4 +198,4 @@
 - 提交信息用中文；提交前 `dotnet build` 通过，且先退出 ZTraceStudio 以免 exe 被锁。
 - 不提交截图、采集文件、探针 exe；`*.png`、`tools/*.exe` 已在 .gitignore。
 - 实时采集依赖固件的 `START_FROM_HOST` 与 stop/start 握手；OpenOCD 必须用 `stlink-dap`，`rtt polling_interval 5`。
-- 当前基线：`abe48c7` 之后的工作区（2026-12-01，增加 Actor Instance Graphs：六种属性散点、Actor 图例、Sync/缩放/点选联动）；提交后以 `git log -1` 为准。
+- 当前基线：`8f4aa61` 之后的工作区（2026-12-01，增加 Tools > Export Actor Data：Actor 多选/过滤、TAB/SPACE、统计摘要）；提交后以 `git log -1` 为准。
