@@ -26,6 +26,7 @@ public sealed class MainForm : Form
     private readonly CpuLoadDocument _cpuDoc = new();
     private readonly StackUsageDocument _stackDoc = new();
     private readonly ActorInstanceGraphDocument _graphsDoc = new();
+    private readonly TraceWarningsDocument _warningsDoc = new();
     private readonly EventLogPanel _eventLog = new();
     private readonly SelectionDetailsPanel _selection = new();
     private readonly ActorInformationPanel _actorInfo = new();
@@ -522,6 +523,8 @@ public sealed class MainForm : Form
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Event Log", null, (_, _) => ShowPanel(_eventLog)));
         views.DropDownItems.Add(new ToolStripMenuItem(
+            "Trace Warnings", null, (_, _) => ShowPanel(_warningsDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
             "Finder", null, (_, _) => ShowFinder()));
         views.DropDownItems.Add(new ToolStripSeparator());
         views.DropDownItems.Add(new ToolStripMenuItem(
@@ -859,8 +862,8 @@ public sealed class MainForm : Form
 
     private DockContent[] AllPanels() => new DockContent[]
     {
-        _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _eventLog, _selection,
-        _actorInfo, _filter,
+        _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _warningsDoc, _eventLog,
+        _selection, _actorInfo, _filter,
     };
 
     private void ShowPanel(DockContent panel)
@@ -890,6 +893,7 @@ public sealed class MainForm : Form
             case "CPU": return _cpuDoc;
             case "StackUsage": return _stackDoc;
             case "ActorGraphs": return _graphsDoc;
+            case "TraceWarnings": return _warningsDoc;
             case "EventLog": return _eventLog;
             case "SelectionDetails": return _selection;
             case "FilterTool": return _filter;
@@ -1195,6 +1199,11 @@ public sealed class MainForm : Form
         _graphsDoc.Panel.SetViewer(_traceDoc.Viewer);
         _graphsDoc.Panel.InstanceRequested += (_, instance) =>
             _traceDoc.Viewer.SelectInstance(instance);
+        _warningsDoc.WarningActivated += (_, warning) =>
+        {
+            _traceDoc.Viewer.GoToTime(warning.Time);
+            _traceDoc.Viewer.SetTimeSelection(warning.Time, warning.Time);
+        };
         _cpuDoc.Panel.SelectionChanged += (_, e) =>
             _traceDoc.Viewer.SelectSelection(e);
         _traceDoc.Viewer.SelectionChanged += (_, e) =>
@@ -1405,6 +1414,7 @@ public sealed class MainForm : Form
         _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _stackDoc.Panel.UpdateTrace(_trace);
         _graphsDoc.Panel.UpdateTrace(_trace, preserveState: live);
+        _warningsDoc.SetTrace(_trace);
         _eventLog.SetTrace(_trace, live);
         if (_finder != null && !_finder.IsDisposed)
         {
@@ -2181,6 +2191,7 @@ public sealed class MainForm : Form
         _cpuDoc.Panel.Invalidate();
         _stackDoc.Panel.Invalidate();
         _graphsDoc.RefreshTimeFormat();
+        _warningsDoc.RefreshTimeFormat();
         _eventLog.RefreshView();
         TraceSelectionEventArgs selection = _traceDoc.Viewer.Selection;
         _selection.UpdateSelection(selection, _trace);

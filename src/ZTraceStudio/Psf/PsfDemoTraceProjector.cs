@@ -38,6 +38,7 @@ public sealed class PsfDemoTraceProjector
         double minTime = double.PositiveInfinity;
         double maxTime = double.NegativeInfinity;
         var counters = new Dictionary<int, int>();
+        var warningRows = new List<TraceWarning>();
         int recordCount = 0;
 
         foreach (var record in doc.ReadRecords())
@@ -51,10 +52,20 @@ public sealed class PsfDemoTraceProjector
             if (counters.TryGetValue(record.Core, out int last))
             {
                 int expected = (last + 1) & (doc.Header.Cores > 1 ? 0x0FFF : 0xFFFF);
-                if (record.Sequence != expected && result.Warnings.Count < 32)
+                if (record.Sequence != expected && warningRows.Count < 1000)
                 {
-                    result.Warnings.Add(
-                        $"event counter gap at 0x{record.Offset:X}");
+                    string text =
+                        $"Event counter gap on CPU {record.Core}: " +
+                        $"expected {expected}, got {record.Sequence} " +
+                        $"(0x{record.Offset:X})";
+                    result.Warnings.Add(text);
+                    warningRows.Add(new TraceWarning
+                    {
+                        Time = t,
+                        Core = record.Core,
+                        Offset = record.Offset,
+                        Text = text,
+                    });
                 }
             }
             counters[record.Core] = record.Sequence;
@@ -75,6 +86,7 @@ public sealed class PsfDemoTraceProjector
                 ? 1.0 / firstConverter.Frequency
                 : 1e-6,
         };
+        trace.Warnings.AddRange(warningRows);
         var actorsByHandle = CreateActors(trace, objects, options);
         foreach (var pair in actorsByHandle)
         {

@@ -110,6 +110,14 @@ public sealed class TraceBookmark
     public string Comment = "";
 }
 
+public sealed class TraceWarning
+{
+    public double Time;
+    public int Core;
+    public long Offset;
+    public string Text = "";
+}
+
 public sealed class DemoTrace
 {
     public double Start;
@@ -123,6 +131,7 @@ public sealed class DemoTrace
     public List<TraceLogEntry> Log = new();
     public List<StateTrack> States = new();
     public List<ContextSwitchRow> ContextSwitches = new();
+    public List<TraceWarning> Warnings = new();
 }
 
 /// <summary>
