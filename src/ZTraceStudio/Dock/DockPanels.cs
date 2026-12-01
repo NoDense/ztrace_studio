@@ -161,6 +161,7 @@ public sealed class EventLogPanel : DockContent
     private readonly DataGridViewTextBoxColumn _timestampColumn = new();
     private readonly DataGridViewTextBoxColumn _actorColumn = new();
     private readonly DataGridViewTextBoxColumn _cpuColumn = new();
+    private readonly DataGridViewTextBoxColumn _textColumn = new();
     private readonly List<LogRow> _all = new();
     private readonly List<LogRow> _visible = new();
     private readonly EventLogFilterState _advancedState = new();
@@ -171,11 +172,17 @@ public sealed class EventLogPanel : DockContent
     private EventLogFilterForm _advancedForm;
     private DemoTrace _trace;
     private bool _populating;
+    private bool _showStartEnd = true;
+    private bool _showEventTypeMarker = true;
+    private bool _showActorMarker = true;
 
     public event EventHandler<TraceEventLabel> EventActivated;
 
     /// <summary>Raised for a synthesized context-switch row.</summary>
     public event EventHandler<ContextSwitchRow> ContextSwitchActivated;
+
+    /// <summary>Raised when a Trace Start/End boundary row is activated.</summary>
+    public event EventHandler<double> TimeActivated;
 
     /// <summary>
     /// Official "Sync on Click" (default ON): clicking a row selects the
@@ -281,16 +288,14 @@ public sealed class EventLogPanel : DockContent
         _cpuColumn.MinimumWidth = 40;
         _cpuColumn.FillWeight = 6;
         _cpuColumn.SortMode = DataGridViewColumnSortMode.NotSortable;
+        _textColumn.HeaderText = "Event Text";
+        _textColumn.MinimumWidth = 240;
+        _textColumn.FillWeight = 63;
+        _textColumn.SortMode = DataGridViewColumnSortMode.NotSortable;
         _grid.Columns.Add(_timestampColumn);
         _grid.Columns.Add(_actorColumn);
         _grid.Columns.Add(_cpuColumn);
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            HeaderText = "Event Text",
-            MinimumWidth = 240,
-            FillWeight = 63,
-            SortMode = DataGridViewColumnSortMode.NotSortable,
-        });
+        _grid.Columns.Add(_textColumn);
 
         // Live streaming can produce tens of thousands of rows per second;
         // materializing them as DataGridView rows froze the UI. Render the
@@ -298,6 +303,7 @@ public sealed class EventLogPanel : DockContent
         _grid.VirtualMode = true;
         _grid.CellValueNeeded += Grid_CellValueNeeded;
         _grid.CellFormatting += Grid_CellFormatting;
+        _grid.CellPainting += Grid_CellPainting;
         _grid.SelectionChanged += (_, _) => RaiseSelection();
         // Official double-click only activates when Sync on Click is off
         // (Application.decompiled.cs:285598); otherwise the single click
@@ -341,7 +347,10 @@ public sealed class EventLogPanel : DockContent
             var fields = new List<string>();
             if (ShowTimestamps) fields.Add(TraceFormat.Clock(row.Time));
             if (ShowActor) fields.Add(row.Actor);
-            if (ShowCpu) fields.Add(row.Cpu.ToString());
+            if (ShowCpu)
+            {
+                fields.Add(row.IsTraceBoundary ? "" : row.Cpu.ToString());
+            }
             fields.Add(row.Text);
             WriteExportLine(writer, fields, csv);
         }
@@ -383,6 +392,45 @@ public sealed class EventLogPanel : DockContent
     {
         get => _cpuColumn.Visible;
         set => _cpuColumn.Visible = value;
+    }
+
+    /// <summary>Official "Show Start and End of Trace" entries.</summary>
+    public bool ShowStartEnd
+    {
+        get => _showStartEnd;
+        set
+        {
+            if (_showStartEnd == value) return;
+            _showStartEnd = value;
+            ApplyFilter();
+        }
+    }
+
+    /// <summary>Official event-type color marker in the Event Text cell.</summary>
+    public bool ShowEventTypeMarker
+    {
+        get => _showEventTypeMarker;
+        set
+        {
+            if (_showEventTypeMarker == value) return;
+            _showEventTypeMarker = value;
+            _grid.Invalidate();
+        }
+    }
+
+    /// <summary>
+    /// Official actor color marker. It is drawn in the Event Text cell only
+    /// when the Actor column is hidden (otherwise the Actor column carries it).
+    /// </summary>
+    public bool ShowActorMarker
+    {
+        get => _showActorMarker;
+        set
+        {
+            if (_showActorMarker == value) return;
+            _showActorMarker = value;
+            _grid.Invalidate();
+        }
     }
 
     public List<TraceActor> ActorList =>
@@ -515,6 +563,25 @@ public sealed class EventLogPanel : DockContent
             return;
         }
 
+        // Official synthetic boundary entries (e3.b / e3.a); they sort with
+        // the event stream and are controlled by Show Start and End.
+        _all.Add(new LogRow
+        {
+            Time = trace.Start,
+            Text = "=== Trace Start ===",
+            Category = "Trace",
+            IsTraceBoundary = true,
+            IsTraceStart = true,
+        });
+        _all.Add(new LogRow
+        {
+            Time = trace.End,
+            Text = "=== Trace End ===",
+            Category = "Trace",
+            IsTraceBoundary = true,
+            IsTraceEnd = true,
+        });
+
         foreach (var cs in trace.ContextSwitches)
         {
             _all.Add(new LogRow
@@ -562,7 +629,7 @@ public sealed class EventLogPanel : DockContent
                 });
             }
         }
-        _all.Sort((a, b) => a.Time.CompareTo(b.Time));
+        _all.Sort(CompareLogRows);
         ApplyFilter();
         if (previous != null)
         {
@@ -580,6 +647,17 @@ public sealed class EventLogPanel : DockContent
             }));
         }
     }
+
+    private static int CompareLogRows(LogRow a, LogRow b)
+    {
+        int time = a.Time.CompareTo(b.Time);
+        if (time != 0) return time;
+        return BoundaryRank(a).CompareTo(BoundaryRank(b));
+    }
+
+    /// <summary>Start precedes same-time events; End follows them.</summary>
+    private static int BoundaryRank(LogRow row) =>
+        row.IsTraceStart ? -1 : row.IsTraceEnd ? 1 : 0;
 
     private bool IsScrolledToBottom()
     {
@@ -688,6 +766,13 @@ public sealed class EventLogPanel : DockContent
             _visible.Clear();
             foreach (var row in _all)
             {
+                // Trace Start/End are structural markers, not actor events;
+                // they bypass the quick/advanced filters while enabled.
+                if (row.IsTraceBoundary)
+                {
+                    if (ShowStartEnd) _visible.Add(row);
+                    continue;
+                }
                 if (kind == "Context" && row.Category != "Context") continue;
                 if (kind == "Kernel / service" && row.Category != "Kernel / service") continue;
                 if (kind == "User events" && row.Category != "User events") continue;
@@ -862,6 +947,11 @@ public sealed class EventLogPanel : DockContent
     private static bool SameRow(LogRow a, LogRow b)
     {
         if (a == null || b == null) return false;
+        if (a.IsTraceBoundary || b.IsTraceBoundary)
+        {
+            return a.IsTraceBoundary == b.IsTraceBoundary &&
+                   string.Equals(a.Text, b.Text, StringComparison.Ordinal);
+        }
         if (a.IsContext != b.IsContext) return false;
         if (a.IsContext)
         {
@@ -891,7 +981,7 @@ public sealed class EventLogPanel : DockContent
                 e.Value = row.Actor;
                 break;
             case 2:
-                e.Value = row.Cpu;
+                e.Value = row.IsTraceBoundary ? "" : row.Cpu.ToString();
                 break;
             case 3:
                 e.Value = row.Text;
@@ -903,7 +993,14 @@ public sealed class EventLogPanel : DockContent
         DataGridViewCellFormattingEventArgs e)
     {
         if (e.RowIndex < 0 || e.RowIndex >= _visible.Count) return;
-        Color? back = _visible[e.RowIndex].Kind switch
+        LogRow row = _visible[e.RowIndex];
+        if (row.IsTraceBoundary)
+        {
+            e.CellStyle.BackColor = Color.FromArgb(0xEC, 0xEF, 0xF1);
+            e.CellStyle.ForeColor = Color.FromArgb(0x55, 0x5F, 0x6B);
+            return;
+        }
+        Color? back = row.Kind switch
         {
             EventKind.Block => Color.FromArgb(0xFD, 0xE7, 0xE7),
             EventKind.Return => Color.FromArgb(0xE8, 0xF5, 0xE9),
@@ -913,6 +1010,60 @@ public sealed class EventLogPanel : DockContent
             _ => (Color?)null,
         };
         if (back.HasValue) e.CellStyle.BackColor = back.Value;
+        if (e.ColumnIndex == _textColumn.Index &&
+            MarkerColor(row).HasValue)
+        {
+            // Reserve the left gutter for the marker; CellPainting draws it.
+            e.CellStyle.Padding = new Padding(10, 0, 4, 0);
+        }
+    }
+
+    /// <summary>
+    /// Official Event Type / Actor markers sit left of the Event Text. The
+    /// text is painted into a shifted rectangle so the marker never covers it.
+    /// </summary>
+    private void Grid_CellPainting(object sender,
+        DataGridViewCellPaintingEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.RowIndex >= _visible.Count ||
+            e.ColumnIndex != _textColumn.Index)
+        {
+            return;
+        }
+        Color? marker = MarkerColor(_visible[e.RowIndex]);
+        if (!marker.HasValue) return;
+
+        e.PaintBackground(e.CellBounds, true);
+        e.PaintContent(e.CellBounds);
+        var mark = new Rectangle(e.CellBounds.X + 3,
+            e.CellBounds.Y + Math.Max(0, (e.CellBounds.Height - 10) / 2),
+            6, 10);
+        using var brush = new SolidBrush(marker.Value);
+        e.Graphics.FillRectangle(brush, mark);
+        e.Handled = true;
+    }
+
+    private Color? MarkerColor(LogRow row)
+    {
+        if (row.IsTraceBoundary) return null;
+        if (ShowEventTypeMarker)
+        {
+            return row.Kind switch
+            {
+                EventKind.Block => Color.FromArgb(0xFA, 0x80, 0x72),
+                EventKind.Return => Color.FromArgb(0x22, 0x8B, 0x22),
+                EventKind.Timeout => Color.FromArgb(0xFF, 0xA5, 0x00),
+                EventKind.UserEvent => Color.FromArgb(0xFF, 0xD5, 0x00),
+                EventKind.Notice => Color.FromArgb(0x64, 0xB5, 0xF6),
+                EventKind.Delay => Color.FromArgb(0xBA, 0x68, 0xC8),
+                _ => Color.FromArgb(0x90, 0xA4, 0xAE),
+            };
+        }
+        if (ShowActorMarker && !ShowActor)
+        {
+            return row.ActorRef?.Color;
+        }
+        return null;
     }
 
     private void RaiseSelection()
@@ -926,6 +1077,11 @@ public sealed class EventLogPanel : DockContent
     {
         if (index < 0 || index >= _visible.Count) return;
         LogRow row = _visible[index];
+        if (row.IsTraceBoundary)
+        {
+            TimeActivated?.Invoke(this, row.Time);
+            return;
+        }
         if (row.IsContext)
         {
             // Official context switches are ac6 task-switch events and map
@@ -966,6 +1122,9 @@ public sealed class EventLogPanel : DockContent
         public TraceLogEntry Entry;
         public bool IsContext;
         public ContextSwitchRow Context;
+        public bool IsTraceBoundary;
+        public bool IsTraceStart;
+        public bool IsTraceEnd;
         private string _searchText;
 
         public TraceActor ActorRef =>

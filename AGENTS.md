@@ -35,7 +35,7 @@
 - Filter 面板按官方 4.12 事件类别接线（User / Scheduling / Notice / Service；Raw 事件当前模型不产生，故不显示）：Actor 与 Event Types 勾选实时作用于 Trace View 标签和 Event Log；Context switch 行归 Scheduling，Call/Block/Return/Timeout/Delay 归 Service；隐藏 actor 与类别状态在实时刷新后保持，Event Log 过滤后保持滚动位置。
 - Event Log ↔ Trace View 联动：点击日志行选中事件并按官方 5% 边距规则保持缩放居中；View 菜单新增 Sync on Click、Set View Area to Current、Get View Area from Current（官方位于 Event Log 自身菜单，属位置简化）；Sync off 时双击行激活；画布事件选中回写并滚动日志行（SourceId 关联，过滤掉的行不改动选择）；context-switch 行使用官方 “Context switch on CPU n to X” 文本与 to-actor 归属，点击选中切换入 actor 的片段；日志选择跨过滤与实时刷新保持。
 - Event Log 高级过滤：Advanced 按钮打开无模式 “Event Log Filter” 窗口——Include/Exclude 每行一条正则（IgnoreCase，匹配 actor + 事件文本）、Exclude Events Before/After Timestamp（m:ss.fff.uuu 或秒）、Sources 复选树（Context switches / User events / Service / Info / notice + actors）；Apply 即时过滤，Clear 重置，非法正则/时间在状态栏报错并保留旧过滤；与快速文本过滤、类型下拉、共享 Filter 面板为 AND 关系，状态跨实时刷新保持。
-- Event Log 列/导出：CPU 列（`LogRow.Cpu`，事件取 `TraceLogEntry.Cpu = record.Core`，context-switch 取 `ContextSwitchRow.Cpu`）、View > Event Log 子菜单 Show Timestamps / Show Actor / Show CPU；File > Export Event Log 导出当前过滤后的可见行，CSV 对全部字段做引号转义、Text 为 TAB 分隔，并遵守列显隐。
+- Event Log 列/导出/标记：CPU 列（`LogRow.Cpu`，事件取 `TraceLogEntry.Cpu = record.Core`，context-switch 取 `ContextSwitchRow.Cpu`）、View > Event Log 子菜单 Show Timestamps / Show Actor / Show CPU / Show Start and End / Show Event Type Marker / Show Actor Marker；Trace Start/End 为合成边界行（文本 `=== Trace Start ===` / `=== Trace End ===`，默认显示，绕过快速/高级过滤，点击定位该时间）；Event Text 左侧 6×10 色条按事件类型着色（沿用画布 EventKind 近似色），Actor 列隐藏且关闭事件类型标记时改用 actor 颜色；File > Export Event Log 导出当前过滤后的可见行，CSV 对全部字段做引号转义、Text 为 TAB 分隔，并遵守列显隐。
 - 文件工作流：File > Recent Traces 保存最近 10 条（最近打开置顶、缺失文件提示并从列表移除、Clear Recent Traces）；拖放 `.psf/.psfs/.bin` 到窗口任意非文本面板打开；File > Export Trace View Image... 将当前 Trace View 客户区渲染为 PNG。
 - Finder：工具栏 Find、顶层 Find 菜单和 Ctrl+F 打开浮动 Finder 窗口（官方 Finder 默认浮动，已按截图近似复刻 query / Start Search from Trace Start|active View / Text·Type·Description 列表 / Quick Help / Found N matches）。搜索全事件流、actor 实例和 context switch；支持 `event` / `actor` / `instance` / `time` 前缀，单时间戳与区间（`time a b`、`time a to b`、`time between a and b`，接受 m:ss.fff.uuu、ss.fff.uuu、秒及 us/ms/s 后缀）；F3 / Shift+F3 / Enter 循环结果，Ctrl+G 打开官方 Goto Timestamp 小窗，结果与 Trace View / Event Log 双向联动；Quick Help 显示选中事件或实例及 actor min/avg/max 指标。结果上限 5000 条并显示 “showing first N”；TQL where 子句、view/help 搜索、Quick Finder 内嵌条/pin/detach 未实现。
 - Bookmarks：顶层 Bookmarks 菜单 / Ctrl+B / 画布右键 Time > Add Bookmark；官方风格 Add Bookmark 名称+注释窗口；位置取 playhead、选中事件、区间起点或窗口中心。Bookmark Organizer 为无模式窗口（列表、Name/Timestamp/Comment、Remove/Close，编辑即时生效），画布竖向/横向绘制绿色虚线 + 旗标。按 trace 全路径保存到 `%APPDATA%\ZTraceStudio\bookmarks.json`（官方为内部目录、随 trace 保存，已记录简化）；live 会话仅内存保存。未实现：点击画布 bookmark 选择/Remove Bookmark 右键项、Organizer 点击跳转、Export/Import Bookmarks。
@@ -60,7 +60,7 @@
 - `.psfs` snapshot reader：START/END marker 扫描（容忍前后缀/多候选）、`TraceRingBuffer_t`、`MultiCoreBuffer`、每核 `TraceEventBuffer_t`、wrapped/slack/`head==uiSize`、timestamp wrap 修正、精确消费校验；64 位与多核目前明确拒绝。
 - 官方 fixture `demo_zephyr.psfs`：261 records、3 actors、159 labels、201 log rows、60 switches、0.80000025 s、0 warnings；markers 0x4/0x1ADC、head 0x8C0/tail 0x8D8/retained 0xFAC。
 - PsfTraceLoader 自动区分 `.psf` / `.psfs` / 原始 RAM dump；Open/Save 过滤器支持 `*.psf;*.psfs;*.bin`。
-- Event Log 使用完整事件流（与画布标签预算解耦）：demo 195,556 行；DataGridView 虚拟模式；实时模式自动跟随尾部；上下文切换行单独合成。
+- Event Log 使用完整事件流（与画布标签预算解耦）：demo 195,556 事件 + 1,648 context + 2 Start/End = 197,206 行；DataGridView 虚拟模式；实时模式自动跟随尾部；上下文切换行与 Trace Start/End 单独合成。
 - 画布标签预算 20k（文件加载保留最初 20k；实时保留最新 30k），实时 Event Log 预算 100k（保留最新）。
 - 实时 actor 元数据缓存：`PsfLoadOptions.ActorCache` 保存 handle→name/kind/priority/stack；缓冲裁剪后 `PsfDemoTraceProjector.SeedActorCache` 先回填 object table，再建 actor，保证所有 actor 仍在模型中（名称/优先级/栈不丢）；新 PSF 会话头出现时清空缓存，并用 session generation 丢弃旧会话的并发解析结果。
 - File > Save Trace As：原样写回已加载 PSF；实时断开后仍可保存最后一帧。
@@ -78,6 +78,7 @@
 - `tools/RecoveryProbe.cs`：连接后通过 OpenOCD telnet `reset run`，验证复位恢复。
 - `tools/capture_window.ps1`：启动/附加 ZTraceStudio 并用 PrintWindow 截图（支持 `-Arguments`、`-Attach`）。
 - `tools/WorkspaceProbe.cs`：in-process 检查显示设置/Event Log 列恢复、Recent Traces 菜单、Trace View PNG 导出、布局加载/Reset/Manage Layouts（会读写 `%APPDATA%\ZTraceStudio` 的 settings/autosave，运行前先备份）。
+- `tools/EventLogProbe.cs`：加载 demo PSF，验证 Event Log 基线/过滤计数、Start/End 边界行、Show Start and End 开关、CSV 导出首末行。
 - `tools/watchdog_test.ps1`：kill OpenOCD 验证自动重启与重连。
 - 探针用 .NET Framework `csc.exe` 编译，引用 `src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe` + System.Drawing/System.Windows.Forms；`tools/*.exe` 已被 .gitignore 忽略。
 
@@ -125,7 +126,7 @@
 - Statistics 报告与 Report Viewer。
 - User Event Log + User Event Signal Plot（当前用户事件只是日志文本）。
 - Trace Warnings / Application Warnings 诊断视图（当前只有状态栏计数，warning 最多保留 32 条）。
-- Event Log 列/源分类剩余：官方 User/Service/Info/Raw/Log 分类、Trace Start/End 起止行、Show Actor Marker、Show Event Type Marker、Show Start and End；导出目前是 File 菜单（官方为 Events 菜单）、CSV/TAB 文本无官方格式对齐。高级过滤剩余：官方头部 User Events / Service / Info Events 快捷按钮、quick filter 的 Apply 语义、Sources 的 user-event channel 层级、Raw events、每视图/同步组过滤状态、保存/加载过滤。
+- Event Log 列/源分类剩余：官方 User/Service/Info/Raw/Log 分类与 Raw events；导出目前是 File 菜单（官方为 Events 菜单）、CSV/TAB 文本无官方格式对齐。高级过滤剩余：官方头部 User Events / Service / Info Events 快捷按钮、quick filter 的 Apply 语义、Sources 的 user-event channel 层级、每视图/同步组过滤状态、保存/加载过滤。
 - Filter 对象层级（Tasks/ISRs/Queues/Mutexes/Heaps…）、搜索、Enable All、保存/加载、按视图生效。
 - Layout 高级项：随安装命名布局、官方 .layout ZIP；Tools 菜单仍为空。
 - 多 trace 文档 / New Window / 并排比较（当前单文档，打开新文件替换）。
@@ -175,8 +176,9 @@
 - Stack Usage：demo 0x0EA 共 271 samples / 8 actors（Philosopher 4 为 33，其余 34），minUnused：idle 212、TzCtrl 72、Philosopher 0–5 392；main/Zephyr ISR 无采样不绘制。视图截图验证 Sync 跟随 Trace View、Y 轴 0–850、3 个时间标签不重叠、右侧图例。
 - Bookmarks：JSON 持久化 roundtrip 通过（乱序 1.25/2.5 s 保存后按时间加载，空列表可清空）；in-process 截图验证竖向/横向绿色虚线与旗标（4.2/4.7 s）、Add Bookmark 窗口、Bookmark Organizer（名称/时间/注释/Remove/Close）。
 - Legend：in-process 截图验证 vertical/horizontal × dynamic/background 四种组合；viewer / 工具栏 Legend / View 菜单三处状态同步（均为 true 或 false）；横向 Background 的 “CPU 0” 标签已避开 “Trace View - Horizontal” 标题。
-- Event Log 高级过滤：demo fixture 基线 197,204 行（195,556 事件 + 1,648 context）；`include thread` 853、`exclude ^main` 192,287、时间 1.0–1.5 s 4,323、隐藏 idle 00 196,455、隐藏 Context switches 195,556、组合过滤 5,621；非法正则/时间返回错误且保持上一次结果。窗体 Apply 实测 85 行、hiddenCategories=1、hiddenActors=1；对话框与 Event Log 头部 Advanced 按钮已截图验证。
-- Event Log 列/导出：`include thread` 853 行导出 CSV 共 854 行（含 header），首行 `"Timestamp","Actor","CPU","Event Text"`，`thread "main"` 引号正确转义；隐藏 Timestamp/Actor 后 TEXT 首行为 `CPU<TAB>Event Text`；CPU 列已截图验证。
+- Event Log 高级过滤：demo fixture 基线 197,206 行（195,556 事件 + 1,648 context + 2 Start/End）；`include thread` 855、`exclude ^main` 192,289、时间 1.0–1.5 s 4,325、隐藏 idle 00 196,457、隐藏 Context switches 195,558；Start/End 行始终保留，故所有过滤结果相对旧基线 +2。非法正则/时间返回错误且保持上一次结果。窗体 Apply 实测 85 行、hiddenCategories=1、hiddenActors=1；对话框与 Event Log 头部 Advanced 按钮已截图验证。
+- Event Log 列/导出：`include thread` 855 行导出 CSV 共 856 行（含 header），首行 `"Timestamp","Actor","CPU","Event Text"`；过滤时首条数据为 `=== Trace Start ===`（边界行不参与过滤），`thread "main"` 引号正确转义；隐藏 Timestamp/Actor 后 TEXT 首行为 `CPU<TAB>Event Text`；CPU 列已截图验证。
+- Event Log Start/End 与标记：probe 验证首/末行为 `=== Trace Start ===`（0.501373 s）/ `=== Trace End ===`（14.459686 s），关闭 Show Start and End 后回到 197,204 行；截图验证 Event Text 左侧事件类型色条与文本不重叠，Actor 列隐藏时 actor 标记生效。
 - 工作区/布局：`tools/WorkspaceProbe.cs` in-process 验证 settings.json 的 Large/Compact/横向/Flat/背景图例/Small Markers/Auto hide 与 Event Log 列显隐/Sync 恢复；Recent Traces 菜单与 `--open` 正确写入并置顶（缺失路径提示后移除）；Trace View PNG 导出（1121×616）；启动 autosave 恢复、Reset/命名布局换新 DockPanel 后 6 个内容、布局外的 Stack Usage 保持 detached 且可经 ShowPanel 重开；Manage Layouts 列表 Default 列已截图。
 - 截图验证：`tools/capture_window.ps1 -Arguments "--live --horizontal"`（或 `--open <file>`）。
 
@@ -187,4 +189,4 @@
 - 提交信息用中文；提交前 `dotnet build` 通过，且先退出 ZTraceStudio 以免 exe 被锁。
 - 不提交截图、采集文件、探针 exe；`*.png`、`tools/*.exe` 已在 .gitignore。
 - 实时采集依赖固件的 `START_FROM_HOST` 与 stop/start 握手；OpenOCD 必须用 `stlink-dap`，`rtt polling_interval 5`。
-- 当前基线：工作区（2026-12-01，在 `6ff0928` 基础上增加工作区/布局管理、显示设置持久化、Recent Traces、拖放打开与 Trace View 图片导出；提交后以 `git log -1` 为准）。
+- 当前基线：工作区（2026-12-01，`9303ba9` 的工作区/布局管理、显示设置持久化、Recent Traces、拖放打开与 Trace View 图片导出之后，增加 Event Log Trace Start/End 行与事件类型/Actor 标记；提交后以 `git log -1` 为准）。

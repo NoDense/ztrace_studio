@@ -300,9 +300,41 @@ public sealed class MainForm : Form
         };
         showCpu.Click += (_, _) =>
             _eventLog.ShowCpu = showCpu.Checked;
+        var showStartEnd = new ToolStripMenuItem("Show Start and End")
+        {
+            Checked = _eventLog.ShowStartEnd,
+            CheckOnClick = true,
+            ToolTipText = "Toggle if the Trace Start and Trace End entries " +
+                          "are shown",
+        };
+        showStartEnd.Click += (_, _) =>
+            _eventLog.ShowStartEnd = showStartEnd.Checked;
+        var showEventTypeMarker =
+            new ToolStripMenuItem("Show Event Type Marker")
+            {
+                Checked = _eventLog.ShowEventTypeMarker,
+                CheckOnClick = true,
+                ToolTipText = "Show a marker with the event type color in " +
+                              "the Event Text column",
+            };
+        showEventTypeMarker.Click += (_, _) =>
+            _eventLog.ShowEventTypeMarker = showEventTypeMarker.Checked;
+        var showActorMarker = new ToolStripMenuItem("Show Actor Marker")
+        {
+            Checked = _eventLog.ShowActorMarker,
+            CheckOnClick = true,
+            ToolTipText = "Show the actor color marker in the Event Text " +
+                          "column when the Actor column is hidden",
+        };
+        showActorMarker.Click += (_, _) =>
+            _eventLog.ShowActorMarker = showActorMarker.Checked;
         eventLogView.DropDownItems.Add(showTimestamps);
         eventLogView.DropDownItems.Add(showActorColumn);
         eventLogView.DropDownItems.Add(showCpu);
+        eventLogView.DropDownItems.Add(new ToolStripSeparator());
+        eventLogView.DropDownItems.Add(showStartEnd);
+        eventLogView.DropDownItems.Add(showEventTypeMarker);
+        eventLogView.DropDownItems.Add(showActorMarker);
         view.DropDownItems.Add(new ToolStripSeparator());
         view.DropDownItems.Add(eventLogView);
 
@@ -898,6 +930,10 @@ public sealed class MainForm : Form
         _eventLog.ShowTimestamps = settings.EventLogShowTimestamps;
         _eventLog.ShowActor = settings.EventLogShowActor;
         _eventLog.ShowCpu = settings.EventLogShowCpu;
+        _eventLog.ShowStartEnd = settings.EventLogShowStartEnd;
+        _eventLog.ShowEventTypeMarker =
+            settings.EventLogShowEventTypeMarker;
+        _eventLog.ShowActorMarker = settings.EventLogShowActorMarker;
         _eventLog.SyncOnClick = settings.EventLogSyncOnClick;
     }
 
@@ -916,6 +952,11 @@ public sealed class MainForm : Form
         _layoutSettings.EventLogShowTimestamps = _eventLog.ShowTimestamps;
         _layoutSettings.EventLogShowActor = _eventLog.ShowActor;
         _layoutSettings.EventLogShowCpu = _eventLog.ShowCpu;
+        _layoutSettings.EventLogShowStartEnd = _eventLog.ShowStartEnd;
+        _layoutSettings.EventLogShowEventTypeMarker =
+            _eventLog.ShowEventTypeMarker;
+        _layoutSettings.EventLogShowActorMarker =
+            _eventLog.ShowActorMarker;
         _layoutSettings.EventLogSyncOnClick = _eventLog.SyncOnClick;
     }
 
@@ -1193,6 +1234,11 @@ public sealed class MainForm : Form
         _eventLog.EventActivated += (_, ev) => _traceDoc.Viewer.SelectEvent(ev);
         _eventLog.ContextSwitchActivated += (_, cs) =>
             _traceDoc.Viewer.SelectContextSwitch(cs);
+        _eventLog.TimeActivated += (_, time) =>
+        {
+            _traceDoc.Viewer.GoToTime(time);
+            _traceDoc.Viewer.SetTimeSelection(time, time);
+        };
         _filter.FilterChanged += (_, _) =>
         {
             UpdateActorVisibility();

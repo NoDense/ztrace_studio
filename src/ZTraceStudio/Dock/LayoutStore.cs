@@ -41,6 +41,9 @@ public sealed class ZTraceLayoutSettings
     public bool EventLogShowTimestamps { get; set; } = true;
     public bool EventLogShowActor { get; set; } = true;
     public bool EventLogShowCpu { get; set; } = true;
+    public bool EventLogShowStartEnd { get; set; } = true;
+    public bool EventLogShowEventTypeMarker { get; set; } = true;
+    public bool EventLogShowActorMarker { get; set; } = true;
     public bool EventLogSyncOnClick { get; set; } = true;
 
     public bool Maximized { get; set; }
