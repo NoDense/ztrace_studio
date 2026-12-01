@@ -25,6 +25,7 @@ public sealed class MainForm : Form
     private readonly TraceViewDocument _traceDoc = new();
     private readonly CpuLoadDocument _cpuDoc = new();
     private readonly StackUsageDocument _stackDoc = new();
+    private readonly ActorInstanceGraphDocument _graphsDoc = new();
     private readonly EventLogPanel _eventLog = new();
     private readonly SelectionDetailsPanel _selection = new();
     private readonly ActorInformationPanel _actorInfo = new();
@@ -514,6 +515,9 @@ public sealed class MainForm : Form
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Stack Usage - Unused Stack", null,
             (_, _) => ShowPanel(_stackDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Actor Instance Graphs", null,
+            (_, _) => ShowPanel(_graphsDoc)));
         views.DropDownItems.Add(new ToolStripSeparator());
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Event Log", null, (_, _) => ShowPanel(_eventLog)));
@@ -851,8 +855,8 @@ public sealed class MainForm : Form
 
     private DockContent[] AllPanels() => new DockContent[]
     {
-        _traceDoc, _cpuDoc, _stackDoc, _eventLog, _selection, _actorInfo,
-        _filter,
+        _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _eventLog, _selection,
+        _actorInfo, _filter,
     };
 
     private void ShowPanel(DockContent panel)
@@ -866,7 +870,8 @@ public sealed class MainForm : Form
             panel.Activate();
             return;
         }
-        DockState state = panel == _traceDoc ? DockState.Document
+        DockState state = panel == _traceDoc || panel == _graphsDoc
+            ? DockState.Document
             : panel == _eventLog ? DockState.DockBottom
             : DockState.DockRight;
         panel.Show(_dock, state);
@@ -880,6 +885,7 @@ public sealed class MainForm : Form
             case "TraceView": return _traceDoc;
             case "CPU": return _cpuDoc;
             case "StackUsage": return _stackDoc;
+            case "ActorGraphs": return _graphsDoc;
             case "EventLog": return _eventLog;
             case "SelectionDetails": return _selection;
             case "FilterTool": return _filter;
@@ -1182,6 +1188,9 @@ public sealed class MainForm : Form
     {
         _cpuDoc.Panel.SetViewer(_traceDoc.Viewer);
         _stackDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _graphsDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _graphsDoc.Panel.InstanceRequested += (_, instance) =>
+            _traceDoc.Viewer.SelectInstance(instance);
         _cpuDoc.Panel.SelectionChanged += (_, e) =>
             _traceDoc.Viewer.SelectSelection(e);
         _traceDoc.Viewer.SelectionChanged += (_, e) =>
@@ -1391,6 +1400,7 @@ public sealed class MainForm : Form
             preserveView: live && _liveViewInitialized);
         _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _stackDoc.Panel.UpdateTrace(_trace);
+        _graphsDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _eventLog.SetTrace(_trace, live);
         if (_finder != null && !_finder.IsDisposed)
         {
@@ -2121,6 +2131,7 @@ public sealed class MainForm : Form
         _traceDoc.Viewer.Invalidate();
         _cpuDoc.Panel.Invalidate();
         _stackDoc.Panel.Invalidate();
+        _graphsDoc.RefreshTimeFormat();
         _eventLog.RefreshView();
         TraceSelectionEventArgs selection = _traceDoc.Viewer.Selection;
         _selection.UpdateSelection(selection, _trace);
