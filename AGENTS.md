@@ -194,4 +194,4 @@
 - 提交信息用中文；提交前 `dotnet build` 通过，且先退出 ZTraceStudio 以免 exe 被锁。
 - 不提交截图、采集文件、探针 exe；`*.png`、`tools/*.exe` 已在 .gitignore。
 - 实时采集依赖固件的 `START_FROM_HOST` 与 stop/start 握手；OpenOCD 必须用 `stlink-dap`，`rtt polling_interval 5`。
-- 当前基线：工作区（2026-12-01，在 `3e3ef01` 的 Time Format/Time Offset 之后，增加 CPU Load Polygon/Polygon (Per Channel)、Configure Y-Axis 与拖拽区间选择；提交后以 `git log -1` 为准）。
+- 当前基线：`160ef3f`（2026-12-01，在 `3e3ef01` 的 Time Format/Time Offset 之后，增加 CPU Load Polygon/Polygon (Per Channel)、Configure Y-Axis 与拖拽区间选择）；之后以 `git log -1` 为准。
