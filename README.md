@@ -15,7 +15,7 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 - **Bookmarks**：添加命名/注释书签、绿色画布标记、Bookmark Organizer，并按 trace 保存。
 - **选择详情**：实例指标（Execution/Response/Fragmentation/CPU Usage、Separation/Period）、上一/下一实例导航、区间用量。
 - **Actor Overview**：Actor 选择器、实例表、Instance Details、Performed Events。
-- **CPU Load Graphs**：按时间窗口切片、分辨率切换、堆叠柱、tooltip、选择、缩放与 Trace View 视口同步。
+- **CPU Load Graphs**：按时间窗口切片、分辨率切换、Histogram / Polygon / Polygon (Per Channel)、Configure Y-Axis、拖拽区间选择、tooltip、选择、缩放与 Trace View 视口同步。
 - **Stack Usage**：0x0EA 未用栈采样曲线、actor 图例、Sync 跟随 Trace View 可见时间范围。
 - **界面布局**：可停靠面板、面板显隐、布局保存/恢复、Manage Layouts（新建/重命名/移除/设默认）、默认布局与 Clear Default Layout、窗口位置记忆。
 - **文件工作流**：Recent Traces 最近打开列表、拖放 `.psf/.psfs/.bin` 打开、Export Trace View Image（PNG）。

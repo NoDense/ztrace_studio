@@ -57,12 +57,17 @@ public sealed class CpuLoadPanel : Control
     private double _ownEnd;
     private double _rangeStart;
     private double _rangeEnd;
+    private double _autoYMaxPercent = 100;
     private double _yMaxPercent = 100;
+    private double? _manualYMaxPercent;
+    private CpuDisplayMode _displayMode = CpuDisplayMode.Histogram;
     private bool _drawIntervals;
     private CpuSliceSelection _selection;
     private CpuSegment _hover;
     private Point _hoverClient;
     private Rectangle _plot;
+    private int _dragStartX = -1;
+    private bool _draggingInterval;
 
     /// <summary>Raised when a stacked slice segment is selected.</summary>
     public event EventHandler<TraceSelectionEventArgs> SelectionChanged;
@@ -102,6 +107,31 @@ public sealed class CpuLoadPanel : Control
             int clamped = Math.Max(1, Math.Min(200, value));
             if (_resolution == clamped) return;
             _resolution = clamped;
+            Invalidate();
+        }
+    }
+
+    public CpuDisplayMode DisplayMode
+    {
+        get => _displayMode;
+        set
+        {
+            if (_displayMode == value) return;
+            _displayMode = value;
+            _selection = null;
+            Invalidate();
+        }
+    }
+
+    /// <summary>Null keeps the automatic peak-based Y axis.</summary>
+    public double? ManualYMaxPercent
+    {
+        get => _manualYMaxPercent;
+        set
+        {
+            _manualYMaxPercent = value.HasValue
+                ? Math.Max(1, value.Value)
+                : (double?)null;
             Invalidate();
         }
     }
@@ -165,6 +195,9 @@ public sealed class CpuLoadPanel : Control
             Math.Max(40, Width - left - right),
             Math.Max(40, Height - top - bottom));
 
+        _yMaxPercent = _manualYMaxPercent ?? _autoYMaxPercent;
+        if (_yMaxPercent < 1) _yMaxPercent = 1;
+
         using var grid = new Pen(GridColor);
         using var axis = new Pen(AxisColor);
         using var labelBrush = new SolidBrush(MutedColor);
@@ -181,6 +214,49 @@ public sealed class CpuLoadPanel : Control
         g.DrawLine(axis, _plot.Left, _plot.Top, _plot.Left, _plot.Bottom);
         g.DrawLine(axis, _plot.Left, _plot.Bottom, _plot.Right, _plot.Bottom);
 
+        GraphicsState clip = g.Save();
+        g.SetClip(_plot);
+        if (_displayMode == CpuDisplayMode.Histogram)
+        {
+            DrawHistogram(g);
+        }
+        else
+        {
+            DrawPolygons(g, _displayMode == CpuDisplayMode.Polygon);
+        }
+        g.Restore(clip);
+
+        DrawSelection(g);
+        DrawViewportRectangle(g);
+
+        // Right legend (idle excluded, actors that actually used CPU).
+        int legendY = _plot.Top + 2;
+        foreach (var actor in _stackActors)
+        {
+            if (!HasUsage(actor)) continue;
+            using var chip = new SolidBrush(actor.Color);
+            g.FillRectangle(chip, _plot.Right + 10, legendY, 8, 8);
+            using var text = new SolidBrush(TextColor);
+            g.DrawString(actor.Name, _fontTiny, text,
+                _plot.Right + 22, legendY - 2);
+            legendY += 13;
+        }
+
+        // Time labels across the current range.
+        double span = Math.Max(1e-12, _rangeEnd - _rangeStart);
+        for (int i = 0; i <= 4; i++)
+        {
+            double t = _rangeStart + span * i / 4.0;
+            double x = _plot.Left + _plot.Width * i / 4.0;
+            string label = TraceFormat.Clock(t);
+            var size = g.MeasureString(label, _fontTiny);
+            g.DrawString(label, _fontTiny, labelBrush,
+                (float)(x - size.Width / 2), _plot.Bottom + 5);
+        }
+    }
+
+    private void DrawHistogram(Graphics g)
+    {
         double span = Math.Max(1e-12, _rangeEnd - _rangeStart);
         for (int s = 0; s < _slices.Count; s++)
         {
@@ -220,34 +296,140 @@ public sealed class CpuLoadPanel : Control
                     (float)x0, _plot.Bottom);
             }
         }
+    }
 
-        DrawSelection(g);
-        DrawViewportRectangle(g);
+    /// <summary>
+    /// Official Polygon (StackedPolygon) and Polygon (Per Channel)
+    /// (MergedPolygon) draw modes. Hit rectangles per slice keep the
+    /// tooltip/selection behavior of the histogram.
+    /// </summary>
+    private void DrawPolygons(Graphics g, bool stacked)
+    {
+        int count = _slices.Count;
+        int actorCount = _stackActors.Count;
+        if (count == 0 || actorCount == 0) return;
 
-        // Right legend (idle excluded, actors that actually used CPU).
-        int legendY = _plot.Top + 2;
-        foreach (var actor in _stackActors)
+        int pointCount = count + 2;
+        double[] xs = new double[pointCount];
+        xs[0] = _plot.Left;
+        xs[pointCount - 1] = _plot.Right;
+        for (int i = 0; i < count; i++)
         {
-            if (!HasUsage(actor)) continue;
-            using var chip = new SolidBrush(actor.Color);
-            g.FillRectangle(chip, _plot.Right + 10, legendY, 8, 8);
-            using var text = new SolidBrush(TextColor);
-            g.DrawString(actor.Name, _fontTiny, text,
-                _plot.Right + 22, legendY - 2);
-            legendY += 13;
+            xs[i + 1] = _plot.Left +
+                (i + 0.5) / count * _plot.Width;
         }
 
-        // Time labels across the current range.
-        for (int i = 0; i <= 4; i++)
+        var polygons = new PointF[actorCount][];
+        for (int a = 0; a < actorCount; a++)
         {
-            double t = _rangeStart + span * i / 4.0;
-            double x = _plot.Left + _plot.Width * i / 4.0;
-            string label = TraceFormat.Clock(t);
-            var size = g.MeasureString(label, _fontTiny);
-            g.DrawString(label, _fontTiny, labelBrush,
-                (float)(x - size.Width / 2), _plot.Bottom + 5);
+            var polygon = new PointF[pointCount * 2];
+            for (int p = 0; p < pointCount; p++)
+            {
+                int slice = p == 0 ? 0
+                    : p == pointCount - 1 ? count - 1
+                    : p - 1;
+                double bottom = stacked
+                    ? Cumulative(slice, a)
+                    : 0;
+                double top = bottom + _slices[slice].Values[a];
+                polygon[p] = new PointF((float)xs[p],
+                    PlotY(top));
+            }
+            for (int p = pointCount - 1; p >= 0; p--)
+            {
+                int slice = p == 0 ? 0
+                    : p == pointCount - 1 ? count - 1
+                    : p - 1;
+                double bottom = stacked
+                    ? Cumulative(slice, a)
+                    : 0;
+                polygon[pointCount * 2 - 1 - p] =
+                    new PointF((float)xs[p], PlotY(bottom));
+            }
+            polygons[a] = polygon;
+        }
+
+        if (stacked)
+        {
+            for (int a = 0; a < actorCount; a++)
+            {
+                using var brush = new SolidBrush(_stackActors[a].Color);
+                g.FillPolygon(brush, polygons[a]);
+            }
+        }
+        else
+        {
+            // Per-channel areas overlap: fill them translucently first so no
+            // channel hides another, then draw each channel's top outline.
+            for (int a = 0; a < actorCount; a++)
+            {
+                using var brush = new SolidBrush(Color.FromArgb(
+                    90, _stackActors[a].Color));
+                g.FillPolygon(brush, polygons[a]);
+            }
+            for (int a = 0; a < actorCount; a++)
+            {
+                using var pen = new Pen(_stackActors[a].Color, 1.4f);
+                g.DrawLines(pen,
+                    polygons[a].Take(pointCount).ToArray());
+            }
+        }
+
+        for (int a = 0; a < actorCount; a++)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                double leftX = i == 0
+                    ? xs[0]
+                    : (xs[i] + xs[i + 1]) / 2.0;
+                double rightX = i == count - 1
+                    ? xs[pointCount - 1]
+                    : (xs[i + 1] + xs[i + 2]) / 2.0;
+                double bottom = stacked
+                    ? Cumulative(i, a)
+                    : 0;
+                double top = bottom + _slices[i].Values[a];
+                float yTop = PlotY(top);
+                float yBottom = PlotY(bottom);
+                if (yBottom - yTop < 0.5) continue;
+                _segments.Add(new CpuSegment
+                {
+                    Rect = new RectangleF((float)leftX, yTop,
+                        (float)Math.Max(1, rightX - leftX),
+                        yBottom - yTop),
+                    SliceIndex = i,
+                    ActorIndex = a,
+                });
+            }
+        }
+
+        if (_drawIntervals)
+        {
+            using var dash = new Pen(Color.FromArgb(0xB0, 0xB8, 0xC0))
+            {
+                DashStyle = DashStyle.Dash,
+            };
+            for (int i = 0; i < count; i++)
+            {
+                g.DrawLine(dash, (float)xs[i + 1], _plot.Top,
+                    (float)xs[i + 1], _plot.Bottom);
+            }
         }
     }
+
+    private double Cumulative(int slice, int actor)
+    {
+        double total = 0;
+        for (int i = 0; i < actor; i++)
+        {
+            total += _slices[slice].Values[i];
+        }
+        return total;
+    }
+
+    private float PlotY(double fraction) =>
+        (float)(_plot.Bottom -
+            fraction * 100.0 / _yMaxPercent * _plot.Height);
 
     private void DrawSelection(Graphics g)
     {
@@ -346,6 +528,7 @@ public sealed class CpuLoadPanel : Control
         if (sliceStart > start) sliceStart -= step;
 
         double peak = 0;
+        double peakChannel = 0;
         while (sliceStart < end)
         {
             double sliceFrom = Math.Max(start, sliceStart);
@@ -367,7 +550,11 @@ public sealed class CpuLoadPanel : Control
                     values[a] = busy / (sliceTo - sliceFrom);
                 }
                 double total = 0;
-                for (int a = 0; a < values.Length; a++) total += values[a];
+                for (int a = 0; a < values.Length; a++)
+                {
+                    total += values[a];
+                    if (values[a] > peakChannel) peakChannel = values[a];
+                }
                 if (total > peak) peak = total;
                 _slices.Add(new CpuSlice
                 {
@@ -378,7 +565,10 @@ public sealed class CpuLoadPanel : Control
             }
             sliceStart += step;
         }
-        _yMaxPercent = Math.Max(1, peak * 100.0);
+        double autoPeak = _displayMode == CpuDisplayMode.PolygonPerChannel
+            ? peakChannel
+            : peak;
+        _autoYMaxPercent = Math.Max(1, autoPeak * 100.0);
     }
 
     private static double NiceStep(double target)
@@ -408,8 +598,10 @@ public sealed class CpuLoadPanel : Control
 
     private CpuSegment HitTest(Point point)
     {
-        foreach (var segment in _segments)
+        // Per-channel polygons overlap, so the last painted band wins.
+        for (int i = _segments.Count - 1; i >= 0; i--)
         {
+            CpuSegment segment = _segments[i];
             if (segment.Rect.Contains(point)) return segment;
         }
         return null;
@@ -418,6 +610,26 @@ public sealed class CpuLoadPanel : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_dragStartX >= 0 && (e.Button & MouseButtons.Left) != 0)
+        {
+            if (Math.Abs(e.X - _dragStartX) > 3)
+            {
+                _draggingInterval = true;
+            }
+            if (_draggingInterval && _viewer != null)
+            {
+                double start = TimeAtX(_dragStartX);
+                double end = TimeAtX(e.X);
+                if (end < start)
+                {
+                    double swap = start;
+                    start = end;
+                    end = swap;
+                }
+                _viewer.SetTimeSelection(start, end);
+            }
+            return;
+        }
         var hit = HitTest(e.Location);
         if (!ReferenceEquals(hit, _hover))
         {
@@ -479,10 +691,38 @@ public sealed class CpuLoadPanel : Control
         if (hit == null)
         {
             _selection = null;
+            _dragStartX = _plot.Contains(e.Location) ? e.X : -1;
+            _draggingInterval = false;
             Invalidate();
             return;
         }
+        _dragStartX = -1;
         SelectSegment(hit);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left || _dragStartX < 0) return;
+        if (_draggingInterval && _viewer != null)
+        {
+            double start = TimeAtX(_dragStartX);
+            double end = TimeAtX(e.X);
+            if (end < start)
+            {
+                double swap = start;
+                start = end;
+                end = swap;
+            }
+            _viewer.SetTimeSelection(start, end);
+        }
+        else
+        {
+            _viewer?.ClearTimeSelection();
+        }
+        _dragStartX = -1;
+        _draggingInterval = false;
+        Invalidate();
     }
 
     protected override void OnMouseDoubleClick(MouseEventArgs e)
@@ -555,6 +795,27 @@ public sealed class CpuLoadPanel : Control
         }
     }
 
+    private double TimeAtX(int x)
+    {
+        double span = Math.Max(1e-12, _rangeEnd - _rangeStart);
+        double fraction = _plot.Width <= 0
+            ? 0
+            : (x - _plot.Left) / (double)_plot.Width;
+        fraction = Math.Max(0, Math.Min(1, fraction));
+        return _rangeStart + fraction * span;
+    }
+
+    private void ConfigureYAxis()
+    {
+        using var form = new CpuYAxisForm(
+            _manualYMaxPercent.HasValue,
+            _manualYMaxPercent ?? _autoYMaxPercent);
+        if (form.ShowDialog(FindForm()) != DialogResult.OK) return;
+        ManualYMaxPercent = form.Auto
+            ? (double?)null
+            : form.MaxPercent;
+    }
+
     private void BuildContextMenu()
     {
         var menu = new ContextMenuStrip();
@@ -572,16 +833,38 @@ public sealed class CpuLoadPanel : Control
         var display = new ToolStripMenuItem("Display Mode");
         var histogram = new ToolStripMenuItem("Histogram")
         {
-            Checked = true,
-            Enabled = false,
+            Tag = CpuDisplayMode.Histogram,
         };
-        var polygon = new ToolStripMenuItem("Polygon") { Enabled = false };
+        var polygon = new ToolStripMenuItem("Polygon")
+        {
+            Tag = CpuDisplayMode.Polygon,
+        };
         var polygonChannel =
-            new ToolStripMenuItem("Polygon (Per Channel)") { Enabled = false };
-        display.DropDownItems.Add(histogram);
-        display.DropDownItems.Add(polygon);
-        display.DropDownItems.Add(polygonChannel);
+            new ToolStripMenuItem("Polygon (Per Channel)")
+            {
+                Tag = CpuDisplayMode.PolygonPerChannel,
+            };
+        foreach (var item in new[] { histogram, polygon, polygonChannel })
+        {
+            item.Click += (s, _) =>
+                DisplayMode = (CpuDisplayMode)((ToolStripMenuItem)s).Tag;
+            display.DropDownItems.Add(item);
+        }
+        display.DropDownOpening += (_, _) =>
+        {
+            foreach (ToolStripItem item in display.DropDownItems)
+            {
+                if (item is ToolStripMenuItem entry &&
+                    entry.Tag is CpuDisplayMode mode)
+                {
+                    entry.Checked = mode == _displayMode;
+                }
+            }
+        };
         menu.Items.Add(display);
+
+        menu.Items.Add(new ToolStripMenuItem("Configure Y-Axis...",
+            null, (_, _) => ConfigureYAxis()));
 
         var resolution = new ToolStripMenuItem("Resolution");
         for (int i = 0; i < ResolutionNames.Length; i++)
@@ -656,5 +939,80 @@ public sealed class CpuLoadPanel : Control
     {
         public int SliceIndex;
         public int ActorIndex;
+    }
+}
+
+public enum CpuDisplayMode
+{
+    Histogram,
+    Polygon,
+    PolygonPerChannel,
+}
+
+/// <summary>Official CPU Load Graphs > Configure Y-Axis dialog.</summary>
+public sealed class CpuYAxisForm : Form
+{
+    private readonly CheckBox _auto = new();
+    private readonly NumericUpDown _max = new();
+
+    public bool Auto => _auto.Checked;
+
+    public double MaxPercent => (double)_max.Value;
+
+    public CpuYAxisForm(bool auto, double maxPercent)
+    {
+        Text = "Configure Y-Axis";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterParent;
+        MinimizeBox = false;
+        MaximizeBox = false;
+        ShowInTaskbar = false;
+        ClientSize = new Size(250, 132);
+        Font = new Font("Segoe UI", 9f);
+
+        _auto.Text = "Automatic (peak of visible range)";
+        _auto.AutoSize = true;
+        _auto.Checked = auto;
+        _auto.Location = new Point(12, 12);
+        _auto.CheckedChanged += (_, _) => _max.Enabled = !_auto.Checked;
+
+        var label = new Label
+        {
+            Text = "Maximum (%)",
+            AutoSize = true,
+            Location = new Point(12, 44),
+        };
+        _max.Location = new Point(120, 42);
+        _max.Width = 112;
+        _max.Minimum = 1;
+        _max.Maximum = 100000;
+        _max.DecimalPlaces = 2;
+        _max.Increment = 10;
+        _max.Value = (decimal)Math.Max(1,
+            Math.Min(100000, maxPercent));
+        _max.Enabled = !auto;
+
+        var ok = new Button
+        {
+            Text = "OK",
+            DialogResult = DialogResult.OK,
+            Location = new Point(80, 92),
+            Size = new Size(74, 24),
+        };
+        var cancel = new Button
+        {
+            Text = "Cancel",
+            DialogResult = DialogResult.Cancel,
+            Location = new Point(162, 92),
+            Size = new Size(74, 24),
+        };
+
+        Controls.Add(_auto);
+        Controls.Add(label);
+        Controls.Add(_max);
+        Controls.Add(ok);
+        Controls.Add(cancel);
+        AcceptButton = ok;
+        CancelButton = cancel;
     }
 }
