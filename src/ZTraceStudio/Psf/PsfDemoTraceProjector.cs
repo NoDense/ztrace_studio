@@ -79,6 +79,13 @@ public sealed class PsfDemoTraceProjector
         var trace = new DemoTrace
         {
             Name = name,
+            PlatformVersion = doc.Header.PlatformVersion,
+            PsfVersion = doc.Header.Version,
+            WordWidth = doc.Header.WordWidth,
+            RecordCount = recordCount,
+            SymbolCount = doc.Entries.Count,
+            ObjectCount = objects.Objects.Count(),
+            TimestampFrequency = firstConverter.Frequency,
             Start = minTime,
             End = maxTime,
             CoreCount = Math.Max(1, doc.Header.Cores),

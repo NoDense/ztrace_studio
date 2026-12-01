@@ -123,6 +123,14 @@ public sealed class DemoTrace
     public double Start;
     public double End;
     public string Name = "";
+    public string SourcePath = "";
+    public string PlatformVersion = "";
+    public int PsfVersion;
+    public int WordWidth = 4;
+    public int RecordCount;
+    public int SymbolCount;
+    public int ObjectCount;
+    public double TimestampFrequency;
     public int CoreCount = 1;
     /// <summary>Seconds per timestamp tick (1 / header frequency).</summary>
     public double TickSeconds = 1e-6;

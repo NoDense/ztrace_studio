@@ -47,6 +47,7 @@
 - CPU Load Graphs 按官方重写：Sync / Resolution（Very Low 10 … Single 1，默认 Medium 50）/ CPU 0 工具栏；切片基于 Trace View 可见范围并按 1/2/5 对齐，idle 按官方名称正则排除，Y 轴自动取峰值（Per Channel 按单通道峰值）；堆叠柱、Polygon（堆叠面积）、Polygon (Per Channel)（半透明通道叠加 + 轮廓）、tooltip（时间范围 + `Usage in slice: N us (P:x.xx %)`）、点击选中（Selection Details 显示 Interval / Usage in slice）、双击缩放到切片 ±10%、Ctrl+滚轮锚点缩放、普通滚轮平移、左键空白拖拽选择时间区间并同步 Trace View（>3 px；单击空白清除）、灰色 Trace View 视口矩形、右键 Draw Intervals / Display Mode / Configure Y-Axis（Auto 或手动 Max %）/ Resolution / Data Source。当前单核，`All CPUs`、Sync 下拉（Sync with … / Reset all views to default View Port）未实现。
 - Actor Instance Graphs：Views 菜单打开的 Dock 文档（可随 Layouts 保存）；默认主 actor 取实例数最多的非 idle 线程，标题显示 `Actor Instance Graphs - <name>`，右侧图例列出全部 actor 且默认只勾选主 actor，点击复选框可叠加/隐藏。属性下拉为 Execution Time / Response Time / Interference / Fragmentation / Separation / Period（Interference=Response-Execution；Separation/Period 跳过每个 actor 的首实例）；X 轴使用当前 Time Format/Offset，时间属性按 µs、Fragmentation 按次数绘制散点；Y 轴 0 到 1/2/5 取整峰值。Sync 默认关，开启后跟随 Trace View；工具栏支持 Zoom In/Out、范围文本、View（Fit Full Trace / Sync with Trace View）；点选散点联动 Trace View 选中实例，悬停显示 actor/起止/指标/Execution/Response/Fragmentation，不等长实例标注 incomplete。
 - Trace Warnings：Views 菜单 Dock 视图（可随 Layouts 保存）；DataGridView 列 Timestamp / CPU / Message / Offset；counter gap 以结构化 `TraceWarning`（时间、core、offset、文本）保留最多 1000 条，状态栏与视图计数同源；双击行或 Enter 跳转该时间并设置零长选择；demo 0 warnings，Application Warnings 仍无数据源。
+- Trace Overview：Views 菜单打开的浮动窗口（TraceOverviewForm）；左侧树 File / Platform / Trace Length / Timestamp Frequency / Events / Capabilities / Extended Details（PSF Header：Platform、PSF format version、word width、Object/Symbol Table）/ Warnings from Recorder / Missing Data Sources / Bookmarks / Imported Logs / Timeline；右侧 Time/Details 列表随节点显示 Timeline（Trace Start/End）、全部 warnings 或 bookmarks；Selection 菜单支持 Selection Mode 复选框与 Copy Selected/All Nodes；双击时间行跳转；随 live/trace/bookmark/time-format 刷新并保留当前节点。DemoTrace 新增 SourcePath/PlatformVersion/PsfVersion/WordWidth/RecordCount/SymbolCount/ObjectCount/TimestampFrequency。
 - 时间区间选择 + Measure：左键空白拖拽选择区间（>3 px；端点钳到可见窗口；清空对象选择），双击空白设置零长 timestamp/playhead；区间带（ARGB 128,128,128,255）+ 括号 + 时长/端点时间（竖向精确、横向文字方向为近似）；View > Measure 与工具栏 Measure 打开官方 “Set Selected Interval” 模型窗口（Selection / Used Value / Interval Start/End + Use / Length / OK/Apply/Cancel；Ready Time 禁用；Clock 解析、无效 Salmon）；Apply 仅平移/缩小到包含区间（len/20 padding，不放大）；左键平移改为中键（状态栏提示更新）。未实现：Selection Details 的 Selected Interval 节点、Shift+点击测量、区间右键菜单、250 ms 防抖。
 - 多选与画布右键菜单：Ctrl+点击追加选择（头为当前，Blue 4 环；其余 Coral 4 环 + DarkCyan 3 px tick），空白点击/Esc 清除；右键不改选择，菜单含 Zoom（In/Out/Show Full Trace）、Time（Scroll All Views to Timestamp；Relative Time Zero / Add Bookmark 禁用）、当前 actor 对象子菜单（Instance Details/Actor Overview/Blocking Time Graph/Object History/Object Statistics 禁用）、Hide Empty Actor Columns；缩小后汇总追加 “(M in selection)”；View > Clear Selection。未实现：多选在实时刷新后的完整恢复、Shift+点击测量、对象视图、bookmark/offset、Finder 按多选过滤。
 - Views/Layout：View > Tool Windows（Show Selection Details / Show Filter / Show Actor Overview / Show Finder）；顶层 Views 菜单（Trace View, Vertical / Horizontal、CPU Load Graphs、Event Log、Finder、Selection Details / Filter / Actor Overview）；顶层 Find 菜单（Find… Ctrl+F、Find Next F3、Find Previous Shift+F3、Go to Timestamp… Ctrl+G）；Layout 菜单（Reset to Default Layout、Save Remembered Now、Load Remembered Now、Remember Layout 默认开、Clear Default Layout、Lock Layout、Layouts 动态列表、Save New Layout…、Manage Layout…）；面板改为可关闭（HideOnClose）并从菜单重开；布局存 `%APPDATA%\ZTraceStudio\settings.json` + `Layouts\*.layout.xml`（DockPanelSuite SaveAsXml，官方为 .layout ZIP，已记录简化），启动按 Remember 恢复 autosave，关闭保存 autosave/窗口位置。Manage Layout 为无模式窗口：新建、重命名、移除、设默认（列表显示 Default 列）；默认布局在无 autosave 时于启动与 Reset to Default Layout 应用。DockPanelSuite 只允许对空 DockPanel 调用 LoadFromXml，布局加载/恢复统一换入新 DockPanel 并重新挂载现有 DockContent，旧面板销毁；未出现在布局中的面板保持 detached，可从 Views 菜单重新打开（已修复此前 Remember/命名布局实际加载失败的问题）。Actor Overview 为内部扩展（官方无该标题），CPU/Event Log 停靠位置与官方默认不同。未实现：随安装命名布局、官方 .layout ZIP、Window 菜单、多文档。
@@ -88,6 +89,7 @@
 - `tools/ActorGraphProbe.cs`：加载 demo，导出 Execution/Response/Fragmentation/Separation/Period 图，验证点选实例、图例开关、Zoom/Fit、MainForm 标题/显示/范围同步。
 - `tools/ActorDataProbe.cs`：加载 demo，验证 Export Actor Data 文件内容（统计/TAB/SPACE）、默认全选、Name filter 与对话框布局截图。
 - `tools/WarningsProbe.cs`：复制 demo 并把中段起所有记录 count +2 制造一次 counter gap，验证 warning 时间/文本、视图行、双击事件与截图。
+- `tools/TraceOverviewProbe.cs`：加载 demo（注入 2 warnings/2 bookmarks），验证元数据、Timeline/Warnings/Bookmarks 右列表与截图。
 - `tools/watchdog_test.ps1`：kill OpenOCD 验证自动重启与重连。
 - 探针用 .NET Framework `csc.exe` 编译，引用 `src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe` + System.Drawing/System.Windows.Forms；`tools/*.exe` 已被 .gitignore 忽略。
 
@@ -162,11 +164,11 @@
 - 事件类别/颜色完整性：Error/Async/Raw 目前并入 Return/Notice；blocked sleep 未用官方样式。
 - Event Index / Wall Clock 时间格式（Trace Time/Native Ticks 与 TraceStart/TraceEnd/Absolute/Custom Offset 已实现）。
 - View presets / 保存视图状态 / Manage Presets。
-- Trace metadata / session description / Trace Overview 信息 UI。
+- Session description / trace metadata 编辑（Trace Overview 已展示元数据）。
 - `.psf/.psfs` 文件关联（双击/Open With）。
 - 64 位目标字宽 fixture 验证与指针格式化（reader 有路径，未验证）。
 - StringHandle/channel 名称解析（未追踪 channel 会显示成句柄/错误对象名）。
-- Navigation Bar、View Port Overview、Trace Details/Overview 工具窗。
+- Navigation Bar、View Port Overview、Trace Details 工具窗（Trace Overview 已实现）。
 - 横向视图的官方顶部 actor 名带/右侧时间轴/图例完全对齐（当前为简化布局）。
 
 ## 验证与测试
@@ -190,6 +192,7 @@
 - Actor Instance Graphs：demo 464 instances；默认主 actor Philosopher 1（18 实例），Execution/Response/Fragmentation 18 点、Separation/Period 17 点；点选第一点触发 InstanceRequested（start 0.541）；图例勾选 TzCtrl 后 18→19 点；Zoom span 13.958→6.979、Fit 回 13.958；MainForm 标题 `Actor Instance Graphs - Philosopher 1`，Views 打开后 Visible/Docked，Sync 关闭时范围 0.501..14.460，开启 Sync 后跟随 Trace View（3.991..5.991）。视图截图已用真实窗口验证。
 - Export Actor Data：ActorDataProbe 全量导出 10 actors / 464 instances / 646 行，首个块 Task idle 00（603 fragments），含 Execution/Response 统计与 TAB 表头；仅选 Philosopher 1 + Zephyr ISR 时 2 actors / 410 instances，SPACE 表头与对齐正确；对话框默认 10/10 选中，`Starts with`/`Contains` 与 TAB/SPACE 分组互不影响，`Phil` 过滤 6 项、`Contains 'opher 2'` 过滤 1 项，截图已验证。
 - Trace Warnings：demo 基线 0；WarningsProbe 把中段起记录 count +2 后得到 1 条 `expected 32871, got 32873`（time 8.127472、offset 0x111450），视图 Timestamp `0:07.626.099`、CPU 0、Offset 0x111450，row/双击事件与截图验证通过。
+- Trace Overview：demo 元数据 source 全路径、Platform `Zephyr-v3.0.0`、PSF `0x0A`、word 4、records 196812、freq 32768 Hz、objects 16；注入 2 warnings/2 bookmarks 后树计数正确，Timeline 0:00.000.000/0:13.958.313，Warnings 0:01.000.000/0:02.000.000，Bookmarks 0:00.500.000/0:01.500.000，窗口截图验证。
 - Event Log Start/End 与标记：probe 验证首/末行为 `=== Trace Start ===`（0.501373 s）/ `=== Trace End ===`（14.459686 s），关闭 Show Start and End 后回到 197,204 行；截图验证 Event Text 左侧事件类型色条与文本不重叠，Actor 列隐藏时 actor 标记生效。
 - 工作区/布局：`tools/WorkspaceProbe.cs` in-process 验证 settings.json 的 Large/Compact/横向/Flat/背景图例/Small Markers/Auto hide 与 Event Log 列显隐/Sync 恢复；Recent Traces 菜单与 `--open` 正确写入并置顶（缺失路径提示后移除）；Trace View PNG 导出（1121×616）；启动 autosave 恢复、Reset/命名布局换新 DockPanel 后 6 个内容、布局外的 Stack Usage 保持 detached 且可经 ShowPanel 重开；Manage Layouts 列表 Default 列已截图。
 - 截图验证：`tools/capture_window.ps1 -Arguments "--live --horizontal"`（或 `--open <file>`）。
@@ -201,4 +204,4 @@
 - 提交信息用中文；提交前 `dotnet build` 通过，且先退出 ZTraceStudio 以免 exe 被锁。
 - 不提交截图、采集文件、探针 exe；`*.png`、`tools/*.exe` 已在 .gitignore。
 - 实时采集依赖固件的 `START_FROM_HOST` 与 stop/start 握手；OpenOCD 必须用 `stlink-dap`，`rtt polling_interval 5`。
-- 当前基线：`ef956b9` 之后的工作区（2026-12-01，增加 Trace Warnings 视图与结构化 TraceWarning：counter gap 时间/CPU/offset、双击导航、最多 1000 条）；提交后以 `git log -1` 为准。
+- 当前基线：`65c11d5` 之后的工作区（2026-12-01，增加 Trace Overview：元数据/PSF Header/Timeline/Warnings/Bookmarks 树与详情列表、Selection 复制）；提交后以 `git log -1` 为准。

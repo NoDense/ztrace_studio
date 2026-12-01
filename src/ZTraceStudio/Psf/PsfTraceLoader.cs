@@ -9,7 +9,9 @@ public static class PsfTraceLoader
         PsfLoadOptions options = null)
     {
         byte[] data = File.ReadAllBytes(path);
-        return Load(data, Path.GetFileName(path), options);
+        PsfLoadResult result = Load(data, Path.GetFileName(path), options);
+        result.Trace.SourcePath = Path.GetFullPath(path);
+        return result;
     }
 
     public static PsfLoadResult Load(byte[] data, string name,

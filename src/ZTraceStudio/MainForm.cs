@@ -32,6 +32,7 @@ public sealed class MainForm : Form
     private readonly ActorInformationPanel _actorInfo = new();
     private readonly FilterPanel _filter = new();
     private FinderForm _finder;
+    private TraceOverviewForm _overviewForm;
     private readonly List<TraceBookmark> _bookmarks = new();
     private string _bookmarkKey;
     private BookmarkOrganizerForm _bookmarkOrganizer;
@@ -524,6 +525,8 @@ public sealed class MainForm : Form
             "Event Log", null, (_, _) => ShowPanel(_eventLog)));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Trace Warnings", null, (_, _) => ShowPanel(_warningsDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Trace Overview", null, (_, _) => ShowTraceOverview()));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Finder", null, (_, _) => ShowFinder()));
         views.DropDownItems.Add(new ToolStripSeparator());
@@ -1416,6 +1419,10 @@ public sealed class MainForm : Form
         _graphsDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _warningsDoc.SetTrace(_trace);
         _eventLog.SetTrace(_trace, live);
+        if (_overviewForm != null && !_overviewForm.IsDisposed)
+        {
+            _overviewForm.SetTrace(_trace, _bookmarks);
+        }
         if (_finder != null && !_finder.IsDisposed)
         {
             _finder.SetTrace(_trace);
@@ -2192,6 +2199,7 @@ public sealed class MainForm : Form
         _stackDoc.Panel.Invalidate();
         _graphsDoc.RefreshTimeFormat();
         _warningsDoc.RefreshTimeFormat();
+        _overviewForm?.RefreshTimeFormat();
         _eventLog.RefreshView();
         TraceSelectionEventArgs selection = _traceDoc.Viewer.Selection;
         _selection.UpdateSelection(selection, _trace);
@@ -2368,6 +2376,10 @@ public sealed class MainForm : Form
     {
         _traceDoc.Viewer.Invalidate();
         SaveBookmarks();
+        if (_overviewForm != null && !_overviewForm.IsDisposed)
+        {
+            _overviewForm.SetTrace(_trace, _bookmarks);
+        }
     }
 
     private void SaveBookmarks()
@@ -2388,6 +2400,30 @@ public sealed class MainForm : Form
         }
         _traceDoc.Viewer.Invalidate();
         _bookmarkOrganizer?.RefreshList();
+        if (_overviewForm != null && !_overviewForm.IsDisposed)
+        {
+            _overviewForm.SetTrace(_trace, _bookmarks);
+        }
+    }
+
+    private void ShowTraceOverview()
+    {
+        if (_overviewForm == null || _overviewForm.IsDisposed)
+        {
+            _overviewForm = new TraceOverviewForm();
+            _overviewForm.TimeActivated += (_, time) =>
+            {
+                _traceDoc.Viewer.GoToTime(time);
+                _traceDoc.Viewer.SetTimeSelection(time, time);
+            };
+            _overviewForm.FormClosed += (_, _) => _overviewForm = null;
+            _overviewForm.SetTrace(_trace, _bookmarks);
+            _overviewForm.Show(this);
+        }
+        else
+        {
+            _overviewForm.Activate();
+        }
     }
 
     private void ShowGotoTimestamp()
