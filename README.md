@@ -8,7 +8,7 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 - **时间戳兼容**：PSF timestamp type 1–6（free-running、OS timer、custom periodic，递增/递减）。
 - **实时采集**：自动启动 OpenOCD、RTT stop/start 同步、断线/目标复位后自动重连、滚动解析与录制；裁剪历史时保留 actor 元数据，实时 Event Log 保留最新 100k 行。
 - **Trace View**：竖向/横向布局、Gantt/Flat 模式、缩放、平移、Fit/Follow、playhead、可见窗口时间标签、时间区间选择与 Measure、多选与右键菜单。
-- **显示设置**：Display Size（Minimum/Small/Medium/Large）、Dynamic / Background Legend、Small Fragment Markers、Event Hotspots、Hide Inactive Actors（Always/Never/Auto）。
+- **显示设置**：Display Size（Minimum/Small/Medium/Large）、Dynamic / Background Legend、Small Fragment Markers、Event Hotspots、Hide Inactive Actors（Always/Never/Auto）；显示选项与横竖/Gantt/Flat、Event Log 列显隐随设置持久化。
 - **事件视图**：事件标签、Event Log、事件类型与 Actor 过滤、高级过滤（正则 include/exclude、时间范围、Sources 树）、列显隐（Timestamp/Actor/CPU）与 CSV/TAB 导出，日志与画布双向选择联动。
 - **查找**：Finder 搜索事件文本、Actor 实例和时间戳/区间，支持 F3/Shift+F3 导航、Goto Timestamp、Quick Help，并与画布/日志选择联动。
 - **Bookmarks**：添加命名/注释书签、绿色画布标记、Bookmark Organizer，并按 trace 保存。
@@ -16,7 +16,8 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 - **Actor Overview**：Actor 选择器、实例表、Instance Details、Performed Events。
 - **CPU Load Graphs**：按时间窗口切片、分辨率切换、堆叠柱、tooltip、选择、缩放与 Trace View 视口同步。
 - **Stack Usage**：0x0EA 未用栈采样曲线、actor 图例、Sync 跟随 Trace View 可见时间范围。
-- **界面布局**：可停靠面板、面板显隐、布局保存/恢复、窗口位置记忆。
+- **界面布局**：可停靠面板、面板显隐、布局保存/恢复、Manage Layouts（新建/重命名/移除/设默认）、默认布局与 Clear Default Layout、窗口位置记忆。
+- **文件工作流**：Recent Traces 最近打开列表、拖放 `.psf/.psfs/.bin` 打开、Export Trace View Image（PNG）。
 - **命令行**：`--live` 实时连接、`--horizontal` 横向启动、`--open <file>` 启动时打开 trace。
 
 ## 构建

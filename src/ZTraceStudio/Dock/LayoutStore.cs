@@ -5,10 +5,16 @@ using System.Linq;
 using System.Windows.Forms;
 using Newtonsoft.Json;
 using WeifenLuo.WinFormsUI.Docking;
+using ZTraceStudio.Controls;
+using ZTraceStudio.Model;
 
 namespace ZTraceStudio.Dock;
 
-/// <summary>User-level settings stored in %APPDATA%\ZTraceStudio.</summary>
+/// <summary>
+/// User-level settings stored in %APPDATA%\ZTraceStudio. Besides the window
+/// and dock layout, this keeps the per-user Trace View display options and
+/// the file workflow lists so a restart reproduces the same workspace.
+/// </summary>
 public sealed class ZTraceLayoutSettings
 {
     public bool RememberLayout { get; set; } = true;
@@ -17,7 +23,33 @@ public sealed class ZTraceLayoutSettings
     public int Y { get; set; } = int.MinValue;
     public int Width { get; set; }
     public int Height { get; set; }
+
+    // Official field display settings are per trace view; this viewer has a
+    // single field, so the same values are restored for every trace.
+    public TraceDisplaySize DisplaySize { get; set; } = TraceDisplaySize.Medium;
+    public TraceFieldDisplayMode DisplayMode { get; set; } =
+        TraceFieldDisplayMode.Gantt;
+    public bool ShowEventHotspots { get; set; } = true;
+    public bool ShowSmallFragmentMarkers { get; set; }
+    public bool ShowDynamicLegend { get; set; } = true;
+    public HideInactiveMode HideInactiveActors { get; set; } =
+        HideInactiveMode.Never;
+    public bool VerticalView { get; set; } = true;
+    public TraceViewMode ViewMode { get; set; } = TraceViewMode.Gantt;
+
+    // Event Log column and navigation choices.
+    public bool EventLogShowTimestamps { get; set; } = true;
+    public bool EventLogShowActor { get; set; } = true;
+    public bool EventLogShowCpu { get; set; } = true;
+    public bool EventLogSyncOnClick { get; set; } = true;
+
     public bool Maximized { get; set; }
+
+    /// <summary>Named layout applied by Reset/startup when available.</summary>
+    public string DefaultLayoutName { get; set; }
+
+    /// <summary>Most recently opened traces, newest first.</summary>
+    public List<string> RecentTraces { get; set; } = new();
 }
 
 /// <summary>
@@ -43,8 +75,10 @@ public static class LayoutStore
         try
         {
             if (!File.Exists(SettingsPath)) return new ZTraceLayoutSettings();
-            return JsonConvert.DeserializeObject<ZTraceLayoutSettings>(
+            var settings = JsonConvert.DeserializeObject<ZTraceLayoutSettings>(
                 File.ReadAllText(SettingsPath)) ?? new ZTraceLayoutSettings();
+            settings.RecentTraces ??= new List<string>();
+            return settings;
         }
         catch
         {

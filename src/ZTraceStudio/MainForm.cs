@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -20,7 +21,7 @@ namespace ZTraceStudio;
 
 public sealed class MainForm : Form
 {
-    private readonly DockPanel _dock = new();
+    private DockPanel _dock = new();
     private readonly TraceViewDocument _traceDoc = new();
     private readonly CpuLoadDocument _cpuDoc = new();
     private readonly StackUsageDocument _stackDoc = new();
@@ -73,6 +74,9 @@ public sealed class MainForm : Form
     private ToolStripMenuItem _rememberLayoutItem;
     private ToolStripMenuItem _lockLayoutItem;
     private ToolStripMenuItem _layoutsMenu;
+    private ToolStripMenuItem _recentMenu;
+    private ManageLayoutsForm _manageLayoutsForm;
+    private readonly HashSet<Control> _dropTargets = new();
     private DemoTrace _trace;
     private bool _syncing;
 
@@ -93,11 +97,20 @@ public sealed class MainForm : Form
         _eventLog.Filter = _filter.Filter;
         _traceDoc.Viewer.Bookmarks = _bookmarks;
 
+        // Restore the per-user display options before the menus/toolbars are
+        // built so their initial check marks match the viewer state.
+        ApplyStoredPreferences();
+
         MainMenuStrip = BuildMenu();
         Controls.Add(BuildToolBar());
         Controls.Add(BuildStatusBar());
         Controls.Add(_dock);
         Controls.Add(MainMenuStrip);
+        SetOrientation(_layoutSettings.VerticalView);
+        SetMode(_layoutSettings.ViewMode);
+        AllowDrop = true;
+        DragEnter += MainForm_DragEnter;
+        DragDrop += MainForm_DragDrop;
 
         BuildDock();
         _dock.AllowEndUserDocking = !_layoutSettings.LockLayout;
@@ -126,10 +139,17 @@ public sealed class MainForm : Form
         var file = new ToolStripMenuItem("File");
         file.DropDownItems.Add(new ToolStripMenuItem("Open Trace...", null,
             (_, _) => OpenTraceDialog(), Keys.Control | Keys.O));
+        _recentMenu = new ToolStripMenuItem("Recent Traces");
+        _recentMenu.DropDownOpening += (_, _) => RebuildRecentMenu();
+        file.DropDownItems.Add(_recentMenu);
+        file.DropDownItems.Add(new ToolStripSeparator());
         file.DropDownItems.Add(new ToolStripMenuItem("Save Trace As...", null,
             (_, _) => SaveTraceAs()));
         file.DropDownItems.Add(new ToolStripMenuItem(
             "Export Event Log...", null, (_, _) => ExportEventLog()));
+        file.DropDownItems.Add(new ToolStripMenuItem(
+            "Export Trace View Image...", null,
+            (_, _) => ExportTraceViewImage()));
         file.DropDownItems.Add(new ToolStripSeparator());
         file.DropDownItems.Add(new ToolStripMenuItem("Exit", null,
             (_, _) => Close()));
@@ -244,7 +264,7 @@ public sealed class MainForm : Form
         view.DropDownItems.Add(new ToolStripSeparator());
         var syncOnClick = new ToolStripMenuItem("Sync on Click")
         {
-            Checked = true,
+            Checked = _eventLog.SyncOnClick,
             CheckOnClick = true,
             ToolTipText = "Clicking an Event Log item selects and highlights " +
                           "it in the Trace View",
@@ -261,21 +281,21 @@ public sealed class MainForm : Form
         var eventLogView = new ToolStripMenuItem("Event Log");
         var showTimestamps = new ToolStripMenuItem("Show Timestamps")
         {
-            Checked = true,
+            Checked = _eventLog.ShowTimestamps,
             CheckOnClick = true,
         };
         showTimestamps.Click += (_, _) =>
             _eventLog.ShowTimestamps = showTimestamps.Checked;
         var showActorColumn = new ToolStripMenuItem("Show Actor")
         {
-            Checked = true,
+            Checked = _eventLog.ShowActor,
             CheckOnClick = true,
         };
         showActorColumn.Click += (_, _) =>
             _eventLog.ShowActor = showActorColumn.Checked;
         var showCpu = new ToolStripMenuItem("Show CPU")
         {
-            Checked = true,
+            Checked = _eventLog.ShowCpu,
             CheckOnClick = true,
         };
         showCpu.Click += (_, _) =>
@@ -334,9 +354,29 @@ public sealed class MainForm : Form
         var layout = new ToolStripMenuItem("Layout");
         layout.DropDownItems.Add(new ToolStripMenuItem(
             "Reset to Default Layout", null, (_, _) =>
+                ResetToDefaultLayout()));
+        layout.DropDownItems.Add(new ToolStripSeparator());
+        layout.DropDownItems.Add(new ToolStripMenuItem(
+            "Save Remembered Now", null, (_, _) =>
             {
-                ApplyDefaultLayout();
-                _status.Text = "Default layout applied";
+                bool ok = LayoutStore.SaveAutosave(_dock);
+                _status.Text = ok
+                    ? "Remembered Layout Saved"
+                    : "Unable to save Remembered layout";
+            }));
+        layout.DropDownItems.Add(new ToolStripMenuItem(
+            "Load Remembered Now", null, (_, _) =>
+            {
+                if (LoadDockLayout(d =>
+                        LayoutStore.LoadAutosave(d, ResolveContent)))
+                {
+                    _status.Text = "Remembered Layout loaded";
+                }
+                else
+                {
+                    ApplyDefaultOrBuiltinLayout();
+                    _status.Text = "No remembered layout";
+                }
             }));
         _rememberLayoutItem = new ToolStripMenuItem("Remember Layout")
         {
@@ -352,9 +392,11 @@ public sealed class MainForm : Form
             {
                 LayoutStore.SaveAutosave(_dock);
             }
-            LayoutStore.SaveSettings(_layoutSettings);
+            SaveUserSettings();
         };
         layout.DropDownItems.Add(_rememberLayoutItem);
+        layout.DropDownItems.Add(new ToolStripMenuItem(
+            "Clear Default Layout", null, (_, _) => ClearDefaultLayout()));
         _lockLayoutItem = new ToolStripMenuItem("Lock Layout")
         {
             Checked = _layoutSettings.LockLayout,
@@ -366,7 +408,7 @@ public sealed class MainForm : Form
         {
             _dock.AllowEndUserDocking = !_lockLayoutItem.Checked;
             _layoutSettings.LockLayout = _lockLayoutItem.Checked;
-            LayoutStore.SaveSettings(_layoutSettings);
+            SaveUserSettings();
         };
         layout.DropDownItems.Add(_lockLayoutItem);
         layout.DropDownItems.Add(new ToolStripSeparator());
@@ -375,6 +417,8 @@ public sealed class MainForm : Form
         layout.DropDownItems.Add(_layoutsMenu);
         layout.DropDownItems.Add(new ToolStripMenuItem(
             "Save New Layout...", null, (_, _) => SaveNewLayout()));
+        layout.DropDownItems.Add(new ToolStripMenuItem(
+            "Manage Layout...", null, (_, _) => ShowManageLayouts()));
 
         var views = new ToolStripMenuItem("Views");
         views.DropDownItems.Add(new ToolStripMenuItem(
@@ -614,13 +658,87 @@ public sealed class MainForm : Form
 
     private void BuildDock()
     {
-        _dock.Dock = DockStyle.Fill;
-        _dock.DocumentStyle = DocumentStyle.DockingWindow;
-        _dock.Theme = new VS2015LightTheme();
-        _dock.DockRightPortion = 0.26;
-        _dock.DockBottomPortion = 0.27;
+        ConfigureDock(_dock);
         _traceDoc.Viewer.Dock = DockStyle.Fill;
-        ApplyDefaultLayout();
+        // Contents are shown by ApplyRememberedLayout on Shown: DockPanelSuite
+        // only accepts LoadFromXml on a panel that has no contents yet.
+    }
+
+    private static void ConfigureDock(DockPanel dock)
+    {
+        dock.Dock = DockStyle.Fill;
+        dock.DocumentStyle = DocumentStyle.DockingWindow;
+        dock.Theme = new VS2015LightTheme();
+        dock.DockRightPortion = 0.26;
+        dock.DockBottomPortion = 0.27;
+    }
+
+    private DockPanel CreateDockPanel()
+    {
+        var dock = new DockPanel
+        {
+            AllowEndUserDocking = !_layoutSettings.LockLayout,
+        };
+        ConfigureDock(dock);
+        return dock;
+    }
+
+    /// <summary>
+    /// Replaces the DockPanel and loads a saved layout into it. The official
+    /// DockPanelSuite loader rejects a panel that already contains content,
+    /// so the existing DockContent objects are detached first and the old
+    /// (empty) panel is discarded. Panels that are not part of the loaded
+    /// layout stay detached and can be reopened from the Views menu.
+    /// </summary>
+    private bool LoadDockLayout(Func<DockPanel, bool> loader)
+    {
+        DockPanel old = _dock;
+        int index = Controls.GetChildIndex(old);
+        var contents = new List<DockContent>();
+        foreach (IDockContent content in old.Contents)
+        {
+            contents.Add((DockContent)content);
+        }
+        foreach (DockContent content in contents)
+        {
+            content.DockPanel = null;
+        }
+
+        DockPanel dock = CreateDockPanel();
+        Controls.Add(dock);
+        Controls.SetChildIndex(dock, index);
+        _dock = dock;
+
+        bool ok;
+        try
+        {
+            ok = loader(dock);
+        }
+        catch
+        {
+            ok = false;
+        }
+        if (!ok)
+        {
+            // A partially loaded layout may have left content behind.
+            var partial = new List<DockContent>();
+            foreach (IDockContent content in dock.Contents)
+            {
+                partial.Add((DockContent)content);
+            }
+            foreach (DockContent content in partial)
+            {
+                content.DockPanel = null;
+            }
+        }
+
+        Controls.Remove(old);
+        old.Dispose();
+        EnableTraceFileDrop(dock);
+        // Panels not referenced by the loaded layout stay detached; Hide()
+        // is invalid once DockPanel is null. They are reopened from the
+        // Views menu through Show(), which reattaches them.
+        return ok;
     }
 
     /// <summary>
@@ -645,17 +763,15 @@ public sealed class MainForm : Form
         {
             _dock.ResumeLayout(true);
         }
+        EnableTraceFileDrop(_dock);
     }
 
     private void HideAllPanels()
     {
-        _traceDoc.Hide();
-        _cpuDoc.Hide();
-        _stackDoc.Hide();
-        _eventLog.Hide();
-        _selection.Hide();
-        _actorInfo.Hide();
-        _filter.Hide();
+        foreach (DockContent panel in AllPanels())
+        {
+            if (panel.DockPanel != null) panel.Hide();
+        }
     }
 
     private DockContent[] AllPanels() => new DockContent[]
@@ -667,7 +783,10 @@ public sealed class MainForm : Form
     private void ShowPanel(DockContent panel)
     {
         if (panel == null) return;
-        if (panel.Visible)
+        // A panel whose layout was not part of the last loaded layout stays
+        // detached (DockPanel == null) even though its Visible flag may be
+        // stale; Show() reattaches it to the current panel.
+        if (panel.Visible && panel.DockPanel != null)
         {
             panel.Activate();
             return;
@@ -676,6 +795,7 @@ public sealed class MainForm : Form
             : panel == _eventLog ? DockState.DockBottom
             : DockState.DockRight;
         panel.Show(_dock, state);
+        EnableTraceFileDrop(_dock);
     }
 
     private IDockContent ResolveContent(string persistString)
@@ -695,11 +815,22 @@ public sealed class MainForm : Form
 
     private void ApplyRememberedLayout()
     {
-        if (!_layoutSettings.RememberLayout) return;
-        HideAllPanels();
-        if (!LayoutStore.LoadAutosave(_dock, ResolveContent))
+        if (_layoutSettings.RememberLayout &&
+            LoadDockLayout(d =>
+                LayoutStore.LoadAutosave(d, ResolveContent)))
         {
-            ApplyDefaultLayout();
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(_layoutSettings.DefaultLayoutName) &&
+            LoadDockLayout(d => LayoutStore.LoadLayout(
+                _layoutSettings.DefaultLayoutName, d, ResolveContent)))
+        {
+            _status.Text = "Default layout applied";
+            return;
+        }
+        ApplyDefaultLayout();
+        if (_layoutSettings.RememberLayout)
+        {
             _status.Text = "No remembered layout; using default layout";
         }
     }
@@ -731,6 +862,7 @@ public sealed class MainForm : Form
         {
             LayoutStore.SaveAutosave(_dock);
         }
+        PersistPreferences();
         Rectangle bounds = WindowState == FormWindowState.Normal
             ? Bounds
             : RestoreBounds;
@@ -744,6 +876,222 @@ public sealed class MainForm : Form
         _layoutSettings.RememberLayout =
             _rememberLayoutItem?.Checked ?? _layoutSettings.RememberLayout;
         LayoutStore.SaveSettings(_layoutSettings);
+    }
+
+    /// <summary>
+    /// Applies the persisted display options before the first trace is
+    /// projected so the canvas and the menus start with the same state.
+    /// </summary>
+    private void ApplyStoredPreferences()
+    {
+        var viewer = _traceDoc.Viewer;
+        var settings = _layoutSettings;
+        viewer.DisplaySize = settings.DisplaySize;
+        viewer.FieldDisplayMode =
+            settings.DisplayMode == TraceFieldDisplayMode.Merged
+                ? TraceFieldDisplayMode.Gantt
+                : settings.DisplayMode;
+        viewer.ShowEventHotspots = settings.ShowEventHotspots;
+        viewer.ShowSmallFragmentMarkers = settings.ShowSmallFragmentMarkers;
+        viewer.ShowDynamicLegend = settings.ShowDynamicLegend;
+        viewer.HideInactiveActors = settings.HideInactiveActors;
+        _eventLog.ShowTimestamps = settings.EventLogShowTimestamps;
+        _eventLog.ShowActor = settings.EventLogShowActor;
+        _eventLog.ShowCpu = settings.EventLogShowCpu;
+        _eventLog.SyncOnClick = settings.EventLogSyncOnClick;
+    }
+
+    private void PersistPreferences()
+    {
+        var viewer = _traceDoc.Viewer;
+        _layoutSettings.DisplaySize = viewer.DisplaySize;
+        _layoutSettings.DisplayMode = viewer.FieldDisplayMode;
+        _layoutSettings.ShowEventHotspots = viewer.ShowEventHotspots;
+        _layoutSettings.ShowSmallFragmentMarkers =
+            viewer.ShowSmallFragmentMarkers;
+        _layoutSettings.ShowDynamicLegend = viewer.ShowDynamicLegend;
+        _layoutSettings.HideInactiveActors = viewer.HideInactiveActors;
+        _layoutSettings.VerticalView = viewer.Vertical;
+        _layoutSettings.ViewMode = viewer.Mode;
+        _layoutSettings.EventLogShowTimestamps = _eventLog.ShowTimestamps;
+        _layoutSettings.EventLogShowActor = _eventLog.ShowActor;
+        _layoutSettings.EventLogShowCpu = _eventLog.ShowCpu;
+        _layoutSettings.EventLogSyncOnClick = _eventLog.SyncOnClick;
+    }
+
+    private void SaveUserSettings()
+    {
+        PersistPreferences();
+        LayoutStore.SaveSettings(_layoutSettings);
+    }
+
+    private static bool IsTraceFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        string extension = Path.GetExtension(path);
+        return string.Equals(extension, ".psf",
+                   StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(extension, ".psfs",
+                   StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(extension, ".bin",
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void MainForm_DragEnter(object sender, DragEventArgs e)
+    {
+        e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) &&
+                   e.Data.GetData(DataFormats.FileDrop) is string[] files &&
+                   files.Any(IsTraceFile)
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
+    }
+
+    private void MainForm_DragDrop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files) return;
+        string path = files.FirstOrDefault(IsTraceFile);
+        if (path != null) OpenTraceFile(path);
+    }
+
+    /// <summary>
+    /// WinForms only raises drag events on controls that have AllowDrop;
+    /// register the docked views (including panes created by a layout load)
+    /// so a trace can be dropped anywhere over the workspace. Text editors
+    /// are skipped so they keep their normal text drag/drop behavior.
+    /// </summary>
+    private void EnableTraceFileDrop(Control root)
+    {
+        if (root == null || root is TextBoxBase || root is ComboBox) return;
+        if (_dropTargets.Add(root))
+        {
+            root.AllowDrop = true;
+            root.DragEnter += MainForm_DragEnter;
+            root.DragDrop += MainForm_DragDrop;
+        }
+        foreach (Control child in root.Controls)
+        {
+            EnableTraceFileDrop(child);
+        }
+    }
+
+    private void AddRecentTrace(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch
+        {
+            return;
+        }
+        _layoutSettings.RecentTraces ??= new List<string>();
+        _layoutSettings.RecentTraces.RemoveAll(existing =>
+            string.Equals(existing, full, StringComparison.OrdinalIgnoreCase));
+        _layoutSettings.RecentTraces.Insert(0, full);
+        while (_layoutSettings.RecentTraces.Count > 10)
+        {
+            _layoutSettings.RecentTraces.RemoveAt(
+                _layoutSettings.RecentTraces.Count - 1);
+        }
+        SaveUserSettings();
+    }
+
+    private void RebuildRecentMenu()
+    {
+        if (_recentMenu == null) return;
+        _recentMenu.DropDownItems.Clear();
+        var recent = _layoutSettings.RecentTraces ?? new List<string>();
+        if (recent.Count == 0)
+        {
+            _recentMenu.DropDownItems.Add(new ToolStripMenuItem(
+                "(no recent traces)") { Enabled = false });
+            return;
+        }
+        foreach (string path in recent.ToList())
+        {
+            string captured = path;
+            var item = new ToolStripMenuItem(Path.GetFileName(path))
+            {
+                ToolTipText = path,
+            };
+            item.Click += (_, _) => OpenRecentTrace(captured);
+            _recentMenu.DropDownItems.Add(item);
+        }
+        _recentMenu.DropDownItems.Add(new ToolStripSeparator());
+        var clear = new ToolStripMenuItem("Clear Recent Traces");
+        clear.Click += (_, _) => ClearRecentTraces();
+        _recentMenu.DropDownItems.Add(clear);
+    }
+
+    private void OpenRecentTrace(string path)
+    {
+        if (!File.Exists(path))
+        {
+            MessageBox.Show(this,
+                $"Recent trace file \"{path}\" not found.",
+                "Recent Traces", MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            _layoutSettings.RecentTraces?.RemoveAll(existing =>
+                string.Equals(existing, path,
+                    StringComparison.OrdinalIgnoreCase));
+            SaveUserSettings();
+            return;
+        }
+        OpenTraceFile(path);
+    }
+
+    private void ClearRecentTraces()
+    {
+        _layoutSettings.RecentTraces?.Clear();
+        SaveUserSettings();
+        _status.Text = "Recent traces cleared";
+    }
+
+    private void ExportTraceViewImage()
+    {
+        string baseName = _trace == null
+            ? "trace"
+            : Path.GetFileNameWithoutExtension(_trace.Name);
+        if (string.IsNullOrWhiteSpace(baseName)) baseName = "trace";
+        using var dialog = new SaveFileDialog
+        {
+            Filter = "PNG image (*.png)|*.png",
+            DefaultExt = "png",
+            FileName = baseName + "-trace.png",
+            Title = "Export Trace View Image",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            ShowPanel(_traceDoc);
+            ExportTraceViewImageTo(dialog.FileName);
+            _status.Text = "Exported Trace View image to " +
+                           Path.GetFileName(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Could not export the Trace View image:\n" + ex.Message,
+                "ZTrace Studio", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
+
+    /// <summary>Renders the current Trace View client area to a PNG.</summary>
+    private void ExportTraceViewImageTo(string path)
+    {
+        var viewer = _traceDoc.Viewer;
+        if (viewer.Width <= 0 || viewer.Height <= 0)
+        {
+            throw new InvalidOperationException(
+                "The Trace View has no visible area.");
+        }
+        using var bitmap = new Bitmap(viewer.Width, viewer.Height);
+        viewer.DrawToBitmap(bitmap,
+            new Rectangle(Point.Empty, viewer.Size));
+        bitmap.Save(path, ImageFormat.Png);
     }
 
     private void WireEvents()
@@ -906,6 +1254,7 @@ public sealed class MainForm : Form
             _rawTraceBytes = result.RawBytes;
             ApplyTrace(result.Trace, result.Warnings.Count);
             LoadBookmarksFor(path);
+            AddRecentTrace(path);
             _status.Text += $"  ·  loaded {Path.GetFileName(path)}";
             if (result.Snapshot != null)
             {
@@ -1442,15 +1791,88 @@ public sealed class MainForm : Form
         foreach (string name in names)
         {
             string captured = name;
-            _layoutsMenu.DropDownItems.Add(new ToolStripMenuItem(
-                name, null, (_, _) => LoadNamedLayout(captured)));
+            var item = new ToolStripMenuItem(
+                name, null, (_, _) => LoadNamedLayout(captured));
+            item.Checked = string.Equals(name,
+                _layoutSettings.DefaultLayoutName,
+                StringComparison.OrdinalIgnoreCase);
+            _layoutsMenu.DropDownItems.Add(item);
+        }
+    }
+
+    private void ResetToDefaultLayout()
+    {
+        ApplyDefaultOrBuiltinLayout();
+    }
+
+    /// <summary>
+    /// Loads the layout marked as default in the Manage Layouts dialog;
+    /// falls back to the built-in composition when none is available.
+    /// </summary>
+    private void ApplyDefaultOrBuiltinLayout()
+    {
+        string name = _layoutSettings.DefaultLayoutName;
+        if (!string.IsNullOrWhiteSpace(name) &&
+            LoadDockLayout(d => LayoutStore.LoadLayout(name, d,
+                ResolveContent)))
+        {
+            if (_layoutSettings.RememberLayout)
+            {
+                LayoutStore.SaveAutosave(_dock);
+            }
+            _status.Text = $"Default layout \"{name}\" applied";
+            return;
+        }
+        ApplyDefaultLayout();
+        _status.Text = string.IsNullOrWhiteSpace(name)
+            ? "Default layout applied"
+            : $"Default layout \"{name}\" not found; built-in layout applied";
+        if (_layoutSettings.RememberLayout)
+        {
+            LayoutStore.SaveAutosave(_dock);
+        }
+    }
+
+    private void ClearDefaultLayout()
+    {
+        if (string.IsNullOrWhiteSpace(_layoutSettings.DefaultLayoutName))
+        {
+            _status.Text = "No default layout is set";
+            return;
+        }
+        string name = _layoutSettings.DefaultLayoutName;
+        _layoutSettings.DefaultLayoutName = null;
+        SaveUserSettings();
+        RebuildLayoutsMenu();
+        _manageLayoutsForm?.RefreshList();
+        _status.Text = $"Cleared default layout \"{name}\"";
+    }
+
+    private void ShowManageLayouts()
+    {
+        // The dialog persists the shared settings object when it changes the
+        // default layout; make sure it carries the current display options.
+        PersistPreferences();
+        if (_manageLayoutsForm == null || _manageLayoutsForm.IsDisposed)
+        {
+            _manageLayoutsForm = new ManageLayoutsForm(
+                () => _dock, _layoutSettings);
+            _manageLayoutsForm.LayoutsChanged += (_, _) =>
+                RebuildLayoutsMenu();
+            _manageLayoutsForm.FormClosed += (_, _) =>
+                _manageLayoutsForm = null;
+            _manageLayoutsForm.Show(this);
+        }
+        else
+        {
+            _manageLayoutsForm.Activate();
         }
     }
 
     private void LoadNamedLayout(string name)
     {
-        HideAllPanels();
-        if (!LayoutStore.LoadLayout(name, _dock, ResolveContent))
+        if (!LoadDockLayout(d => LayoutStore.LoadLayout(name, d,
+                ResolveContent)))
         {
             MessageBox.Show(this, "Unable to load layout", "Layout Error",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1466,8 +1888,10 @@ public sealed class MainForm : Form
 
     private void SaveNewLayout()
     {
-        string name = PromptLayoutName();
+        string name = LayoutNameDialog.Prompt(this, "Save New Layout",
+            "New Layout");
         if (string.IsNullOrWhiteSpace(name)) return;
+        name = LayoutStore.Sanitize(name);
         if (!LayoutStore.SaveLayout(name, _dock))
         {
             MessageBox.Show(this, "Unable to save new layout",
@@ -1479,55 +1903,9 @@ public sealed class MainForm : Form
         {
             LayoutStore.SaveAutosave(_dock);
         }
+        RebuildLayoutsMenu();
+        _manageLayoutsForm?.RefreshList();
         _status.Text = "Layout Saved";
-    }
-
-    private string PromptLayoutName()
-    {
-        using var dialog = new Form
-        {
-            Text = "Save New Layout",
-            ClientSize = new Size(320, 120),
-            FormBorderStyle = FormBorderStyle.FixedDialog,
-            StartPosition = FormStartPosition.CenterParent,
-            MinimizeBox = false,
-            MaximizeBox = false,
-            ShowInTaskbar = false,
-        };
-        var label = new Label
-        {
-            Text = "Layout Name",
-            AutoSize = true,
-            Location = new Point(12, 12),
-        };
-        var box = new TextBox
-        {
-            Location = new Point(12, 34),
-            Width = 296,
-        };
-        var ok = new Button
-        {
-            Text = "OK",
-            DialogResult = DialogResult.OK,
-            Location = new Point(150, 74),
-            Size = new Size(74, 24),
-        };
-        var cancel = new Button
-        {
-            Text = "Cancel",
-            DialogResult = DialogResult.Cancel,
-            Location = new Point(232, 74),
-            Size = new Size(74, 24),
-        };
-        dialog.Controls.Add(label);
-        dialog.Controls.Add(box);
-        dialog.Controls.Add(ok);
-        dialog.Controls.Add(cancel);
-        dialog.AcceptButton = ok;
-        dialog.CancelButton = cancel;
-        return dialog.ShowDialog(this) == DialogResult.OK
-            ? box.Text.Trim()
-            : null;
     }
 
     private void ShowMeasureTool()
