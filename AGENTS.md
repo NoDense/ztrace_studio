@@ -105,7 +105,7 @@
 - 每字段 Display Mode 的 Compact/Merge 真语义（当前单 actor 字段 Compact=Gantt，Merged 禁用）；官方按字段保存的 DisplaySize/DisplayMode/标记开关未实现（当前为全局设置并已持久化）。
 - 次级（跨实例）标签槽：`LabelSlotSecondary=40` 已声明未使用；无灰色文字/灰框/4+40 px 标签链（当前模型没有跨实例标签）。
 - 时间轴滚动条（垂直 VScrollBar / 横向底部时间条）；playhead 当前时间光标与可见窗口起止标签已实现。
-- 缩放/导航剩余：左键拖拽区间选择（官方左键为时间选择，当前仍用于平移）、350 ms 缩放动画、用户预设持久化、官方自定义横向时间滚动条。
+- 缩放/导航剩余：350 ms 缩放动画、用户预设持久化、官方自定义横向时间滚动条。
 - Interval channels/sets、state-machine 字段、Add Interval、区间高亮、Compress State Machines。
 - Field setup：Add Field/Setup Fields、Actor Names/Metrics/Async Event/External Data 字段、字段增删排序、字段头按钮。
 - 分析叠加：Data Event Markers、Instance Lines、Activated By。
