@@ -1370,7 +1370,8 @@ public sealed class MainForm : Form
         _cpuDoc.ResetAllViewsRequested += (_, _) => ResetAllViewPorts();
         _traceDoc.Viewer.SelectionChanged += (_, e) =>
         {
-            _selection.UpdateSelection(e, _trace);
+            _selection.UpdateSelections(
+                _traceDoc.Viewer.Selections, _trace);
             _actorInfo.UpdateSelection(e, _trace);
             _performedEvents.UpdateSelection(e, _trace);
             if (e == null)
@@ -2571,7 +2572,7 @@ public sealed class MainForm : Form
         _overviewForm?.RefreshTimeFormat();
         _eventLog.RefreshView();
         TraceSelectionEventArgs selection = _traceDoc.Viewer.Selection;
-        _selection.UpdateSelection(selection, _trace);
+        _selection.UpdateSelections(_traceDoc.Viewer.Selections, _trace);
         _actorInfo.UpdateSelection(selection, _trace);
         if (_finder != null && !_finder.IsDisposed)
         {

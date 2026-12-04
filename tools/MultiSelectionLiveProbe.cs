@@ -174,11 +174,18 @@ internal static class MultiSelectionLiveProbe
                     " head=" + (viewer.Selection?.Label?.SourceId));
                 var selectionPanel = (SelectionDetailsPanel)Field(form,
                     "_selection");
-                Check("details track head selection",
-                    viewer.Selection?.Actor != null &&
-                    selectionPanel.Text.Contains(
-                        viewer.Selection.Actor.Name),
-                    "title=" + selectionPanel.Text);
+                var tree = (TreeView)Field(selectionPanel, "_tree");
+                Check("details show multi roots",
+                    selectionPanel.Text ==
+                        "Selection Details - 2 objects" &&
+                    tree.Nodes.Count == 2 &&
+                    tree.Nodes[0].Tag is TraceEventLabel headLabel &&
+                    headLabel.SourceId == secondId,
+                    "title=" + selectionPanel.Text + " roots=" +
+                    tree.Nodes.Count + " head=" +
+                    ((tree.Nodes.Count > 0
+                        ? tree.Nodes[0].Tag as TraceEventLabel : null)
+                        ?.SourceId.ToString() ?? "-"));
             }
         }
         catch (Exception ex)

@@ -1287,6 +1287,7 @@ public sealed class SelectionDetailsPanel : DockContent
     private TraceInstance _instance;
     private (double Start, double End)? _timeSelection;
     private TraceSelectionEventArgs _lastSelection;
+    private List<TraceSelectionEventArgs> _multiSelections = new();
 
     /// <summary>Previous/Next instance navigation request.</summary>
     public event EventHandler<TraceInstance> InstanceRequested;
@@ -1366,13 +1367,29 @@ public sealed class SelectionDetailsPanel : DockContent
 
     public void UpdateSelection(TraceSelectionEventArgs selection, DemoTrace trace)
     {
+        UpdateSelections(selection == null
+            ? Array.Empty<TraceSelectionEventArgs>()
+            : new[] { selection }, trace);
+    }
+
+    /// <summary>
+    /// Shows every selected object in multi-select order (official allows
+    /// multiple roots in Selection Details); the head is expanded, the rest
+    /// stay collapsed.
+    /// </summary>
+    public void UpdateSelections(
+        IReadOnlyList<TraceSelectionEventArgs> selections, DemoTrace trace)
+    {
         bool traceChanged = !ReferenceEquals(_trace, trace);
         _trace = trace;
         if (traceChanged)
         {
             _timeSelection = null;
         }
-        _lastSelection = selection;
+        _multiSelections = selections == null
+            ? new List<TraceSelectionEventArgs>()
+            : selections.Where(s => s != null).ToList();
+        _lastSelection = _multiSelections.FirstOrDefault();
         Rebuild();
     }
 
@@ -1389,6 +1406,7 @@ public sealed class SelectionDetailsPanel : DockContent
         if (traceChanged)
         {
             _lastSelection = null;
+            _multiSelections.Clear();
         }
         _timeSelection = interval;
         Rebuild();
@@ -1413,6 +1431,17 @@ public sealed class SelectionDetailsPanel : DockContent
             {
                 AddTimeSelectionNodes(_timeSelection.Value.Start,
                     _timeSelection.Value.End);
+            }
+
+            if (_multiSelections.Count > 1)
+            {
+                int shown = BuildMultiSelectionTree();
+                Text = shown > 0
+                    ? $"Selection Details - {shown} objects"
+                    : (hasInterval ? "Selection Details - Selected Interval"
+                                   : "Selection Details");
+                TabText = Text;
+                return;
             }
 
             if (_lastSelection?.Bookmark != null)
@@ -1500,6 +1529,87 @@ public sealed class SelectionDetailsPanel : DockContent
         timeNode.Tag = bookmark.Time;
         root.Nodes.Add("Comment: " + bookmark.Comment);
         root.ExpandAll();
+    }
+
+    /// <summary>
+    /// Multi-selection roots. Each selected object gets a compact summary
+    /// (event details or instance metrics); the head root is expanded.
+    /// </summary>
+    private int BuildMultiSelectionTree()
+    {
+        int shown = 0;
+        foreach (TraceSelectionEventArgs selection in _multiSelections)
+        {
+            if (selection == null) continue;
+            TreeNode root = null;
+            if (selection.Bookmark != null)
+            {
+                TraceBookmark bookmark = selection.Bookmark;
+                root = _tree.Nodes.Add("Bookmark: " + bookmark.Name);
+                root.Tag = bookmark;
+                var time = root.Nodes.Add(
+                    "Time: " + TraceFormat.Clock(bookmark.Time));
+                time.Tag = bookmark.Time;
+                root.Nodes.Add("Comment: " + bookmark.Comment);
+            }
+            else if (selection.Actor != null)
+            {
+                TraceActor actor = selection.Actor;
+                if (selection.Label != null)
+                {
+                    root = _tree.Nodes.Add(selection.Label.Text);
+                    root.Tag = selection.Label;
+                    root.Nodes.Add("Actor: " + actor.Name);
+                    var time = root.Nodes.Add(
+                        "Time: " + TraceFormat.Clock(selection.Time));
+                    time.Tag = selection.Time;
+                    root.Nodes.Add("Event type: " + selection.Label.Kind);
+                }
+                else
+                {
+                    List<TraceInstance> instances =
+                        TraceInstanceQueries.ForActor(actor);
+                    TraceInstance instance = selection.Fragment != null
+                        ? TraceInstanceQueries.FindByFragment(instances,
+                            selection.Fragment)
+                        : TraceInstanceQueries.FindByTime(instances,
+                            selection.Time);
+                    root = _tree.Nodes.Add(actor.Name +
+                        (instance == null
+                            ? ""
+                            : $" inst {instance.Index + 1}"));
+                    root.Tag = instance ?? (object)actor;
+                    root.Nodes.Add("Actor: " + actor.Name);
+                    var time = root.Nodes.Add(
+                        "Time: " + TraceFormat.Clock(selection.Time));
+                    time.Tag = selection.Time;
+                    if (instance != null)
+                    {
+                        root.Nodes.Add(
+                            $"Instance: {instance.Index + 1}/{instances.Count}");
+                        var starts = root.Nodes.Add(
+                            "Starts at: " + TraceFormat.Clock(instance.Start));
+                        starts.Tag = instance.Start;
+                        var finishes = root.Nodes.Add(
+                            "Finishes at: " + TraceFormat.Clock(instance.End) +
+                            (instance.Incomplete ? " (incomplete)" : ""));
+                        finishes.Tag = instance.End;
+                        root.Nodes.Add("Execution: " +
+                            TraceFormat.Duration(instance.Execution));
+                        root.Nodes.Add("Response: " +
+                            TraceFormat.Duration(instance.Response));
+                        root.Nodes.Add("Fragmentation: " +
+                            instance.Fragmentation);
+                    }
+                }
+            }
+            if (root == null) continue;
+            if (shown == 0) root.ExpandAll();
+            else root.Collapse();
+            shown++;
+        }
+        if (shown == 0) _tree.Nodes.Add("(Nothing Selected)");
+        return shown;
     }
 
     private void BuildEventTree(TraceSelectionEventArgs selection)
