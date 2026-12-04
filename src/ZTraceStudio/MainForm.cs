@@ -147,6 +147,8 @@ public sealed class MainForm : Form
         };
 
         var file = new ToolStripMenuItem("&File");
+        file.DropDownItems.Add(new ToolStripMenuItem("New &Window", null,
+            (_, _) => NewWindow(), Keys.Control | Keys.N));
         file.DropDownItems.Add(new ToolStripMenuItem("Open Trace...", null,
             (_, _) => OpenTraceDialog(), Keys.Control | Keys.O));
         _recentMenu = new ToolStripMenuItem("Recent Traces");
@@ -1349,6 +1351,18 @@ public sealed class MainForm : Form
         SyncDisplayMenus();
         SyncTimeMenus();
     }
+
+    private void NewWindow()
+    {
+        CreateNewWindow().Show();
+    }
+
+    /// <summary>
+    /// Opens an independent viewer window. Each window owns its trace and
+    /// document panels; the time format and persisted layout settings are
+    /// process-wide (documented simplification of multi-document support).
+    /// </summary>
+    public MainForm CreateNewWindow() => new MainForm();
 
     private void LoadTrace()
     {

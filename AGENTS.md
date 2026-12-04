@@ -36,7 +36,7 @@
 - Event Log ↔ Trace View 联动：点击日志行选中事件并按官方 5% 边距规则保持缩放居中；View 菜单新增 Sync on Click、Set View Area to Current、Get View Area from Current（官方位于 Event Log 自身菜单，属位置简化）；Sync off 时双击行激活；画布事件选中回写并滚动日志行（SourceId 关联，过滤掉的行不改动选择）；context-switch 行使用官方 “Context switch on CPU n to X” 文本与 to-actor 归属，点击选中切换入 actor 的片段；日志选择跨过滤与实时刷新保持。
 - Event Log 高级过滤：Advanced 按钮打开无模式 “Event Log Filter” 窗口——Include/Exclude 每行一条正则（IgnoreCase，匹配 actor + 事件文本）、Exclude Events Before/After Timestamp（m:ss.fff.uuu 或秒）、Sources 复选树（Context switches / User events / Service / Info / notice + actors）；头部 User Events / Service / Info Events 快捷按钮切换对应类别并与高级过滤状态双向同步（窄面板自动隐藏）；Apply 即时过滤，Clear 重置，非法正则/时间在状态栏报错并保留旧过滤；Save.../Load... 将当前 Include/Exclude/时间/来源勾选写入或读入 JSON（默认目录 `%APPDATA%\ZTraceStudio\Filters`，官方格式未知，属已记录简化），Load 立即 Apply，非法文件报错且不改当前状态；与快速文本过滤、类型下拉、共享 Filter 面板为 AND 关系，状态跨实时刷新保持。
 - Event Log 列/导出/标记：CPU 列（`LogRow.Cpu`，事件取 `TraceLogEntry.Cpu = record.Core`，context-switch 取 `ContextSwitchRow.Cpu`）、View > Event Log 子菜单 Show Timestamps / Show Actor / Show CPU / Show Start and End / Show Event Type Marker / Show Actor Marker；Trace Start/End 为合成边界行（文本 `=== Trace Start ===` / `=== Trace End ===`，默认显示，绕过快速/高级过滤，点击定位该时间）；Event Text 左侧 6×10 色条按事件类型着色（沿用画布 EventKind 近似色），Actor 列隐藏且关闭事件类型标记时改用 actor 颜色；File > Export Event Log 导出当前过滤后的可见行，CSV 对全部字段做引号转义、Text 为 TAB 分隔，并遵守列显隐。
-- 文件工作流：File > Recent Traces 保存最近 10 条（最近打开置顶、缺失文件提示并从列表移除、Clear Recent Traces）；拖放 `.psf/.psfs/.bin` 到窗口任意非文本面板打开；File > Export Trace View Image... 将当前 Trace View 客户区渲染为 PNG。
+- 文件工作流：File > New Window（Ctrl+N）打开独立 MainForm，各窗口独立 trace/文档面板（时间格式与持久化布局为进程级，已记录简化）；File > Recent Traces 保存最近 10 条（最近打开置顶、缺失文件提示并从列表移除、Clear Recent Traces）；拖放 `.psf/.psfs/.bin` 到窗口任意非文本面板打开；File > Export Trace View Image... 将当前 Trace View 客户区渲染为 PNG。
 - Tools > Export Actor Data...：官方对话框（actor 多选列表、Name filter Starts with/Contains、Select all in view / Invert selection / Clear、TAB/SPACE 列、Include Statistics Summary）；输出每 actor 的 `Task/Interrupt <name>`、Instance/Fragment count、Execution/Response/Periodicity/Separation/Fragmentation 统计，以及 `Start time / Execution time / Response time / Fragments` 实例行；时间使用当前 Time Format/Offset。
 - Statistics Report：Tools > Statistics Report... 打开无模式 HTML Report Viewer（WebBrowser）——Trace Summary（source/platform/PSF/word/start/end/duration/records/events/labels/actors/instances/switches/warnings/bookmarks/frequency/tick）、Actor Statistics（Type/Prio/Instances/Fragments/Execution total·avg·max/Response avg·max/Fragmentation/Period/Separation/CPU/Stack/Min free）、Recorder Warnings、Bookmarks；Save... 导出 UTF-8 HTML，Refresh 重新生成；时间使用当前 Time Format/Offset；官方 Report Viewer 的精确布局/PDF/打印未对齐，属内部近似。
 - Finder：工具栏 Find、顶层 Find 菜单和 Ctrl+F 打开浮动 Finder 窗口（官方 Finder 默认浮动，已按截图近似复刻 query / Start Search from Trace Start|active View / Text·Type·Description 列表 / Quick Help / Found N matches）。搜索全事件流、actor 实例和 context switch；支持 `event` / `actor` / `instance` / `time` 前缀，单时间戳与区间（`time a b`、`time a to b`、`time between a and b`，接受 m:ss.fff.uuu、ss.fff.uuu、秒及 us/ms/s/ticks 后缀，`time 1 ms` 的“数字 空格 单位”也按单时间戳处理）；TQL where 子句支持 `event`/`instance` 查询后的 `where <field> <op> <value>`（字段 time/start/end/execution/response/fragments/separation/period/index/priority/cpu/actor/text/kind；运算符 = != < <= > >=、contains、starts with、ends with、between ... and ...；and/or/括号；时间字段单位相对当前 Time Offset 解析，实例字段仅对 instance 查询有效，作用域错误在状态栏提示）；F3 / Shift+F3 / Enter 循环结果，Ctrl+G 打开官方 Goto Timestamp 小窗，结果与 Trace View / Event Log 双向联动；Quick Help 显示选中事件或实例及 actor min/avg/max 指标。结果上限 5000 条并显示 “showing first N”；view/help 搜索、Quick Finder 内嵌条/pin/detach 未实现。
@@ -95,6 +95,7 @@
 - `tools/StatisticsReportProbe.cs`：加载 demo，验证 Statistics Report HTML 内容/转义/idle CPU、Report Viewer 与 HTML 文件输出。
 - `tools/MenuAccelProbe.cs`：验证 9 个顶层菜单的 `&` 加速键文本与 Alt 字母唯一性。
 - `tools/UserEventPrintfProbe.cs`：验证 User-event printf 的格式标志/宽度/精度/长度/字符串/浮点/未知格式与 `PsfEventFormatter` 端到端。
+- `tools/NewWindowProbe.cs`：验证 `CreateNewWindow` 返回独立 MainForm 与 File > New Window 的 Ctrl+N 绑定。
 - `tools/TimeFormatProbe.cs`：验证 Human Readable/Native Ticks、三种内置 offset、自定义 zero、时间解析 roundtrip，并通过 MainForm 调用 SetTimeFormat/SetTimeOffset 导出 tick 轴 PNG。
 - `tools/CpuLoadProbe.cs`：加载 demo，导出 Histogram/Polygon/Polygon (Per Channel)/手动 Y 轴截图，并模拟空白拖拽验证 Trace View 时间区间与单击清除。
 - `tools/ActorGraphProbe.cs`：加载 demo，导出 Execution/Response/Fragmentation/Separation/Period 图，验证点选实例、图例开关、Zoom/Fit、MainForm 标题/显示/范围同步。
@@ -157,7 +158,7 @@
 - Event Log 列/源分类剩余：官方 User/Service/Info/Raw/Log 分类与 Raw events；导出目前是 File 菜单（官方为 Events 菜单）、CSV/TAB 文本无官方格式对齐。高级过滤剩余：quick filter 的 Apply 语义、Sources 的 user-event channel 层级、每视图/同步组过滤状态。
 - Filter 对象层级（Tasks/ISRs/Queues/Mutexes/Heaps…）、搜索、Enable All、保存/加载、按视图生效。
 - Layout 高级项：随安装命名布局、官方 .layout ZIP。
-- 多 trace 文档 / New Window / 并排比较（当前单文档，打开新文件替换）。
+- 多 trace 文档/并排比较（New Window 已实现；单窗口内打开新文件仍替换；时间格式/布局设置进程级共享）。
 - 图例布局对话框。
 
 **数据层**
@@ -219,6 +220,7 @@
 - Statistics Report：`tools/StatisticsReportProbe.exe` 10 项全过——demo HTML 含 196,812 records、Zephyr-v3.0.0、Philosopher 0/idle 00、Warnings None、2 bookmarks、HTML 转义（`&lt;mark&gt;`/`&amp;`）、idle CPU `88.04 %`；Report Viewer `CurrentHtml` 6,772 字符、标题 `Statistics Report - demo_zephyr.psf`；Chrome 1200×1000 截图确认 Summary/Actor 表（输出 `D:\CrawlerLab\output\statistics-report.html/.png`，未纳入仓库）。
 - 菜单加速键：`tools/MenuAccelProbe.exe` 10 项全过——`&File` / `&View` / `F&ind` / `&Bookmarks` / `&Layout` / `Vie&ws` / `&Trace` / `T&ools` / `&Help` 全部匹配，Alt 字母 F,V,I,B,L,W,T,O,H 唯一。
 - User-event printf：`tools/UserEventPrintfProbe.exe` 23 项全过——`%d`/`%-6d`/`%08X`/`%+d`/`% d`/`%.3d`/`%#x`/`%c`/`%p`/`%ld`/`%lld`/`%f`/`%8.2f`/`%05d`/`%s`（对象表与回退）/`%%`/未知 `%q`/缺参/`%u`/`%o`；端到端 1/2 参数记录输出 `[MyChannel] value 42`、`[MyChannel] f=1.000000 d=7`。
+- New Window：`tools/NewWindowProbe.exe` 2 项全过——`CreateNewWindow` 返回独立 MainForm；File > New Window 绑定 Ctrl+N。
 - Event Log 列/导出：`include thread` 855 行导出 CSV 共 856 行（含 header），首行 `"Timestamp","Actor","CPU","Event Text"`；过滤时首条数据为 `=== Trace Start ===`（边界行不参与过滤，时间 `0:00.000.000`），`thread "main"` 引号正确转义；隐藏 Timestamp/Actor 后 TEXT 首行为 `CPU<TAB>Event Text`；CPU 列已截图验证。
 - 时间格式：TimeFormatProbe 验证 demo（start `0.501373291`、tick `30.517578 us`）Human Readable 起点 `0:00.000.000`、+1 ms `0:00.001.000`；Native Ticks 起点 `0`、end `457386`；Relative Last Event 最后事件 `1`、首事件 `-457385`；Absolute 起点 `16429`；自定义 zero 后 `-0:01.000.000`/`0:00.000.000`；解析 "0:00.000.000"/"0"/"1,000" 均回到绝对秒。MainForm 的 SetTimeFormat/SetTimeOffset 调用后无异常，Trace View 导出显示整数 tick 轴标签；默认相对时间截图已验证。
 - CPU Load 高级项：CpuLoadProbe 导出 900×420 的 Histogram、Polygon、Polygon (Per Channel)、手动 Y=50% 截图（Per Channel 自动轴 8.02%）；模拟在空白处拖拽 120 px 得到 Trace View 区间 `14.409686..14.425991`，单击空白后区间清除；Configure Y-Axis 窗体 Auto=false/75% 读回正确。
