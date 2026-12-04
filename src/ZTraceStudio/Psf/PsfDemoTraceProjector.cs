@@ -529,7 +529,7 @@ public sealed class PsfDemoTraceProjector
                 : EventKind.Block,
             EvKind.Return => EventKind.Return,
             EvKind.Timeout => EventKind.Timeout,
-            EvKind.Error => EventKind.Return,
+            EvKind.Error => EventKind.Error,
             _ => EventKind.Notice,
         };
     }

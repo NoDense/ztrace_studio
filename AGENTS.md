@@ -122,6 +122,7 @@
 - `tools/BookmarkProbe.cs`：验证 bookmark 文件 roundtrip/非法文件拒绝、画布旗标命中与点击选择、Selection Details 树、右键 Remove、Organizer 跳转、Export/Import（钳位、去重、错误不改状态）与竖/横向命中截图。
 - `tools/TraceViewMenuProbe.cs`：验证画布右键 View 子菜单（Display Size/Display Mode/各显示开关/Hide Empty/禁用项）、Show Bookmarks 隐藏旗标与命中，以及点击后的属性/事件与截图。
 - `tools/LabelAnimationProbe.cs`：验证事件标签首次立即布局、视图变化启动 750 ms 动画/计时器、完成后停止、位置移动、方向切换清空动画与截图。
+- `tools/ErrorEventProbe.cs`：用合成 trace 验证 Error 事件归 Service、标签命中和 IndianRed 填充像素、截图。
 - `tools/UserEventLogProbe.cs`：用合成 trace 验证 User Events (custom) 的事件筛选、Timestamp/Actor/Tab 格式、Export/Export All、文本/Regex/大小写过滤、行点击/滚动/滚轮、双向选择同步、Views 浮动窗口、settings 持久化与截图。
 - `tools/ObjectListProbe.cs`：加载 demo，验证对象表计数/类型推断（9 Thread + 1 ISR + 6 Mutex）/名称、Object List 五列与 main 行、Views 浮动窗口和截图。
 - `tools/FinderTqlProbe.cs`：加载 demo，回归 Finder TQL where（实例/事件字段、时间单位、between、括号、作用域错误、`time 1 ms` offset）。
@@ -203,7 +204,7 @@
 - 顶层菜单 Alt 加速键已实现（`&File` / `&View` / `&Events` / `F&ind` / `&Bookmarks` / `&Layout` / `Vie&ws` / `&Trace` / `T&ools` / `Wi&ndow` / `&Help`，字母 F/V/E/I/B/L/W/T/O/N/H 唯一）；菜单项加速键仍未实现。方向键已实现：竖向 Up/Down 选上/下一可见事件、Left/Right 缩放；横向按官方 90° 旋转映射（Left/Right 选事件、Up/Down 缩放）。
 - Measure Ready Time（需 ready/activation 数据；250 ms 防抖已实现）。
 - Hide Inactive 精确判定：官方 `jn.b` 的时间比较在反编译中不完全明确（完全包含 vs 相交），当前按实例区间相交；Auto 溢出阈值为近似（竖向宽度 / 横向高度）。
-- 事件类别/颜色完整性：Error/Async/Raw 目前并入 Return/Notice；blocked sleep 未用官方样式。
+- 事件类别/颜色完整性：Service Call Error 已独立为官方 IndianRed 填充/边框与 Event Log 标记；Async/Raw 仍无独立模型（Raw 事件当前不产生）；blocked sleep 未用官方样式。
 - Wall Clock 时间格式（Event Index/Trace Time/Native Ticks 与 TraceStart/TraceEnd/Absolute/Custom Offset 已实现；Wall Clock 缺 wall-clock anchor）。
 - View presets 的官方每 trace 作用域与布局绑定（当前为全局 JSON 简化）。
 - 官方会话文件格式的 trace metadata 编辑（当前 Session Description 为 JSON 简化）。
@@ -231,6 +232,7 @@
 - Stack Usage 统计表：`tools/StackStatsProbe.exe` 5 项全过——8 个采样 actor；idle 00 Stack 320 / Free 212 / Used 108、TzCtrl 256/72/184、Philosopher 0–5 768/392/376；960×520 截图确认表头与数值列对齐（输出 `D:\CrawlerLab\output\stack-usage-stats.png`，未纳入仓库）。
 - Stack Usage 命中：`tools/StackHitProbe.exe` 3 项全过——idle 00 采样点 `(245,401)`、选中后 `viewer.Selection=idle 00 / 4.795837`、图外点不命中；tooltip 文本为 actor/时间/unused。
 - Instance Lines：`tools/InstanceLinesProbe.exe` 4 项全过——属性开关、`ViewOptionsChanged` 2 次、2.0–2.6 s 截图确认每个 actor 实例起点虚线（输出 `D:\CrawlerLab\output\instance-lines.png`，未纳入仓库）。
+- Error 事件：`tools/ErrorEventProbe.exe` 4 项全过——`CategoryOf(Error)=Service`；合成标签命中 `(144,320,58.67×15.25)`；标签内部 397 个像素为 IndianRed `(205,92,92)` 且无 PaleGreen；截图 `D:\CrawlerLab\output\error-event.png`（未纳入仓库）。
 - 标签动画：`tools/LabelAnimationProbe.exe` 6 项全过——首次布局 `anim=0/last=21` 且计时器停止；视图变化后 `anim=2`、计时器启动；850 ms 后 `anim=0`、计时器停止；标签位置从 `4.887687` 移到 `4.915833`；再次启动动画后切到横向，`anim=0/last=0`；截图 `D:\CrawlerLab\output\label-animation.png`（未纳入仓库）。
 - Trace View 右键 View 子菜单：`tools/TraceViewMenuProbe.exe` 20 项全过——View 子菜单存在，Display Size 4 项（Medium 勾选）、Display Mode 3 项（Gantt 勾选、Merged 禁用）、Show Actor Names/Show Dynamic Legend/Show Events/Show Bookmarks/Show Event Hotspots 默认勾选、Small Fragment Markers/Instance Lines 默认未勾选、Hide Empty 3 项（Never 勾选）、Vertical Looping/Add Field/Setup Fields/Write Fields 禁用；标签命中点 `(460,187)` 为 `k_thread_sched_resume(Philosopher 0)`，关闭 Show Events 后命中为 null；Show Actor Names 关闭/恢复属性与勾选同步；Show Bookmarks 关闭后属性/勾选同步且旗标像素从绿色 `(44,119,48)` 变为黑色 `(0,0,0)`；点击 Display Size=Large、Display Mode=Compact、Hotspots=false、Instance Lines=true、Hide Inactive=Always，ViewOptionsChanged 共 11 次；截图输出 `D:\CrawlerLab\output\trace-view-menu.png`（未纳入仓库）。
 - Object List：`tools/ObjectListProbe.exe` 10 项全过——`DemoTrace.Objects` 16 个且与 header ObjectCount 一致；9 Thread + 1 ISR（Zephyr ISR）、6 Mutex `Fork 0–5`、16 个名称解析；Object List 5 列 `Type/Name/Handle/Priority/Stack`、16 行、main 行 `Thread|main|0x200005A8|0|1024`；Views 菜单可打开浮动 `Object List`（DockState=Float），MainForm 行数 16；截图 `D:\CrawlerLab\output\object-list.png`（未纳入仓库）。

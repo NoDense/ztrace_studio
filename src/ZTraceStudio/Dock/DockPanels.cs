@@ -1144,6 +1144,7 @@ public sealed class EventLogPanel : DockContent
             EventKind.Timeout => Color.FromArgb(0xFF, 0xF1, 0xDC),
             EventKind.UserEvent => Color.FromArgb(0xFF, 0xFA, 0xD6),
             EventKind.Notice => Color.FromArgb(0xE7, 0xF3, 0xFF),
+            EventKind.Error => Color.FromArgb(0xFB, 0xE9, 0xE9),
             _ => (Color?)null,
         };
         if (back.HasValue) e.CellStyle.BackColor = back.Value;
@@ -1193,6 +1194,7 @@ public sealed class EventLogPanel : DockContent
                 EventKind.UserEvent => Color.FromArgb(0xFF, 0xD5, 0x00),
                 EventKind.Notice => Color.FromArgb(0x64, 0xB5, 0xF6),
                 EventKind.Delay => Color.FromArgb(0xBA, 0x68, 0xC8),
+                EventKind.Error => Color.FromArgb(0xCD, 0x5C, 0x5C),
                 _ => Color.FromArgb(0x90, 0xA4, 0xAE),
             };
         }

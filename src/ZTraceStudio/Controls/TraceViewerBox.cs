@@ -49,6 +49,7 @@ public sealed class TraceViewerBox : Control
     private static readonly Color TimeoutFill = Color.FromArgb(0xFF, 0xA5, 0x00); // Orange
     private static readonly Color UserFill = Color.FromArgb(0xFF, 0xFF, 0x00);    // Yellow
     private static readonly Color NoticeFill = Color.FromArgb(0xB4, 0xD2, 0xFF);  // notice
+    private static readonly Color ErrorFill = Color.FromArgb(0xCD, 0x5C, 0x5C);   // IndianRed
     private static readonly Color DelayFill = Color.White;
     private static readonly Color ReturnBorder = Color.FromArgb(0x22, 0x8B, 0x22);
     private static readonly Color BlockBorder = Color.Red;
@@ -2030,6 +2031,7 @@ public sealed class TraceViewerBox : Control
             EventKind.Block => Color.Red,
             EventKind.Return => ReturnBorder,
             EventKind.Timeout => Color.Orange,
+            EventKind.Error => ErrorFill,
             _ => Color.Gray,
         };
         var pen = new Pen(color, 1f);
@@ -2055,6 +2057,7 @@ public sealed class TraceViewerBox : Control
             EventKind.Timeout => TimeoutFill,
             EventKind.UserEvent => UserFill,
             EventKind.Notice => NoticeFill,
+            EventKind.Error => ErrorFill,
             _ => CallFill,
         };
         Color border = focused ? Color.Blue : ev.Kind switch
@@ -2062,6 +2065,7 @@ public sealed class TraceViewerBox : Control
             EventKind.Block => BlockBorder,
             EventKind.Return => ReturnBorder,
             EventKind.Timeout => TimeoutBorder,
+            EventKind.Error => ErrorFill,
             _ => Color.Gray,
         };
 

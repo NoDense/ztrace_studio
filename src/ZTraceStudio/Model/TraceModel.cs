@@ -13,6 +13,7 @@ public enum EventKind
     UserEvent,
     Notice,
     Delay,
+    Error,
 }
 
 public sealed class TraceActor
