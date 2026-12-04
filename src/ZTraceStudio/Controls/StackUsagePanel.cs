@@ -23,9 +23,19 @@ public sealed class StackUsagePanel : Control
 
     private readonly Font _font = new("Segoe UI", 8.5f);
     private readonly Font _fontTiny = new("Segoe UI", 7.5f);
+    private readonly ToolTip _toolTip = new()
+    {
+        AutomaticDelay = 300,
+        ReshowDelay = 100,
+    };
     private DemoTrace _trace;
     private TraceViewerBox _viewer;
     private bool _syncToView = true;
+    private Rectangle _plot;
+    private double _plotStart;
+    private double _plotEnd;
+    private int _plotMax;
+    private string _toolTipText = "";
 
     public StackUsagePanel()
     {
@@ -94,6 +104,7 @@ public sealed class StackUsagePanel : Control
 
         if (_trace == null)
         {
+            _plot = Rectangle.Empty;
             g.DrawString("No trace loaded.", _font, muted, 16f, 16f);
             return;
         }
@@ -103,6 +114,7 @@ public sealed class StackUsagePanel : Control
             .ToList();
         if (actors.Count == 0)
         {
+            _plot = Rectangle.Empty;
             g.DrawString("No stack usage data in this trace.",
                 _font, muted, 16f, 16f);
             return;
@@ -148,6 +160,10 @@ public sealed class StackUsagePanel : Control
         int right = Math.Max(left + 100, ClientSize.Width - legendWidth);
         int plotBottom = Math.Max(top + 80, ClientSize.Height - bottom);
         var plot = new Rectangle(left, top, right - left, plotBottom - top);
+        _plot = plot;
+        _plotStart = start;
+        _plotEnd = end;
+        _plotMax = yMax;
 
         g.DrawString("Unused Stack", _fontTiny, muted,
             (float)left, 6f);
@@ -323,6 +339,124 @@ public sealed class StackUsagePanel : Control
     {
         SizeF size = g.MeasureString(text, font);
         g.DrawString(text, font, brush, right - size.Width, y);
+    }
+
+    /// <summary>Hit-test a sample and select the actor in the Trace View.</summary>
+    public bool SelectAt(Point point)
+    {
+        if (!TryFindNearest(point, out TraceActor actor,
+                out TraceStackSample sample))
+        {
+            return false;
+        }
+        _viewer?.SelectActorAt(actor, sample.Time);
+        return true;
+    }
+
+    private bool TryFindNearest(Point point, out TraceActor actor,
+        out TraceStackSample sample)
+    {
+        actor = null;
+        sample = null;
+        if (_trace == null || _plotMax <= 0 || _plot.Width <= 0 ||
+            _plot.Height <= 0 || !_plot.Contains(point))
+        {
+            return false;
+        }
+        double time = _plotStart +
+                      (point.X - _plot.Left) / (double)_plot.Width *
+                      (_plotEnd - _plotStart);
+        double bestDistance = double.MaxValue;
+        foreach (TraceActor candidate in _trace.Actors)
+        {
+            if (candidate.StackSamples.Count == 0) continue;
+            TraceStackSample nearest = null;
+            double timeDistance = double.MaxValue;
+            foreach (TraceStackSample candidateSample in
+                     candidate.StackSamples)
+            {
+                double distance = Math.Abs(candidateSample.Time - time);
+                if (distance < timeDistance)
+                {
+                    timeDistance = distance;
+                    nearest = candidateSample;
+                }
+            }
+            if (nearest == null) continue;
+            float x = MapX(nearest.Time, _plotStart, _plotEnd,
+                _plot.Left, _plot.Right);
+            float y = MapY(nearest.Unused, _plot.Top, _plot.Bottom,
+                _plotMax);
+            double dx = point.X - x;
+            double dy = point.Y - y;
+            double distanceSquared = dx * dx + dy * dy;
+            if (distanceSquared < bestDistance)
+            {
+                bestDistance = distanceSquared;
+                actor = candidate;
+                sample = nearest;
+            }
+        }
+        if (actor == null || bestDistance > 14 * 14)
+        {
+            actor = null;
+            sample = null;
+            return false;
+        }
+        return true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (TryFindNearest(e.Location, out TraceActor actor,
+                out TraceStackSample sample))
+        {
+            string text = actor.Name + "\r\n" +
+                          TraceFormat.Clock(sample.Time) + "\r\n" +
+                          "Unused stack: " + sample.Unused;
+            if (text != _toolTipText)
+            {
+                _toolTipText = text;
+                _toolTip.SetToolTip(this, text);
+            }
+            Cursor = Cursors.Hand;
+        }
+        else
+        {
+            if (_toolTipText.Length > 0)
+            {
+                _toolTipText = "";
+                _toolTip.SetToolTip(this, "");
+            }
+            Cursor = Cursors.Default;
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_toolTipText.Length > 0)
+        {
+            _toolTipText = "";
+            _toolTip.SetToolTip(this, "");
+        }
+        Cursor = Cursors.Default;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left)
+        {
+            SelectAt(e.Location);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _toolTip.Dispose();
+        base.Dispose(disposing);
     }
 
     private static float MapX(double time, double start, double end,
