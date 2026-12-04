@@ -175,6 +175,11 @@ public sealed class EventLogPanel : DockContent
     private bool _showStartEnd = true;
     private bool _showEventTypeMarker = true;
     private bool _showActorMarker = true;
+    private readonly CheckBox _userEventsButton = new();
+    private readonly CheckBox _serviceButton = new();
+    private readonly CheckBox _infoButton = new();
+    private readonly ToolTip _categoryTip = new();
+    private bool _syncingCategoryButtons;
 
     public event EventHandler<TraceEventLabel> EventActivated;
 
@@ -240,7 +245,23 @@ public sealed class EventLogPanel : DockContent
         };
         advanced.Click += (_, _) => ShowAdvancedFilter();
 
+        ConfigureCategoryButton(_userEventsButton, "User Events", 90,
+            "Show or hide user events");
+        ConfigureCategoryButton(_serviceButton, "Service", 182,
+            "Show or hide service calls");
+        ConfigureCategoryButton(_infoButton, "Info Events", 274,
+            "Show or hide info/notice events");
+        _userEventsButton.CheckedChanged += (_, _) =>
+            ToggleCategory("User events", _userEventsButton.Checked);
+        _serviceButton.CheckedChanged += (_, _) =>
+            ToggleCategory("Service", _serviceButton.Checked);
+        _infoButton.CheckedChanged += (_, _) =>
+            ToggleCategory("Info / notice", _infoButton.Checked);
+
         header.Controls.Add(title);
+        header.Controls.Add(_userEventsButton);
+        header.Controls.Add(_serviceButton);
+        header.Controls.Add(_infoButton);
         header.Controls.Add(_filter);
         header.Controls.Add(_kind);
         header.Controls.Add(advanced);
@@ -252,6 +273,13 @@ public sealed class EventLogPanel : DockContent
                 advanced.Left - 10 - _kind.Width);
             _filter.Left = Math.Max(120,
                 _kind.Left - 10 - _filter.Width);
+            // The official quick category buttons sit between the title and
+            // the right-hand search controls; hide them when the dock is too
+            // narrow to avoid overlapping the filter box.
+            bool showCategories = _filter.Left >= 370;
+            _userEventsButton.Visible = showCategories;
+            _serviceButton.Visible = showCategories;
+            _infoButton.Visible = showCategories;
         };
 
         _grid.Dock = DockStyle.Fill;
@@ -481,7 +509,65 @@ public sealed class EventLogPanel : DockContent
         _excludeBefore = before;
         _excludeAfter = after;
         ApplyFilter();
+        SyncCategoryButtons();
         return true;
+    }
+
+    /// <summary>
+    /// Toggles one of the official header categories (User events / Service /
+    /// Info / notice) while keeping the rest of the advanced filter intact.
+    /// </summary>
+    public bool SetCategoryVisible(string category, bool visible)
+    {
+        EventLogFilterState state = _advancedState.Clone();
+        bool changed = visible
+            ? state.HiddenCategories.Remove(category)
+            : state.HiddenCategories.Add(category);
+        if (!changed)
+        {
+            SyncCategoryButtons();
+            return true;
+        }
+        return ApplyAdvancedFilter(state, out _);
+    }
+
+    private void ToggleCategory(string category, bool visible)
+    {
+        if (_syncingCategoryButtons) return;
+        SetCategoryVisible(category, visible);
+    }
+
+    private void SyncCategoryButtons()
+    {
+        _syncingCategoryButtons = true;
+        try
+        {
+            _userEventsButton.Checked =
+                !_advancedState.HiddenCategories.Contains("User events");
+            _serviceButton.Checked =
+                !_advancedState.HiddenCategories.Contains("Service");
+            _infoButton.Checked =
+                !_advancedState.HiddenCategories.Contains("Info / notice");
+        }
+        finally
+        {
+            _syncingCategoryButtons = false;
+        }
+    }
+
+    private void ConfigureCategoryButton(CheckBox button, string text,
+        int x, string tooltip)
+    {
+        button.Text = text;
+        button.Appearance = Appearance.Button;
+        button.AutoSize = false;
+        button.Size = new Size(88, 24);
+        button.Location = new Point(x, 3);
+        button.TextAlign = ContentAlignment.MiddleCenter;
+        button.Checked = true;
+        button.FlatStyle = FlatStyle.System;
+        button.Visible = false;
+        _categoryTip.SetToolTip(button, tooltip);
     }
 
     private void ShowAdvancedFilter()

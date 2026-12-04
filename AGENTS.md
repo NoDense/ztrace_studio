@@ -34,7 +34,7 @@
 - Actors 菜单显隐；隐藏 actor 完全移除泳道，时间带背景保留，不出现收窄列。
 - Filter 面板按官方 4.12 事件类别接线（User / Scheduling / Notice / Service；Raw 事件当前模型不产生，故不显示）：Actor 与 Event Types 勾选实时作用于 Trace View 标签和 Event Log；Context switch 行归 Scheduling，Call/Block/Return/Timeout/Delay 归 Service；隐藏 actor 与类别状态在实时刷新后保持，Event Log 过滤后保持滚动位置。
 - Event Log ↔ Trace View 联动：点击日志行选中事件并按官方 5% 边距规则保持缩放居中；View 菜单新增 Sync on Click、Set View Area to Current、Get View Area from Current（官方位于 Event Log 自身菜单，属位置简化）；Sync off 时双击行激活；画布事件选中回写并滚动日志行（SourceId 关联，过滤掉的行不改动选择）；context-switch 行使用官方 “Context switch on CPU n to X” 文本与 to-actor 归属，点击选中切换入 actor 的片段；日志选择跨过滤与实时刷新保持。
-- Event Log 高级过滤：Advanced 按钮打开无模式 “Event Log Filter” 窗口——Include/Exclude 每行一条正则（IgnoreCase，匹配 actor + 事件文本）、Exclude Events Before/After Timestamp（m:ss.fff.uuu 或秒）、Sources 复选树（Context switches / User events / Service / Info / notice + actors）；Apply 即时过滤，Clear 重置，非法正则/时间在状态栏报错并保留旧过滤；Save.../Load... 将当前 Include/Exclude/时间/来源勾选写入或读入 JSON（默认目录 `%APPDATA%\ZTraceStudio\Filters`，官方格式未知，属已记录简化），Load 立即 Apply，非法文件报错且不改当前状态；与快速文本过滤、类型下拉、共享 Filter 面板为 AND 关系，状态跨实时刷新保持。
+- Event Log 高级过滤：Advanced 按钮打开无模式 “Event Log Filter” 窗口——Include/Exclude 每行一条正则（IgnoreCase，匹配 actor + 事件文本）、Exclude Events Before/After Timestamp（m:ss.fff.uuu 或秒）、Sources 复选树（Context switches / User events / Service / Info / notice + actors）；头部 User Events / Service / Info Events 快捷按钮切换对应类别并与高级过滤状态双向同步（窄面板自动隐藏）；Apply 即时过滤，Clear 重置，非法正则/时间在状态栏报错并保留旧过滤；Save.../Load... 将当前 Include/Exclude/时间/来源勾选写入或读入 JSON（默认目录 `%APPDATA%\ZTraceStudio\Filters`，官方格式未知，属已记录简化），Load 立即 Apply，非法文件报错且不改当前状态；与快速文本过滤、类型下拉、共享 Filter 面板为 AND 关系，状态跨实时刷新保持。
 - Event Log 列/导出/标记：CPU 列（`LogRow.Cpu`，事件取 `TraceLogEntry.Cpu = record.Core`，context-switch 取 `ContextSwitchRow.Cpu`）、View > Event Log 子菜单 Show Timestamps / Show Actor / Show CPU / Show Start and End / Show Event Type Marker / Show Actor Marker；Trace Start/End 为合成边界行（文本 `=== Trace Start ===` / `=== Trace End ===`，默认显示，绕过快速/高级过滤，点击定位该时间）；Event Text 左侧 6×10 色条按事件类型着色（沿用画布 EventKind 近似色），Actor 列隐藏且关闭事件类型标记时改用 actor 颜色；File > Export Event Log 导出当前过滤后的可见行，CSV 对全部字段做引号转义、Text 为 TAB 分隔，并遵守列显隐。
 - 文件工作流：File > Recent Traces 保存最近 10 条（最近打开置顶、缺失文件提示并从列表移除、Clear Recent Traces）；拖放 `.psf/.psfs/.bin` 到窗口任意非文本面板打开；File > Export Trace View Image... 将当前 Trace View 客户区渲染为 PNG。
 - Tools > Export Actor Data...：官方对话框（actor 多选列表、Name filter Starts with/Contains、Select all in view / Invert selection / Clear、TAB/SPACE 列、Include Statistics Summary）；输出每 actor 的 `Task/Interrupt <name>`、Instance/Fragment count、Execution/Response/Periodicity/Separation/Fragmentation 统计，以及 `Start time / Execution time / Response time / Fragments` 实例行；时间使用当前 Time Format/Offset。
@@ -85,6 +85,7 @@
 - `tools/WorkspaceProbe.cs`：in-process 检查显示设置/Event Log 列恢复、Recent Traces 菜单、Trace View PNG 导出、布局加载/Reset/Manage Layouts（会读写 `%APPDATA%\ZTraceStudio` 的 settings/autosave，运行前先备份）。
 - `tools/EventLogProbe.cs`：加载 demo PSF，验证 Event Log 基线/过滤计数、Start/End 边界行、Show Start and End 开关、CSV 导出首末行。
 - `tools/EventLogFilterIoProbe.cs`：验证 Event Log 高级过滤的 JSON 保存/加载 roundtrip（Include/Exclude/时间/来源勾选）、立即 Apply 和非法文件拒绝。
+- `tools/EventLogCategoryProbe.cs`：验证头部 User Events / Service / Info Events 快捷按钮的计数、状态同步和按钮回写。
 - `tools/TimeFormatProbe.cs`：验证 Human Readable/Native Ticks、三种内置 offset、自定义 zero、时间解析 roundtrip，并通过 MainForm 调用 SetTimeFormat/SetTimeOffset 导出 tick 轴 PNG。
 - `tools/CpuLoadProbe.cs`：加载 demo，导出 Histogram/Polygon/Polygon (Per Channel)/手动 Y 轴截图，并模拟空白拖拽验证 Trace View 时间区间与单击清除。
 - `tools/ActorGraphProbe.cs`：加载 demo，导出 Execution/Response/Fragmentation/Separation/Period 图，验证点选实例、图例开关、Zoom/Fit、MainForm 标题/显示/范围同步。
@@ -144,7 +145,7 @@
 - Statistics 报告与 Report Viewer。
 - User Event Log + User Event Signal Plot（当前用户事件只是日志文本）。
 - Application Warnings（缺少数据源）；Trace Warnings 目前只包含 counter gap。
-- Event Log 列/源分类剩余：官方 User/Service/Info/Raw/Log 分类与 Raw events；导出目前是 File 菜单（官方为 Events 菜单）、CSV/TAB 文本无官方格式对齐。高级过滤剩余：官方头部 User Events / Service / Info Events 快捷按钮、quick filter 的 Apply 语义、Sources 的 user-event channel 层级、每视图/同步组过滤状态。
+- Event Log 列/源分类剩余：官方 User/Service/Info/Raw/Log 分类与 Raw events；导出目前是 File 菜单（官方为 Events 菜单）、CSV/TAB 文本无官方格式对齐。高级过滤剩余：quick filter 的 Apply 语义、Sources 的 user-event channel 层级、每视图/同步组过滤状态。
 - Filter 对象层级（Tasks/ISRs/Queues/Mutexes/Heaps…）、搜索、Enable All、保存/加载、按视图生效。
 - Layout 高级项：随安装命名布局、官方 .layout ZIP。
 - 多 trace 文档 / New Window / 并排比较（当前单文档，打开新文件替换）。
@@ -201,6 +202,7 @@
 - Zoom Preset 持久化：`tools/ZoomPresetProbe.exe` 6 项全过——settings.json 预置 “250 us”/“2.5 s” 后启动 MainForm 下拉包含两项；输入 “750 us” 并按 Enter 后加入下拉、settings 对象与重新读取的 settings.json；选择内置 “1.000” 不写入用户预设（3→3，文本格式化为 30.518 ms）。
 - Event Log 高级过滤：demo fixture 基线 197,206 行（195,556 事件 + 1,648 context + 2 Start/End）；`include thread` 855、`exclude ^main` 192,289、时间 1.0–1.5 s（相对最早事件）4,916、隐藏 idle 00 196,457、隐藏 Context switches 195,558；Start/End 行始终保留，故所有过滤结果相对旧基线 +2。非法正则/时间返回错误且保持上一次结果。窗体 Apply 实测 85 行、hiddenCategories=1、hiddenActors=1；对话框与 Event Log 头部 Advanced 按钮已截图验证。
 - Event Log 过滤器保存/加载：`tools/EventLogFilterIoProbe.exe` 6 项全过——Include `thread\\nqueue`、Exclude `^idle`、Before `0:01.000.000`、After `0:02.000.000`、HiddenCategories `User events`、HiddenActors `Philosopher 0` 保存为 242 B JSON 后，新窗加载的对话框状态与 panel 已应用状态均一致；非法 JSON 被拒绝且不改变当前状态。
+- Event Log 快捷类别：`tools/EventLogCategoryProbe.exe` 10 项全过——基线 197,206；隐藏 Service 后 2,810（Service 194,396）、恢复 197,206；隐藏 Info / notice 后 196,046（Info 1,160）、恢复；demo 无 User events（0）；按钮勾选状态与高级过滤 Apply 双向同步。
 - Event Log 列/导出：`include thread` 855 行导出 CSV 共 856 行（含 header），首行 `"Timestamp","Actor","CPU","Event Text"`；过滤时首条数据为 `=== Trace Start ===`（边界行不参与过滤，时间 `0:00.000.000`），`thread "main"` 引号正确转义；隐藏 Timestamp/Actor 后 TEXT 首行为 `CPU<TAB>Event Text`；CPU 列已截图验证。
 - 时间格式：TimeFormatProbe 验证 demo（start `0.501373291`、tick `30.517578 us`）Human Readable 起点 `0:00.000.000`、+1 ms `0:00.001.000`；Native Ticks 起点 `0`、end `457386`；Relative Last Event 最后事件 `1`、首事件 `-457385`；Absolute 起点 `16429`；自定义 zero 后 `-0:01.000.000`/`0:00.000.000`；解析 "0:00.000.000"/"0"/"1,000" 均回到绝对秒。MainForm 的 SetTimeFormat/SetTimeOffset 调用后无异常，Trace View 导出显示整数 tick 轴标签；默认相对时间截图已验证。
 - CPU Load 高级项：CpuLoadProbe 导出 900×420 的 Histogram、Polygon、Polygon (Per Channel)、手动 Y=50% 截图（Per Channel 自动轴 8.02%）；模拟在空白处拖拽 120 px 得到 Trace View 区间 `14.409686..14.425991`，单击空白后区间清除；Configure Y-Axis 窗体 Auto=false/75% 读回正确。
