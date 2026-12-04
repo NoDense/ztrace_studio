@@ -15,6 +15,14 @@ internal static class TraceViewMenuProbe
                                        BindingFlags.Instance;
     private static int _failures;
 
+    private static object Field(object target, string name)
+    {
+        FieldInfo info = target.GetType().GetField(name, Flags);
+        if (info == null) throw new MissingFieldException(
+            target.GetType().Name, name);
+        return info.GetValue(target);
+    }
+
     private static void Check(string label, bool ok, string detail)
     {
         Console.WriteLine((ok ? "PASS " : "FAIL ") + label + " :: " +
@@ -87,12 +95,51 @@ internal static class TraceViewMenuProbe
                 Item(viewMenu, "Show Dynamic Legend");
             Check("toggle states",
                 dynamicLegend != null && dynamicLegend.Checked &&
+                Item(viewMenu, "Show Events").Checked &&
                 Item(viewMenu, "Show Bookmarks").Checked &&
                 Item(viewMenu, "Show Event Hotspots").Checked &&
                 !Item(viewMenu, "Small Fragment Markers").Checked &&
                 !Item(viewMenu, "Instance Lines").Checked,
                 "dynamic=" + (dynamicLegend?.Checked) +
+                " events=" + Item(viewMenu, "Show Events")?.Checked +
                 " bookmarks=" + Item(viewMenu, "Show Bookmarks")?.Checked);
+
+            var hitTestSelection = typeof(TraceViewerBox).GetMethod(
+                "HitTestSelection", Flags);
+            var labelHits = (System.Collections.IEnumerable)Field(viewer,
+                "_labelHits");
+            RectangleF labelRect = RectangleF.Empty;
+            foreach (object hit in labelHits)
+            {
+                labelRect = (RectangleF)hit.GetType().GetField("Rect",
+                    BindingFlags.Public | BindingFlags.Instance)
+                    .GetValue(hit);
+                break;
+            }
+            var labelPoint = new Point(
+                (int)(labelRect.Left + labelRect.Width / 2),
+                (int)(labelRect.Top + labelRect.Height / 2));
+            var beforeHide = (TraceSelectionEventArgs)hitTestSelection
+                .Invoke(viewer, new object[] { labelPoint });
+            ToolStripMenuItem showEvents = Item(viewMenu, "Show Events");
+            showEvents.PerformClick();
+            viewer.Refresh();
+            Application.DoEvents();
+            var afterHide = (TraceSelectionEventArgs)hitTestSelection
+                .Invoke(viewer, new object[] { labelPoint });
+            Check("label hit before hiding",
+                beforeHide != null &&
+                beforeHide.Source == TraceSelectionSource.Event,
+                "point=" + labelPoint + " text=" +
+                (beforeHide?.Label?.Text ?? "null"));
+            Check("Show Events hides labels",
+                !viewer.ShowEvents && !showEvents.Checked &&
+                afterHide == null,
+                "value=" + viewer.ShowEvents + " hit=" +
+                (afterHide == null ? "null" : afterHide.Source.ToString()));
+            showEvents.PerformClick();
+            viewer.Refresh();
+            Application.DoEvents();
 
             var hide = Item(viewMenu, "Hide Empty Actor Columns");
             Check("hide inactive submenu",

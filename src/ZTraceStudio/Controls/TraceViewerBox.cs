@@ -125,6 +125,7 @@ public sealed class TraceViewerBox : Control
     private bool _showInstanceLines;
     private bool _showDynamicLegend = true;
     private bool _showBookmarks = true;
+    private bool _showEvents = true;
     private readonly VScrollBar _vScroll = new();
     private readonly HScrollBar _hScroll = new();
     private bool _syncingScroll;
@@ -299,6 +300,19 @@ public sealed class TraceViewerBox : Control
         {
             if (_showBookmarks == value) return;
             _showBookmarks = value;
+            Invalidate();
+            ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Official View > Show Events (default on).</summary>
+    public bool ShowEvents
+    {
+        get => _showEvents;
+        set
+        {
+            if (_showEvents == value) return;
+            _showEvents = value;
             Invalidate();
             ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -1651,6 +1665,7 @@ public sealed class TraceViewerBox : Control
     private void DrawVerticalEventLabels(Graphics g, List<ActorColumn> columns,
         double start, double end)
     {
+        if (!_showEvents) return;
         // Event Field layout, ported from Tracealyzer 4.12 i8/kj:
         // 1) capacity = (timeAxisHeight - 20) / 24
         // 2) clusters are clamped to the central 96 % of the range
@@ -2342,6 +2357,7 @@ public sealed class TraceViewerBox : Control
     private void DrawHorizontalEventLabels(Graphics g, List<TraceActor> actors,
         int laneHeight, double start, double end)
     {
+        if (!_showEvents) return;
         double fieldWidth = _eventRight - _eventLeft;
         if (fieldWidth < 80) return;
 
@@ -2898,6 +2914,8 @@ public sealed class TraceViewerBox : Control
         viewMenu.DropDownItems.Add(new ToolStripSeparator());
         viewMenu.DropDownItems.Add(CheckItem("Show Dynamic Legend",
             _showDynamicLegend, v => ShowDynamicLegend = v));
+        viewMenu.DropDownItems.Add(CheckItem("Show Events",
+            _showEvents, v => ShowEvents = v));
         viewMenu.DropDownItems.Add(CheckItem("Show Bookmarks",
             _showBookmarks, v => ShowBookmarks = v));
         viewMenu.DropDownItems.Add(CheckItem("Show Event Hotspots",
