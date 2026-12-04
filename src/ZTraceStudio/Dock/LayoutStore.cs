@@ -53,6 +53,9 @@ public sealed class ZTraceLayoutSettings
 
     /// <summary>Most recently opened traces, newest first.</summary>
     public List<string> RecentTraces { get; set; } = new();
+
+    /// <summary>User-entered Zoom Preset texts (defaults are fixed).</summary>
+    public List<string> ZoomPresets { get; set; } = new();
 }
 
 /// <summary>
@@ -81,6 +84,7 @@ public static class LayoutStore
             var settings = JsonConvert.DeserializeObject<ZTraceLayoutSettings>(
                 File.ReadAllText(SettingsPath)) ?? new ZTraceLayoutSettings();
             settings.RecentTraces ??= new List<string>();
+            settings.ZoomPresets ??= new List<string>();
             return settings;
         }
         catch

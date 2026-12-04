@@ -646,12 +646,16 @@ public sealed class MainForm : Form
         {
             "100", "1.000", "10.000", "100.000", "1.000.000",
         });
+        foreach (string preset in _layoutSettings.ZoomPresets)
+        {
+            AddZoomPresetItem(preset);
+        }
         _windowCombo.SelectedIndex = 0;
         _windowCombo.SelectedIndexChanged += (_, _) => ApplyWindowPreset();
         _windowCombo.ComboBox.KeyDown += (_, e) =>
         {
             if (e.KeyCode != Keys.Enter) return;
-            ApplyWindowPreset();
+            ApplyWindowPreset(remember: true);
             e.SuppressKeyPress = true;
         };
 
@@ -1834,12 +1838,57 @@ public sealed class MainForm : Form
         _cpuDoc.Panel.Invalidate();
     }
 
-    private void ApplyWindowPreset()
+    private void ApplyWindowPreset(bool remember = false)
     {
         if (_syncing) return;
-        if (!TryParseSpan(_windowCombo.Text, out double seconds)) return;
+        string text = _windowCombo.Text;
+        if (!TryParseSpan(text, out double seconds)) return;
+        if (remember) RememberZoomPreset(text);
         _traceDoc.Viewer.SetWindowLengthPreservingStart(seconds);
         SyncWindowCombo();
+    }
+
+    private void AddZoomPresetItem(string preset)
+    {
+        preset = (preset ?? "").Trim();
+        if (preset.Length == 0) return;
+        foreach (object item in _windowCombo.Items)
+        {
+            if (string.Equals(Convert.ToString(item), preset,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+        _windowCombo.Items.Add(preset);
+    }
+
+    /// <summary>
+    /// Remembers a user-typed Zoom Preset in settings.json. The five built-in
+    /// tick presets are not duplicated; at most 20 user entries are kept.
+    /// </summary>
+    private void RememberZoomPreset(string text)
+    {
+        text = (text ?? "").Trim();
+        if (text.Length == 0) return;
+        foreach (object item in _windowCombo.Items)
+        {
+            if (string.Equals(Convert.ToString(item), text,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+        _layoutSettings.ZoomPresets ??= new List<string>();
+        if (_layoutSettings.ZoomPresets.Count >= 20)
+        {
+            string oldest = _layoutSettings.ZoomPresets[0];
+            _layoutSettings.ZoomPresets.RemoveAt(0);
+            _windowCombo.Items.Remove(oldest);
+        }
+        _windowCombo.Items.Add(text);
+        _layoutSettings.ZoomPresets.Add(text);
+        SaveUserSettings();
     }
 
     private void SyncWindowCombo()
