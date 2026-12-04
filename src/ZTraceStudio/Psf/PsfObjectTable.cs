@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 
 namespace ZTraceStudio.Psf;
@@ -11,6 +12,8 @@ public sealed class PsfObject
     public int? Priority;
     public int? StackSize;
     public PsfObjectKind Kind;
+    /// <summary>Zephyr event-table object class (Mutex, Queue, ...).</summary>
+    public string Group = "";
     public ulong[] EntryStates = Array.Empty<ulong>();
     public uint EntryOptions;
 
@@ -61,6 +64,7 @@ public sealed class PsfObjectTable
 
     public void Observe(PsfRecord record)
     {
+        ObserveEventClass(record);
         switch (record.Code)
         {
             case 0x003:
@@ -132,6 +136,47 @@ public sealed class PsfObjectTable
                     obj.Kind = PsfObjectKind.Mutex;
                 break;
             }
+        }
+    }
+
+    /// <summary>
+    /// Infers kernel object types from the Zephyr event-table class of the
+    /// first wire parameter (Mutex, Semaphore, MessageQueue, ...). Object
+    /// List uses this because PSF entries themselves carry no type tag.
+    /// </summary>
+    private void ObserveEventClass(PsfRecord record)
+    {
+        if (record.Params.Length == 0 ||
+            !ZephyrEventTable.Events.TryGetValue(record.Code, out Ev ev))
+        {
+            return;
+        }
+        ParamSpec spec = ev.Params.FirstOrDefault(p => !p.Virtual);
+        string group = spec?.Class ?? "";
+        if (string.IsNullOrEmpty(group) || group == "Core") return;
+
+        PsfObjectKind kind = group switch
+        {
+            "Thread" => PsfObjectKind.Thread,
+            "ISR" or "Interrupt" => PsfObjectKind.Isr,
+            "Mutex" => PsfObjectKind.Mutex,
+            "Semaphore" => PsfObjectKind.Semaphore,
+            "MessageQueue" or "Queue" => PsfObjectKind.MessageQueue,
+            "Mailbox" or "Condvar" or "Event" or "Timer" or "Heap" or
+                "MemorySlab" or "Pipe" or "Stream" or "StreamBuffer" or
+                "Work" or "Futex" or "Spinlock" or "Object" =>
+                PsfObjectKind.Other,
+            _ => PsfObjectKind.Unknown,
+        };
+        if (kind == PsfObjectKind.Unknown) return;
+
+        PsfObject obj = GetOrAdd(record.Params[0]);
+        if (string.IsNullOrEmpty(obj.Group)) obj.Group = group;
+        if (obj.Kind == PsfObjectKind.Unknown ||
+            (obj.Kind == PsfObjectKind.Other &&
+             kind != PsfObjectKind.Other))
+        {
+            obj.Kind = kind;
         }
     }
 

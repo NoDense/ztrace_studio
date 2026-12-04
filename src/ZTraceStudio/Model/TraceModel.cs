@@ -118,6 +118,19 @@ public sealed class TraceWarning
     public string Text = "";
 }
 
+/// <summary>
+/// One kernel object from the PSF object table (Object List view).
+/// Type comes from the Zephyr event-table class when available.
+/// </summary>
+public sealed class TraceObject
+{
+    public string Type = "";
+    public string Name = "";
+    public ulong Handle;
+    public int? Priority;
+    public int? StackSize;
+}
+
 public sealed class DemoTrace
 {
     public double Start;
@@ -135,6 +148,8 @@ public sealed class DemoTrace
     /// <summary>Seconds per timestamp tick (1 / header frequency).</summary>
     public double TickSeconds = 1e-6;
     public List<TraceActor> Actors = new();
+    /// <summary>PSF kernel objects for the Object List view.</summary>
+    public List<TraceObject> Objects = new();
     public List<TraceEventLabel> Events = new();
     public List<TraceLogEntry> Log = new();
     public List<StateTrack> States = new();

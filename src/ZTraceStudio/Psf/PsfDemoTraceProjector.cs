@@ -171,6 +171,19 @@ public sealed class PsfDemoTraceProjector
         trace.Events.Sort((a, b) => a.Time.CompareTo(b.Time));
         trace.Log.Sort((a, b) => a.Time.CompareTo(b.Time));
         trace.ContextSwitches.Sort((a, b) => a.Time.CompareTo(b.Time));
+        foreach (PsfObject obj in objects.Objects
+                     .OrderBy(o => ObjectTypeLabel(o))
+                     .ThenBy(o => o.Name, StringComparer.Ordinal))
+        {
+            trace.Objects.Add(new TraceObject
+            {
+                Type = ObjectTypeLabel(obj),
+                Name = obj.Name,
+                Handle = obj.Handle,
+                Priority = obj.Priority,
+                StackSize = obj.StackSize,
+            });
+        }
         result.Trace = trace;
         result.RecordCount = recordCount;
         result.LabelCount = trace.Events.Count;
@@ -473,6 +486,21 @@ public sealed class PsfDemoTraceProjector
 
         if (target == 2) return null;
         return actors.TryGetValue(target, out var actor) ? actor : null;
+    }
+
+    private static string ObjectTypeLabel(PsfObject obj)
+    {
+        if (!string.IsNullOrEmpty(obj.Group)) return obj.Group;
+        return obj.Kind switch
+        {
+            PsfObjectKind.Thread => "Thread",
+            PsfObjectKind.Isr => "ISR",
+            PsfObjectKind.Mutex => "Mutex",
+            PsfObjectKind.Semaphore => "Semaphore",
+            PsfObjectKind.MessageQueue => "MessageQueue",
+            PsfObjectKind.Other => "Other",
+            _ => "Unknown",
+        };
     }
 
     private static EventKind MapKind(PsfRecord record)

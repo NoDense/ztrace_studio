@@ -28,6 +28,7 @@ public sealed class MainForm : Form
     private readonly ActorInstanceGraphDocument _graphsDoc = new();
     private readonly TraceWarningsDocument _warningsDoc = new();
     private readonly UserEventLogDocument _userEventLog = new();
+    private readonly ObjectListDocument _objectListDoc = new();
     private readonly EventLogPanel _eventLog = new();
     private readonly SelectionDetailsPanel _selection = new();
     private readonly ActorInformationPanel _actorInfo = new();
@@ -579,6 +580,8 @@ public sealed class MainForm : Form
             "User Events (custom)", null,
             (_, _) => ShowPanel(_userEventLog)));
         views.DropDownItems.Add(new ToolStripMenuItem(
+            "Object List", null, (_, _) => ShowPanel(_objectListDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
             "Trace Overview", null, (_, _) => ShowTraceOverview()));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Finder", null, (_, _) => ShowFinder()));
@@ -941,8 +944,8 @@ public sealed class MainForm : Form
     private DockContent[] AllPanels() => new DockContent[]
     {
         _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _warningsDoc,
-        _userEventLog, _eventLog, _selection, _actorInfo, _filter,
-        _dockedLegend,
+        _userEventLog, _objectListDoc, _eventLog, _selection, _actorInfo,
+        _filter, _dockedLegend,
     };
 
     private void ShowPanel(DockContent panel)
@@ -959,7 +962,8 @@ public sealed class MainForm : Form
         DockState state = panel == _traceDoc || panel == _graphsDoc
             ? DockState.Document
             : panel == _eventLog ? DockState.DockBottom
-            : panel == _userEventLog ? DockState.Float
+            : panel == _userEventLog || panel == _objectListDoc
+                ? DockState.Float
             : DockState.DockRight;
         panel.Show(_dock, state);
         EnableTraceFileDrop(_dock);
@@ -975,6 +979,7 @@ public sealed class MainForm : Form
             case "ActorGraphs": return _graphsDoc;
             case "TraceWarnings": return _warningsDoc;
             case "UserEventLog": return _userEventLog;
+            case "ObjectList": return _objectListDoc;
             case "EventLog": return _eventLog;
             case "SelectionDetails": return _selection;
             case "FilterTool": return _filter;
@@ -1618,6 +1623,7 @@ public sealed class MainForm : Form
         _dockedLegend.SetTrace(_trace);
         _warningsDoc.SetTrace(_trace);
         _userEventLog.SetTrace(_trace);
+        _objectListDoc.SetTrace(_trace);
         _eventLog.SetTrace(_trace, live);
         if (_overviewForm != null && !_overviewForm.IsDisposed)
         {
