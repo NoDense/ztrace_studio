@@ -249,8 +249,13 @@ public static class TraceFormat
 
     /// <summary>Sets the trace time base used by offsets and Native Ticks.</summary>
     public static void Configure(double traceStart, double traceEnd,
-        double tickSeconds,
-        IReadOnlyList<TraceRecordStamp> stamps = null)
+        double tickSeconds)
+    {
+        Configure(traceStart, traceEnd, tickSeconds, null);
+    }
+
+    public static void Configure(double traceStart, double traceEnd,
+        double tickSeconds, IReadOnlyList<TraceRecordStamp> stamps)
     {
         _traceStart = traceStart;
         _traceEnd = traceEnd;
