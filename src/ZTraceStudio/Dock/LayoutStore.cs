@@ -56,6 +56,9 @@ public sealed class ZTraceLayoutSettings
 
     /// <summary>User-entered Zoom Preset texts (defaults are fixed).</summary>
     public List<string> ZoomPresets { get; set; } = new();
+
+    /// <summary>Custom actor colors by actor name (ARGB).</summary>
+    public Dictionary<string, int> ActorColors { get; set; } = new();
 }
 
 /// <summary>
@@ -85,6 +88,7 @@ public static class LayoutStore
                 File.ReadAllText(SettingsPath)) ?? new ZTraceLayoutSettings();
             settings.RecentTraces ??= new List<string>();
             settings.ZoomPresets ??= new List<string>();
+            settings.ActorColors ??= new Dictionary<string, int>();
             return settings;
         }
         catch

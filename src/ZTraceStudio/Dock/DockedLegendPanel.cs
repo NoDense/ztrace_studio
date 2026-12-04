@@ -93,10 +93,101 @@ public sealed class DockedLegendPanel : DockContent
             }
         };
         _grid.CellPainting += Grid_CellPainting;
+        _grid.CellMouseDown += Grid_CellMouseDown;
+
+        var menu = new ContextMenuStrip();
+        var up = new ToolStripMenuItem("Move Up", null,
+            (_, _) => MoveSelected(-1));
+        var down = new ToolStripMenuItem("Move Down", null,
+            (_, _) => MoveSelected(1));
+        var color = new ToolStripMenuItem("Change Color...", null,
+            (_, _) => ChangeSelectedColor());
+        menu.Items.Add(up);
+        menu.Items.Add(down);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(color);
+        menu.Opening += (_, _) =>
+        {
+            TraceActor actor = SelectedActor();
+            int index = actor == null || _trace == null
+                ? -1
+                : _trace.Actors.IndexOf(actor);
+            up.Enabled = index > 0;
+            down.Enabled = index >= 0 &&
+                           index + 1 < _trace.Actors.Count;
+            color.Enabled = actor != null;
+        };
+        _grid.ContextMenuStrip = menu;
         Controls.Add(_grid);
     }
 
+    /// <summary>Moves an actor by -1 (up) or +1 (down) in trace order.</summary>
+    public bool MoveActor(TraceActor actor, int delta)
+    {
+        if (_trace == null || actor == null || delta == 0) return false;
+        int index = _trace.Actors.IndexOf(actor);
+        int target = index + delta;
+        if (index < 0 || target < 0 || target >= _trace.Actors.Count)
+            return false;
+        _trace.Actors.RemoveAt(index);
+        _trace.Actors.Insert(target, actor);
+        RefreshActors();
+        _viewer?.Invalidate();
+        ActorOrderChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    /// <summary>Applies a custom actor color; MainForm persists it by name.</summary>
+    public void SetActorColor(TraceActor actor, Color color)
+    {
+        if (actor == null) return;
+        actor.Color = color;
+        _grid.Invalidate();
+        _viewer?.Invalidate();
+        ActorColorChanged?.Invoke(this, actor);
+    }
+
+    private TraceActor SelectedActor()
+    {
+        if (_grid.SelectedRows.Count == 0) return null;
+        return _grid.SelectedRows[0].Tag as TraceActor;
+    }
+
+    private void MoveSelected(int delta)
+    {
+        TraceActor actor = SelectedActor();
+        if (actor == null) return;
+        MoveActor(actor, delta);
+    }
+
+    private void ChangeSelectedColor()
+    {
+        TraceActor actor = SelectedActor();
+        if (actor == null) return;
+        using var dialog = new ColorDialog
+        {
+            Color = actor.Color,
+            FullOpen = true,
+        };
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            SetActorColor(actor, dialog.Color);
+        }
+    }
+
+    private void Grid_CellMouseDown(object sender,
+        DataGridViewCellMouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Right || e.RowIndex < 0) return;
+        _grid.ClearSelection();
+        _grid.Rows[e.RowIndex].Selected = true;
+        _grid.CurrentCell = _grid.Rows[e.RowIndex].Cells[2];
+    }
+
     protected override string GetPersistString() => "DockedLegend";
+
+    public event EventHandler ActorOrderChanged;
+    public event EventHandler<TraceActor> ActorColorChanged;
 
     public void SetViewer(TraceViewerBox viewer)
     {

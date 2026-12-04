@@ -1225,6 +1225,23 @@ public sealed class MainForm : Form
         _stackDoc.Panel.SetViewer(_traceDoc.Viewer);
         _graphsDoc.Panel.SetViewer(_traceDoc.Viewer);
         _dockedLegend.SetViewer(_traceDoc.Viewer);
+        _dockedLegend.ActorColorChanged += (_, actor) =>
+        {
+            _layoutSettings.ActorColors[actor.Name] = actor.Color.ToArgb();
+            SaveUserSettings();
+            _traceDoc.Viewer.Invalidate();
+            _cpuDoc.Panel.Invalidate();
+            _stackDoc.Panel.Invalidate();
+            _eventLog.RefreshView();
+            _actorInfo.SetTrace(_trace);
+        };
+        _dockedLegend.ActorOrderChanged += (_, _) =>
+        {
+            _traceDoc.Viewer.Invalidate();
+            _cpuDoc.Panel.Invalidate();
+            _stackDoc.Panel.Invalidate();
+            _actorInfo.SetTrace(_trace);
+        };
         _graphsDoc.Panel.InstanceRequested += (_, instance) =>
             _traceDoc.Viewer.SelectInstance(instance);
         _warningsDoc.WarningActivated += (_, warning) =>
@@ -1440,6 +1457,7 @@ public sealed class MainForm : Form
             _traceDoc.Viewer.Selection;
         _trace = trace;
         _traceIsLive = live;
+        ApplyActorColors();
         TraceFormat.Configure(_trace.Start, _trace.End, _trace.TickSeconds);
         if (!live || !_liveViewInitialized)
         {
@@ -1858,6 +1876,19 @@ public sealed class MainForm : Form
             _eventLog.RefreshView();
         };
         _actorsButton.DropDownItems.Add(showAll);
+    }
+
+    private void ApplyActorColors()
+    {
+        if (_trace == null || _layoutSettings.ActorColors == null) return;
+        foreach (TraceActor actor in _trace.Actors)
+        {
+            if (_layoutSettings.ActorColors.TryGetValue(actor.Name,
+                    out int argb))
+            {
+                actor.Color = Color.FromArgb(argb);
+            }
+        }
     }
 
     private void UpdateActorVisibility()
