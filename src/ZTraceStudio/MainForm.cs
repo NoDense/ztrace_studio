@@ -29,6 +29,7 @@ public sealed class MainForm : Form
     private readonly TraceWarningsDocument _warningsDoc = new();
     private readonly UserEventLogDocument _userEventLog = new();
     private readonly ObjectListDocument _objectListDoc = new();
+    private readonly PerformedEventsDocument _performedEvents = new();
     private readonly EventLogPanel _eventLog = new();
     private readonly SelectionDetailsPanel _selection = new();
     private readonly ActorInformationPanel _actorInfo = new();
@@ -593,6 +594,9 @@ public sealed class MainForm : Form
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Actor Overview", null, (_, _) => ShowPanel(_actorInfo)));
         views.DropDownItems.Add(new ToolStripMenuItem(
+            "Performed Events", null,
+            (_, _) => ShowPanel(_performedEvents)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
             "Docked Legend", null, (_, _) => ShowPanel(_dockedLegend)));
 
         var trace = new ToolStripMenuItem("&Trace");
@@ -947,8 +951,8 @@ public sealed class MainForm : Form
     private DockContent[] AllPanels() => new DockContent[]
     {
         _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _warningsDoc,
-        _userEventLog, _objectListDoc, _eventLog, _selection, _actorInfo,
-        _filter, _dockedLegend,
+        _userEventLog, _objectListDoc, _performedEvents, _eventLog,
+        _selection, _actorInfo, _filter, _dockedLegend,
     };
 
     private void ShowPanel(DockContent panel)
@@ -983,6 +987,7 @@ public sealed class MainForm : Form
             case "TraceWarnings": return _warningsDoc;
             case "UserEventLog": return _userEventLog;
             case "ObjectList": return _objectListDoc;
+            case "PerformedEvents": return _performedEvents;
             case "EventLog": return _eventLog;
             case "SelectionDetails": return _selection;
             case "FilterTool": return _filter;
@@ -1344,6 +1349,21 @@ public sealed class MainForm : Form
                 _traceDoc.Viewer.GoToTime(entry.Time);
             }
         };
+        _performedEvents.EventActivated += (_, entry) =>
+        {
+            TraceEventLabel label = entry.SourceId == 0 || _trace == null
+                ? null
+                : _trace.Events.FirstOrDefault(ev =>
+                    ev.SourceId == entry.SourceId);
+            if (label != null)
+            {
+                _traceDoc.Viewer.SelectEvent(label);
+            }
+            else
+            {
+                _traceDoc.Viewer.GoToTime(entry.Time);
+            }
+        };
         _cpuDoc.Panel.SelectionChanged += (_, e) =>
             _traceDoc.Viewer.SelectSelection(e);
         _cpuDoc.ResetAllViewsRequested += (_, _) => ResetAllViewPorts();
@@ -1351,6 +1371,7 @@ public sealed class MainForm : Form
         {
             _selection.UpdateSelection(e, _trace);
             _actorInfo.UpdateSelection(e, _trace);
+            _performedEvents.UpdateSelection(e, _trace);
             if (e == null)
             {
                 _status.Text = "Ready";
@@ -1628,6 +1649,7 @@ public sealed class MainForm : Form
         _warningsDoc.SetTrace(_trace);
         _userEventLog.SetTrace(_trace);
         _objectListDoc.SetTrace(_trace);
+        _performedEvents.SetTrace(_trace);
         _eventLog.SetTrace(_trace, live);
         if (_overviewForm != null && !_overviewForm.IsDisposed)
         {
@@ -2534,6 +2556,7 @@ public sealed class MainForm : Form
         _graphsDoc.RefreshTimeFormat();
         _warningsDoc.RefreshTimeFormat();
         _userEventLog.RefreshTimeFormat();
+        _performedEvents.RefreshTimeFormat();
         _overviewForm?.RefreshTimeFormat();
         _eventLog.RefreshView();
         TraceSelectionEventArgs selection = _traceDoc.Viewer.Selection;
