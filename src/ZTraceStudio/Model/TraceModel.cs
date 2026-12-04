@@ -154,6 +154,7 @@ public enum TraceSelectionSource
     Fragment,
     Actor,
     ContextSwitch,
+    Bookmark,
 }
 
 public sealed class TraceSelectionEventArgs : EventArgs
@@ -162,6 +163,8 @@ public sealed class TraceSelectionEventArgs : EventArgs
     public double Time;
     public TraceFragment Fragment;
     public TraceEventLabel Label;
+    /// <summary>Selected bookmark (Source = Bookmark).</summary>
+    public TraceBookmark Bookmark;
     public TraceSelectionSource Source = TraceSelectionSource.None;
     /// <summary>CPU Load Graph slice range when the selection is a slice.</summary>
     public double? SliceStart;

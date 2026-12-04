@@ -472,6 +472,11 @@ public sealed class MainForm : Form
         bookmarks.DropDownItems.Add(new ToolStripMenuItem(
             "Bookmark Organizer...", null,
             (_, _) => ShowBookmarkOrganizer()));
+        bookmarks.DropDownItems.Add(new ToolStripSeparator());
+        bookmarks.DropDownItems.Add(new ToolStripMenuItem(
+            "Export Bookmarks...", null, (_, _) => ExportBookmarks()));
+        bookmarks.DropDownItems.Add(new ToolStripMenuItem(
+            "Import Bookmarks...", null, (_, _) => ImportBookmarks()));
 
         var layout = new ToolStripMenuItem("&Layout");
         layout.DropDownItems.Add(new ToolStripMenuItem(
@@ -1303,11 +1308,22 @@ public sealed class MainForm : Form
         {
             _selection.UpdateSelection(e, _trace);
             _actorInfo.UpdateSelection(e, _trace);
-            _status.Text = e == null
-                ? "Ready"
-                : $"{e.Actor.Name}  ·  {TraceFormat.Clock(e.Time)}" +
-                  (e.Fragment == null ? "" :
-                      $"  ·  {TraceFormat.Duration(e.Fragment.End - e.Fragment.Start)}");
+            if (e == null)
+            {
+                _status.Text = "Ready";
+            }
+            else if (e.Bookmark != null)
+            {
+                _status.Text = "Bookmark: " + e.Bookmark.Name + "  ·  " +
+                               TraceFormat.Clock(e.Time);
+            }
+            else if (e.Actor != null)
+            {
+                _status.Text = $"{e.Actor.Name}  ·  " +
+                    $"{TraceFormat.Clock(e.Time)}" +
+                    (e.Fragment == null ? "" :
+                        $"  ·  {TraceFormat.Duration(e.Fragment.End - e.Fragment.Start)}");
+            }
             // Official ct(m8<m7>) only syncs data-event selections
             // (Application.decompiled.cs:282021); fragment/actor/context
             // selections leave the Event Log row untouched.
@@ -1326,6 +1342,8 @@ public sealed class MainForm : Form
                 _trace);
         _traceDoc.Viewer.BookmarkRequested += (_, time) =>
             AddBookmarkAt(time);
+        _traceDoc.Viewer.BookmarkRemoveRequested += (_, bookmark) =>
+            RemoveBookmark(bookmark);
         _traceDoc.Viewer.MeasureRequested += (_, _) => ShowMeasureTool();
         _traceDoc.Viewer.RelativeTimeZeroRequested += (_, time) =>
         {
@@ -1348,6 +1366,9 @@ public sealed class MainForm : Form
                     break;
                 case TraceEventLabel label:
                     _traceDoc.Viewer.SelectEvent(label);
+                    break;
+                case TraceBookmark bookmark:
+                    _traceDoc.Viewer.SelectBookmark(bookmark);
                     break;
             }
         };
@@ -2664,6 +2685,7 @@ public sealed class MainForm : Form
         _traceDoc.Viewer.Invalidate();
         _bookmarkOrganizer?.RefreshList();
         SaveBookmarks();
+        UpdateBookmarkConsumers();
         _status.Text = "Bookmark added at " + TraceFormat.Clock(time);
     }
 
@@ -2673,7 +2695,8 @@ public sealed class MainForm : Form
             _bookmarkOrganizer.IsDisposed)
         {
             _bookmarkOrganizer = new BookmarkOrganizerForm(
-                _bookmarks, BookmarksChanged);
+                _bookmarks, BookmarksChanged,
+                bookmark => _traceDoc.Viewer.SelectBookmark(bookmark));
             _bookmarkOrganizer.FormClosed += (_, _) =>
                 _bookmarkOrganizer = null;
             _bookmarkOrganizer.Show(this);
@@ -2684,13 +2707,173 @@ public sealed class MainForm : Form
         }
     }
 
+    /// <summary>
+    /// Official Time > Remove Bookmark: removes the bookmark hit on the
+    /// canvas and clears its selection when it was the selected object.
+    /// </summary>
+    private void RemoveBookmark(TraceBookmark bookmark)
+    {
+        if (bookmark == null || !_bookmarks.Remove(bookmark)) return;
+        if (ReferenceEquals(_traceDoc.Viewer.SelectedBookmark, bookmark))
+        {
+            _traceDoc.Viewer.ClearSelection();
+        }
+        _traceDoc.Viewer.Invalidate();
+        _bookmarkOrganizer?.RefreshList();
+        SaveBookmarks();
+        UpdateBookmarkConsumers();
+        _status.Text = "Bookmark removed";
+    }
+
     private void BookmarksChanged()
     {
         _traceDoc.Viewer.Invalidate();
         SaveBookmarks();
+        UpdateBookmarkConsumers();
+    }
+
+    private void UpdateBookmarkConsumers()
+    {
         if (_overviewForm != null && !_overviewForm.IsDisposed)
         {
             _overviewForm.SetTrace(_trace, _bookmarks);
+        }
+        if (_statisticsReport != null && !_statisticsReport.IsDisposed)
+        {
+            _statisticsReport.SetTrace(_trace, _bookmarks);
+        }
+    }
+
+    /// <summary>
+    /// Writes the current bookmarks to a standalone JSON file. Official
+    /// Tracealyzer exports .bmkxml/.bmk; this JSON format is a documented
+    /// simplification using absolute trace seconds.
+    /// </summary>
+    public int ExportBookmarksTo(string path)
+    {
+        if (_trace == null)
+        {
+            throw new InvalidOperationException("No trace loaded");
+        }
+        BookmarkFile.Save(path, _bookmarks);
+        return _bookmarks.Count;
+    }
+
+    /// <summary>
+    /// Imports bookmarks from a file, clamps them to the current trace and
+    /// skips exact duplicates. Returns the number of added bookmarks.
+    /// </summary>
+    public int ImportBookmarksFrom(string path)
+    {
+        if (_trace == null)
+        {
+            throw new InvalidOperationException("No trace loaded");
+        }
+        List<TraceBookmark> imported = BookmarkFile.Load(path);
+        int added = 0;
+        foreach (TraceBookmark source in imported)
+        {
+            if (source == null) continue;
+            double time = Math.Max(_trace.Start,
+                Math.Min(_trace.End, source.Time));
+            bool duplicate = _bookmarks.Any(existing =>
+                Math.Abs(existing.Time - time) <= _trace.TickSeconds * 0.5 &&
+                string.Equals(existing.Name, source.Name,
+                    StringComparison.Ordinal) &&
+                string.Equals(existing.Comment, source.Comment,
+                    StringComparison.Ordinal));
+            if (duplicate) continue;
+            _bookmarks.Add(new TraceBookmark
+            {
+                Time = time,
+                Name = string.IsNullOrWhiteSpace(source.Name)
+                    ? "Bookmark " + (_bookmarks.Count + 1)
+                    : source.Name,
+                Comment = source.Comment ?? "",
+            });
+            added++;
+        }
+        if (added > 0)
+        {
+            _bookmarks.Sort((a, b) => a.Time.CompareTo(b.Time));
+            _traceDoc.Viewer.Invalidate();
+            _bookmarkOrganizer?.RefreshList();
+            SaveBookmarks();
+            UpdateBookmarkConsumers();
+            _status.Text = $"Imported {added} bookmark(s)";
+        }
+        else
+        {
+            _status.Text = "No new bookmarks imported";
+        }
+        return added;
+    }
+
+    private void ExportBookmarks()
+    {
+        if (_trace == null)
+        {
+            _status.Text = "No trace loaded";
+            return;
+        }
+        if (_bookmarks.Count == 0)
+        {
+            MessageBox.Show(this, "Trace has no bookmarks.",
+                "Bookmark export", MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Export Bookmarks",
+            Filter = "Bookmark files (*.bookmarks.json)|*.bookmarks.json|" +
+                     "JSON files (*.json)|*.json|All files (*.*)|*.*",
+            FileName = Path.GetFileNameWithoutExtension(_trace.Name) +
+                       ".bookmarks.json",
+            AddExtension = true,
+            DefaultExt = "json",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            int count = ExportBookmarksTo(dialog.FileName);
+            _status.Text = $"Exported {count} bookmark(s)";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Unable to export bookmarks: " + ex.Message,
+                "Bookmark export", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
+
+    private void ImportBookmarks()
+    {
+        if (_trace == null)
+        {
+            _status.Text = "No trace loaded";
+            return;
+        }
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Import Bookmarks",
+            Filter = "Bookmark files (*.bookmarks.json;*.bmk;*.bmkxml)|" +
+                     "*.bookmarks.json;*.bmk;*.bmkxml|" +
+                     "JSON files (*.json)|*.json|All files (*.*)|*.*",
+            Multiselect = false,
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            ImportBookmarksFrom(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Failed to import bookmarks!\n\n" + ex.Message,
+                "Bookmark import", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
         }
     }
 

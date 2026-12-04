@@ -1373,6 +1373,14 @@ public sealed class SelectionDetailsPanel : DockContent
                     _timeSelection.Value.End);
             }
 
+            if (_lastSelection?.Bookmark != null)
+            {
+                BuildBookmarkTree(_lastSelection.Bookmark);
+                Text = "Selection Details - Bookmark";
+                TabText = Text;
+                return;
+            }
+
             if (_lastSelection?.Actor == null)
             {
                 if (!hasInterval) _tree.Nodes.Add("(Nothing Selected)");
@@ -1435,6 +1443,21 @@ public sealed class SelectionDetailsPanel : DockContent
         intervalRoot.Nodes.Add("Duration: " +
             TraceFormat.MeasureDuration(end - start));
         intervalRoot.ExpandAll();
+    }
+
+    /// <summary>
+    /// Official bookmark selection tree (Application.decompiled.cs:773130):
+    /// "Bookmark: name", "Time: ..." and "Comment: ...".
+    /// </summary>
+    private void BuildBookmarkTree(TraceBookmark bookmark)
+    {
+        var root = _tree.Nodes.Add("Bookmark: " + bookmark.Name);
+        root.Tag = bookmark;
+        var timeNode = root.Nodes.Add(
+            "Time: " + TraceFormat.Clock(bookmark.Time));
+        timeNode.Tag = bookmark.Time;
+        root.Nodes.Add("Comment: " + bookmark.Comment);
+        root.ExpandAll();
     }
 
     private void BuildEventTree(TraceSelectionEventArgs selection)

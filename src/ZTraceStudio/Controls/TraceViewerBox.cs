@@ -170,6 +170,9 @@ public sealed class TraceViewerBox : Control
     /// <summary>Add Bookmark from the canvas context menu (time).</summary>
     public event EventHandler<double> BookmarkRequested;
 
+    /// <summary>Remove Bookmark from the canvas context menu.</summary>
+    public event EventHandler<TraceBookmark> BookmarkRemoveRequested;
+
     /// <summary>Set as Relative Time Zero from the canvas context menu.</summary>
     public event EventHandler<double> RelativeTimeZeroRequested;
 
@@ -404,6 +407,9 @@ public sealed class TraceViewerBox : Control
 
     public TraceSelectionEventArgs Selection => _selection;
 
+    /// <summary>Selected bookmark marker, or null.</summary>
+    public TraceBookmark SelectedBookmark => _selection?.Bookmark;
+
     /// <summary>All selected objects; head is the current selection.</summary>
     public IReadOnlyList<TraceSelectionEventArgs> Selections => _selections;
 
@@ -602,6 +608,25 @@ public sealed class TraceViewerBox : Control
         SetCurrentTime(selection.Time);
         _selection = selection;
         EnsureTimeVisible(selection.Time);
+        SelectionChanged?.Invoke(this, _selection);
+        Invalidate();
+    }
+
+    /// <summary>
+    /// Official bookmark selection (jd): clicking a flag selects the bookmark
+    /// so Selection Details can show its name/time/comment.
+    /// </summary>
+    public void SelectBookmark(TraceBookmark bookmark, bool ensureVisible = true)
+    {
+        if (bookmark == null) return;
+        SetCurrentTime(bookmark.Time);
+        _selection = new TraceSelectionEventArgs
+        {
+            Time = bookmark.Time,
+            Bookmark = bookmark,
+            Source = TraceSelectionSource.Bookmark,
+        };
+        if (ensureVisible) EnsureTimeVisible(bookmark.Time);
         SelectionChanged?.Invoke(this, _selection);
         Invalidate();
     }
@@ -1959,6 +1984,10 @@ public sealed class TraceViewerBox : Control
                     new PointF(7f, y),
                     new PointF(0f, y + 4f),
                 });
+                if (ReferenceEquals(_selection?.Bookmark, bookmark))
+                {
+                    DrawBlueGlow(g, new RectangleF(0f, y - 5f, 8f, 10f));
+                }
             }
             else
             {
@@ -1974,6 +2003,11 @@ public sealed class TraceViewerBox : Control
                     new PointF(x + 4f, (float)_dataTop),
                     new PointF(x, (float)_dataTop + 6f),
                 });
+                if (ReferenceEquals(_selection?.Bookmark, bookmark))
+                {
+                    DrawBlueGlow(g,
+                        new RectangleF(x - 5f, (float)_dataTop, 10f, 7f));
+                }
             }
         }
     }
@@ -2659,6 +2693,12 @@ public sealed class TraceViewerBox : Control
         // Official left button: clear the interval, select the hit object,
         // or arm an interval drag when the background is hit.
         ClearTimeSelection();
+        TraceBookmark bookmark = HitTestBookmark(e.Location);
+        if (bookmark != null)
+        {
+            SelectBookmark(bookmark, ensureVisible: false);
+            return;
+        }
         if (HasHit(e.Location))
         {
             _dragging = true;
@@ -2677,6 +2717,43 @@ public sealed class TraceViewerBox : Control
         _intervalPressPoint = e.Location;
         _intervalAnchorTime = TimeAtPoint(e.Location);
         Capture = true;
+    }
+
+    /// <summary>
+    /// Official canvas hit test: the bookmark flag is a small target at the
+    /// leading edge of the time axis (left in vertical, top in horizontal).
+    /// </summary>
+    private TraceBookmark HitTestBookmark(Point point)
+    {
+        if (_trace == null || _bookmarks == null) return null;
+        var (start, end) = Window();
+        foreach (TraceBookmark bookmark in _bookmarks)
+        {
+            if (bookmark == null || bookmark.Time < start ||
+                bookmark.Time > end)
+            {
+                continue;
+            }
+            if (_vertical)
+            {
+                double y = MapY(bookmark.Time, start, end);
+                if (Math.Abs(point.Y - y) <= 6 && point.X <= 12)
+                {
+                    return bookmark;
+                }
+            }
+            else
+            {
+                double x = MapX(bookmark.Time, start, end, _scheduleLeft,
+                    SurfaceWidth - 12);
+                if (Math.Abs(point.X - x) <= 6 &&
+                    point.Y >= _dataTop - 2 && point.Y <= _dataTop + 12)
+                {
+                    return bookmark;
+                }
+            }
+        }
+        return null;
     }
 
     private bool HasHit(Point point)
@@ -2707,7 +2784,17 @@ public sealed class TraceViewerBox : Control
     /// </summary>
     private void ShowViewContextMenu(Point point)
     {
-        if (_trace == null) return;
+        ContextMenuStrip menu = BuildViewContextMenu(point);
+        if (menu != null) menu.Show(this, point);
+    }
+
+    /// <summary>
+    /// Builds the official canvas context menu without showing it (also used
+    /// by the UI probe to verify dynamic bookmark commands).
+    /// </summary>
+    private ContextMenuStrip BuildViewContextMenu(Point point)
+    {
+        if (_trace == null) return null;
         var menu = new ContextMenuStrip();
         var zoom = new ToolStripMenuItem("Zoom");
         zoom.DropDownItems.Add(new ToolStripMenuItem("Zoom In", null,
@@ -2730,6 +2817,13 @@ public sealed class TraceViewerBox : Control
         timeMenu.DropDownItems.Add(new ToolStripMenuItem(
             "Add Bookmark", null,
             (_, _) => BookmarkRequested?.Invoke(this, time)));
+        TraceBookmark bookmark = HitTestBookmark(point);
+        if (bookmark != null)
+        {
+            timeMenu.DropDownItems.Add(new ToolStripMenuItem(
+                "Remove Bookmark " + bookmark.Name, null,
+                (_, _) => BookmarkRemoveRequested?.Invoke(this, bookmark)));
+        }
         timeMenu.DropDownItems.Add(new ToolStripSeparator());
         timeMenu.DropDownItems.Add(new ToolStripMenuItem(
             "Measure...", null,
@@ -2782,7 +2876,7 @@ public sealed class TraceViewerBox : Control
         }
         menu.Items.Add(hide);
 
-        menu.Show(this, point);
+        return menu;
     }
 
     private TraceSelectionEventArgs HitTestSelection(Point point)
