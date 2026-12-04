@@ -62,6 +62,7 @@
 
 - PSF flat v10–v14 reader（大小端、32/64 位字宽路径、entry table、timestamp block、事件记录）。
 - Timestamp converter 支持官方 type 1–6：free-running 32 位递增/递减、OS timer 递增/递减（24 位硬件计数 + 8 位 OS tick 复合值、period 回绕）、custom periodic 递增/递减；OS timer 缺 frequency 时回退 `period × osTickHz`，`DemoTrace.TickSeconds` 改用有效频率。合成数据回归 type 1–6 全部通过，demo type 1 时间戳/记录数不变。mid-stream `TimestampConfig`（0x002）仍未应用（当前 TraceRecorder 无 emitter，也无 fixture）。
+- User-event printf：`UserEventPrintf` 解析 flags/宽度/精度/长度，支持 `%d/i/u/o/x/X/c/s/p/f/F/e/E/g/G/%%`；`%s` 解析对象表、`%p` 按字宽、`%f` 按 float32；未知格式保留原文并继续；`PsfEventFormatter.FormatUserEvent` 已接入。
 - 官方 `demo_zephyr.psf`：196,812 条记录、10 actors、2,851 labels、1,648 context switches、0 warnings。
 - `.psfs` snapshot reader：START/END marker 扫描（容忍前后缀/多候选）、`TraceRingBuffer_t`、`MultiCoreBuffer`、每核 `TraceEventBuffer_t`、wrapped/slack/`head==uiSize`、timestamp wrap 修正、精确消费校验；64 位与多核目前明确拒绝。
 - 官方 fixture `demo_zephyr.psfs`：261 records、3 actors、159 labels、201 log rows、60 switches、0.80000025 s、0 warnings；markers 0x4/0x1ADC、head 0x8C0/tail 0x8D8/retained 0xFAC。
@@ -93,6 +94,7 @@
 - `tools/TraceHScrollbarProbe.cs`：验证横向底部时间条的值映射、SurfaceHeight、方向切换与截图。
 - `tools/StatisticsReportProbe.cs`：加载 demo，验证 Statistics Report HTML 内容/转义/idle CPU、Report Viewer 与 HTML 文件输出。
 - `tools/MenuAccelProbe.cs`：验证 9 个顶层菜单的 `&` 加速键文本与 Alt 字母唯一性。
+- `tools/UserEventPrintfProbe.cs`：验证 User-event printf 的格式标志/宽度/精度/长度/字符串/浮点/未知格式与 `PsfEventFormatter` 端到端。
 - `tools/TimeFormatProbe.cs`：验证 Human Readable/Native Ticks、三种内置 offset、自定义 zero、时间解析 roundtrip，并通过 MainForm 调用 SetTimeFormat/SetTimeOffset 导出 tick 轴 PNG。
 - `tools/CpuLoadProbe.cs`：加载 demo，导出 Histogram/Polygon/Polygon (Per Channel)/手动 Y 轴截图，并模拟空白拖拽验证 Trace View 时间区间与单击清除。
 - `tools/ActorGraphProbe.cs`：加载 demo，导出 Execution/Response/Fragmentation/Separation/Period 图，验证点选实例、图例开关、Zoom/Fit、MainForm 标题/显示/范围同步。
@@ -164,7 +166,7 @@
 - Mid-stream `TimestampConfig`（0x002）未应用：官方反编译显示有 3/5 参数两种布局，但当前 TraceRecorder 没有 emitter，两个官方 fixture 也无 0x002 记录，缺少可验证数据。
 - 多核语义：projector 使用单一全局 current task，不同核切换会互相污染；Trace View/Event Log 硬编码 CPU 0；TraceStart 的 per-core 参数未用；`.psfs` 多核读取明确拒绝。
 - Zephyr syscall extension 与 mid-stream extension 表未消费（扩展码显示为 `event 0xNNN`）。
-- User-event printf 只支持 `%d/%u/%x/%X/%s/%%`，缺 flags/宽度/精度/长度与 `%c/%p/%ld/%f`，未知格式会中断后续替换。
+- User-event printf 已支持 flags（`-+`/空格/`0`/`#`）、宽度/精度、`h/hh/l/ll/z/j/t/L`、`%d/i/u/o/x/X/c/s/p/f/F/e/E/g/G/%%`；`%s` 走对象表解析（未注册句柄显示 `0x…`），`%p` 按 4/8 字节字宽，`%f` 按 float32 位型解释（32 位 varargs 近似），未知格式保留原文并继续。剩余：`%n` 与 `*` 宽度/精度的真实参数语义未验证（TraceRecorder 按每个 `%` 计一个参数）。
 - 内核对象状态建模：优先级变更不更新 actor、InstanceEnd 不关闭片段、mutex/semaphore/queue/heap 状态、堆分配历史、栈高水位均缺失。
 - Snapshot 采集工作流：无 Record Snapshot、target halt/resume/reset、RingBuffer snapshot 端口；固件只有 RTT streaming。
 - 采集配置 UI：RTT 地址/通道/端口/轮询、OpenOCD 路径、目标档案均硬编码；无 ELF 自动找 RTT 控制块；firmware demo 只支持 F411RE，H723ZG 未接入。
@@ -216,6 +218,7 @@
 - 横向时间条：`tools/TraceHScrollbarProbe.exe` 10 项全过——初始 HScroll 可见/VScroll 隐藏、2 s 窗口 Value/LargeChange=2000、SurfaceHeight=740−17、`h.Value=5000` 后 ViewRange.Start=trace.Start+5、WindowSeconds=1 时 LargeChange=1000、Fit 隐藏、竖向切换显示 VScroll/隐藏 HScroll、横向恢复；截图确认底部时间条与右上窗口起止标签不重叠（输出 `D:\CrawlerLab\output\trace-hscrollbar.png`，未纳入仓库）。
 - Statistics Report：`tools/StatisticsReportProbe.exe` 10 项全过——demo HTML 含 196,812 records、Zephyr-v3.0.0、Philosopher 0/idle 00、Warnings None、2 bookmarks、HTML 转义（`&lt;mark&gt;`/`&amp;`）、idle CPU `88.04 %`；Report Viewer `CurrentHtml` 6,772 字符、标题 `Statistics Report - demo_zephyr.psf`；Chrome 1200×1000 截图确认 Summary/Actor 表（输出 `D:\CrawlerLab\output\statistics-report.html/.png`，未纳入仓库）。
 - 菜单加速键：`tools/MenuAccelProbe.exe` 10 项全过——`&File` / `&View` / `F&ind` / `&Bookmarks` / `&Layout` / `Vie&ws` / `&Trace` / `T&ools` / `&Help` 全部匹配，Alt 字母 F,V,I,B,L,W,T,O,H 唯一。
+- User-event printf：`tools/UserEventPrintfProbe.exe` 23 项全过——`%d`/`%-6d`/`%08X`/`%+d`/`% d`/`%.3d`/`%#x`/`%c`/`%p`/`%ld`/`%lld`/`%f`/`%8.2f`/`%05d`/`%s`（对象表与回退）/`%%`/未知 `%q`/缺参/`%u`/`%o`；端到端 1/2 参数记录输出 `[MyChannel] value 42`、`[MyChannel] f=1.000000 d=7`。
 - Event Log 列/导出：`include thread` 855 行导出 CSV 共 856 行（含 header），首行 `"Timestamp","Actor","CPU","Event Text"`；过滤时首条数据为 `=== Trace Start ===`（边界行不参与过滤，时间 `0:00.000.000`），`thread "main"` 引号正确转义；隐藏 Timestamp/Actor 后 TEXT 首行为 `CPU<TAB>Event Text`；CPU 列已截图验证。
 - 时间格式：TimeFormatProbe 验证 demo（start `0.501373291`、tick `30.517578 us`）Human Readable 起点 `0:00.000.000`、+1 ms `0:00.001.000`；Native Ticks 起点 `0`、end `457386`；Relative Last Event 最后事件 `1`、首事件 `-457385`；Absolute 起点 `16429`；自定义 zero 后 `-0:01.000.000`/`0:00.000.000`；解析 "0:00.000.000"/"0"/"1,000" 均回到绝对秒。MainForm 的 SetTimeFormat/SetTimeOffset 调用后无异常，Trace View 导出显示整数 tick 轴标签；默认相对时间截图已验证。
 - CPU Load 高级项：CpuLoadProbe 导出 900×420 的 Histogram、Polygon、Polygon (Per Channel)、手动 Y=50% 截图（Per Channel 自动轴 8.02%）；模拟在空白处拖拽 120 px 得到 Trace View 区间 `14.409686..14.425991`，单击空白后区间清除；Configure Y-Axis 窗体 Auto=false/75% 读回正确。
