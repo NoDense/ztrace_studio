@@ -2014,6 +2014,34 @@ public sealed class MainForm : Form
             _eventLog.RefreshView();
         };
         _actorsButton.DropDownItems.Add(showAll);
+        _actorsButton.DropDownItems.Add(new ToolStripMenuItem(
+            "Select Actors", null, (_, _) => ShowSelectActors()));
+    }
+
+    private void ShowSelectActors()
+    {
+        if (_trace == null) return;
+        using var dialog = new SelectActorsForm(_trace.Actors);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        ApplyActorSelection(dialog.SelectedActors);
+    }
+
+    /// <summary>
+    /// Applies the Select Actors dialog result to every actor's Visible flag
+    /// and mirrors it into the Filter panel, legend and menu count.
+    /// </summary>
+    private void ApplyActorSelection(IEnumerable<TraceActor> selected)
+    {
+        if (_trace == null) return;
+        var visible = new HashSet<TraceActor>(
+            selected ?? Enumerable.Empty<TraceActor>());
+        foreach (TraceActor actor in _trace.Actors)
+        {
+            actor.Visible = visible.Contains(actor);
+        }
+        UpdateActorVisibility();
+        _eventLog.RefreshView();
+        _status.Text = visible.Count + " actor(s) selected";
     }
 
     private void ApplyActorColors()
