@@ -1261,6 +1261,7 @@ public sealed class MainForm : Form
                 _trace);
         _traceDoc.Viewer.BookmarkRequested += (_, time) =>
             AddBookmarkAt(time);
+        _traceDoc.Viewer.MeasureRequested += (_, _) => ShowMeasureTool();
         _traceDoc.Viewer.RelativeTimeZeroRequested += (_, time) =>
         {
             TraceFormat.CustomOffset = time;

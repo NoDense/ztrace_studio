@@ -172,6 +172,9 @@ public sealed class TraceViewerBox : Control
     /// <summary>Set as Relative Time Zero from the canvas context menu.</summary>
     public event EventHandler<double> RelativeTimeZeroRequested;
 
+    /// <summary>Open the Measure tool from the interval context menu.</summary>
+    public event EventHandler MeasureRequested;
+
     public List<TraceBookmark> Bookmarks
     {
         get => _bookmarks;
@@ -470,6 +473,21 @@ public sealed class TraceViewerBox : Control
             if (TimeSelection is { } interval) return interval.Start;
             return ViewStart + WindowSeconds / 2.0;
         }
+    }
+
+    /// <summary>
+    /// Official Shift+click measurement: from the playhead, current object
+    /// selection, or the visible window start, to the clicked time.
+    /// </summary>
+    public void MeasureTo(double time)
+    {
+        if (_trace == null) return;
+        double anchor = _hasCurrentTime
+            ? _currentTime
+            : (_selection?.Time ?? ViewStart);
+        anchor = Math.Max(_trace.Start, Math.Min(_trace.End, anchor));
+        time = Math.Max(_trace.Start, Math.Min(_trace.End, time));
+        SetTimeSelection(Math.Min(anchor, time), Math.Max(anchor, time));
     }
 
     public void SetTimeSelection(double start, double end)
@@ -2573,6 +2591,14 @@ public sealed class TraceViewerBox : Control
             return;
         }
         if (e.Button != MouseButtons.Left) return;
+        // Official Shift+click measurement: extend from the current
+        // playhead/selection to the clicked event or timestamp.
+        if ((ModifierKeys & Keys.Shift) != 0)
+        {
+            var hit = HitTestSelection(e.Location);
+            MeasureTo(hit?.Time ?? TimeAtPoint(e.Location));
+            return;
+        }
         // Official left button: clear the interval, select the hit object,
         // or arm an interval drag when the background is hit.
         ClearTimeSelection();
@@ -2647,6 +2673,16 @@ public sealed class TraceViewerBox : Control
         timeMenu.DropDownItems.Add(new ToolStripMenuItem(
             "Add Bookmark", null,
             (_, _) => BookmarkRequested?.Invoke(this, time)));
+        timeMenu.DropDownItems.Add(new ToolStripSeparator());
+        timeMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Measure...", null,
+            (_, _) => MeasureRequested?.Invoke(this, EventArgs.Empty)));
+        timeMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Clear Selected Interval", null,
+            (_, _) => ClearTimeSelection())
+        {
+            Enabled = TimeSelection.HasValue,
+        });
         menu.Items.Add(timeMenu);
 
         var context = _selection ?? HitTestSelection(point);
