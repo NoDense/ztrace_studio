@@ -60,6 +60,7 @@ public sealed class MainForm : Form
     private LiveTraceUpdate _pendingLiveUpdate;
     private bool _liveUpdateQueued;
     private LiveSettings _liveSettings = LiveSettingsStore.Load();
+    private LiveSettings _activeLiveSettings;
     private readonly System.Windows.Forms.Timer _openOcdWatchdog = new()
     {
         Interval = 5000,
@@ -1738,7 +1739,9 @@ public sealed class MainForm : Form
         _status.Text = "Starting OpenOCD RTT server...";
         try
         {
-            LiveSettings settings = _liveSettings ?? new LiveSettings();
+            LiveSettings settings = (_liveSettings ?? new LiveSettings())
+                .Clone();
+            _activeLiveSettings = settings;
             var start = await Task.Run(() =>
                 OpenOcdRunner.EnsureRunning(settings));
             _openOcd = start.Process;
@@ -1757,6 +1760,7 @@ public sealed class MainForm : Form
         {
             _live?.Dispose();
             _live = null;
+            _activeLiveSettings = null;
             _connectButton.Enabled = true;
             _status.Text = "Live connect failed";
             MessageBox.Show(this,
@@ -1775,8 +1779,9 @@ public sealed class MainForm : Form
         _status.Text = "OpenOCD exited · restarting...";
         try
         {
+            LiveSettings active = _activeLiveSettings ?? _liveSettings;
             var start = await Task.Run(() =>
-                OpenOcdRunner.EnsureRunning(_liveSettings));
+                OpenOcdRunner.EnsureRunning(active));
             if (_live == null)
             {
                 try { start.Process?.Kill(); } catch { }
@@ -1869,6 +1874,7 @@ public sealed class MainForm : Form
         }
         _live?.Dispose();
         _live = null;
+        _activeLiveSettings = null;
         if (_openOcd != null)
         {
             try
