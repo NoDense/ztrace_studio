@@ -39,6 +39,7 @@ public sealed class PsfDemoTraceProjector
         double maxTime = double.NegativeInfinity;
         var counters = new Dictionary<int, int>();
         var warningRows = new List<TraceWarning>();
+        var stamps = new List<TraceRecordStamp>();
         int recordCount = 0;
 
         foreach (var record in doc.ReadRecords())
@@ -48,6 +49,11 @@ public sealed class PsfDemoTraceProjector
             double t = firstConverter.ToSeconds(record.RawTimestamp);
             if (t < minTime) minTime = t;
             if (t > maxTime) maxTime = t;
+            stamps.Add(new TraceRecordStamp
+            {
+                Time = t,
+                Index = recordCount - 1,
+            });
 
             if (counters.TryGetValue(record.Core, out int last))
             {
@@ -92,6 +98,7 @@ public sealed class PsfDemoTraceProjector
             TickSeconds = firstConverter.Frequency > 0
                 ? 1.0 / firstConverter.Frequency
                 : 1e-6,
+            RecordStamps = stamps,
         };
         trace.Warnings.AddRange(warningRows);
         var actorsByHandle = CreateActors(trace, objects, options);

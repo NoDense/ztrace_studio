@@ -119,6 +119,16 @@ public sealed class TraceWarning
 }
 
 /// <summary>
+/// One PSF record timestamp/index pair used by the Event Index time format.
+/// Index is the 0-based record ordinal in the trace stream.
+/// </summary>
+public sealed class TraceRecordStamp
+{
+    public double Time;
+    public int Index;
+}
+
+/// <summary>
 /// One kernel object from the PSF object table (Object List view).
 /// Type comes from the Zephyr event-table class when available.
 /// </summary>
@@ -150,6 +160,8 @@ public sealed class DemoTrace
     public List<TraceActor> Actors = new();
     /// <summary>PSF kernel objects for the Object List view.</summary>
     public List<TraceObject> Objects = new();
+    /// <summary>Record time/index pairs for the Event Index time format.</summary>
+    public List<TraceRecordStamp> RecordStamps = new();
     public List<TraceEventLabel> Events = new();
     public List<TraceLogEntry> Log = new();
     public List<StateTrack> States = new();
@@ -211,6 +223,8 @@ public static class TraceFormat
     private static double _traceEnd;
     private static double _tickSeconds = 1e-6;
     private static double _customOffset;
+    private static List<TraceRecordStamp> _stamps = new();
+    private static double[] _indexTimes = Array.Empty<double>();
 
     /// <summary>Human Readable / Native Ticks; Order/WallTime are reserved.</summary>
     public static TimeFormatMode Mode { get; set; } =
@@ -234,12 +248,50 @@ public static class TraceFormat
 
     /// <summary>Sets the trace time base used by offsets and Native Ticks.</summary>
     public static void Configure(double traceStart, double traceEnd,
-        double tickSeconds)
+        double tickSeconds,
+        IReadOnlyList<TraceRecordStamp> stamps = null)
     {
         _traceStart = traceStart;
         _traceEnd = traceEnd;
         TickSeconds = tickSeconds;
+        SetIndexSource(stamps);
     }
+
+    /// <summary>
+    /// Sets the record time/index source used by TimeFormatMode.Order.
+    /// Stamps are sorted by time (ties by record index); the reverse array
+    /// maps a record index back to its timestamp for TryParseClock.
+    /// </summary>
+    public static void SetIndexSource(
+        IReadOnlyList<TraceRecordStamp> stamps)
+    {
+        _stamps = new List<TraceRecordStamp>();
+        _indexTimes = Array.Empty<double>();
+        if (stamps == null || stamps.Count == 0) return;
+        int maxIndex = -1;
+        foreach (TraceRecordStamp stamp in stamps)
+        {
+            if (stamp == null || stamp.Index < 0) continue;
+            if (stamp.Index > maxIndex) maxIndex = stamp.Index;
+        }
+        if (maxIndex < 0) return;
+        var times = new double[maxIndex + 1];
+        for (int i = 0; i < times.Length; i++) times[i] = double.NaN;
+        foreach (TraceRecordStamp stamp in stamps)
+        {
+            if (stamp == null || stamp.Index < 0) continue;
+            times[stamp.Index] = stamp.Time;
+            _stamps.Add(stamp);
+        }
+        _stamps.Sort((a, b) =>
+        {
+            int byTime = a.Time.CompareTo(b.Time);
+            return byTime != 0 ? byTime : a.Index.CompareTo(b.Index);
+        });
+        _indexTimes = times;
+    }
+
+    public static bool HasEventIndex => _stamps.Count > 0;
 
     public static double TraceStart => _traceStart;
 
@@ -268,6 +320,15 @@ public static class TraceFormat
 
     public static string Clock(double seconds)
     {
+        if (Mode == TimeFormatMode.Order)
+        {
+            int index = IndexAtTime(seconds);
+            if (index >= 0)
+            {
+                return index.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
         double value = seconds - OffsetSeconds;
         if (Mode == TimeFormatMode.Ticks)
         {
@@ -276,6 +337,34 @@ public static class TraceFormat
                 System.Globalization.CultureInfo.InvariantCulture);
         }
         return HumanClock(value);
+    }
+
+    /// <summary>
+    /// Record index whose timestamp is the last one at or before the given
+    /// time (Event Index mode); -1 when no record stamps are loaded.
+    /// </summary>
+    private static int IndexAtTime(double seconds)
+    {
+        if (_stamps.Count == 0) return -1;
+        if (seconds >= _stamps[_stamps.Count - 1].Time)
+        {
+            return _stamps[_stamps.Count - 1].Index;
+        }
+        // Upper bound of times <= seconds, then walk back to the first
+        // record with that exact timestamp (several records can share one
+        // timestamp; the trace-start boundary should show index 0).
+        int lo = 0;
+        int hi = _stamps.Count;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            if (_stamps[mid].Time <= seconds) lo = mid + 1;
+            else hi = mid;
+        }
+        int pos = Math.Max(0, lo - 1);
+        double time = _stamps[pos].Time;
+        while (pos > 0 && _stamps[pos - 1].Time == time) pos--;
+        return _stamps[pos].Index;
     }
 
     private static string HumanClock(double total)
@@ -360,6 +449,24 @@ public static class TraceFormat
         seconds = 0;
         if (string.IsNullOrWhiteSpace(text)) return false;
         text = text.Trim();
+        if (Mode == TimeFormatMode.Order)
+        {
+            text = text.Replace(",", "").Replace(" ", "");
+            if (!long.TryParse(text,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out long index))
+            {
+                return false;
+            }
+            if (index < 0 || index >= _indexTimes.Length ||
+                double.IsNaN(_indexTimes[index]))
+            {
+                return false;
+            }
+            seconds = _indexTimes[index];
+            return true;
+        }
         if (Mode == TimeFormatMode.Ticks)
         {
             text = text.Replace(",", "").Replace(" ", "");

@@ -219,9 +219,9 @@ public sealed class MainForm : Form
         displayMode.DropDownItems.Add(_mergedDisplayItem);
         view.DropDownItems.Add(displayMode);
 
-        // Official View > Time Format / Time Offset. Event Index and Wall
-        // Clock need an event-order index or a wall-clock anchor that the
-        // PSF model does not expose yet; they stay disabled.
+        // Official View > Time Format / Time Offset. Event Index maps a
+        // timestamp to the last PSF record index at or before it; Wall Clock
+        // needs a wall-clock anchor the PSF header does not expose.
         var timeFormat = new ToolStripMenuItem("Time Format");
         _timeFormatItems = new ToolStripMenuItem[4];
         string[] formatNames =
@@ -233,8 +233,7 @@ public sealed class MainForm : Form
             var mode = (TimeFormatMode)i;
             var item = new ToolStripMenuItem(formatNames[i], null,
                 (_, _) => SetTimeFormat(mode));
-            if (mode == TimeFormatMode.Order ||
-                mode == TimeFormatMode.WallTime)
+            if (mode == TimeFormatMode.WallTime)
             {
                 item.Enabled = false;
                 item.ToolTipText = "Not available for this trace data";
@@ -1605,7 +1604,8 @@ public sealed class MainForm : Form
         _trace = trace;
         _traceIsLive = live;
         ApplyActorColors();
-        TraceFormat.Configure(_trace.Start, _trace.End, _trace.TickSeconds);
+        TraceFormat.Configure(_trace.Start, _trace.End, _trace.TickSeconds,
+            _trace.RecordStamps);
         if (!live || !_liveViewInitialized)
         {
             // A custom relative-zero belongs to the previous trace/session;
