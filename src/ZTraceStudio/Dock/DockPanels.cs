@@ -15,6 +15,7 @@ namespace ZTraceStudio.Dock;
 public sealed class TraceViewDocument : DockContent
 {
     public TraceViewerBox Viewer { get; }
+    public NavigationBar NavigationBar { get; }
 
     public TraceViewDocument()
     {
@@ -27,6 +28,12 @@ public sealed class TraceViewDocument : DockContent
         Padding = new Padding(4);
         Viewer = new TraceViewerBox { Dock = DockStyle.Fill };
         Controls.Add(Viewer);
+        NavigationBar = new NavigationBar(Viewer)
+        {
+            Dock = DockStyle.Bottom,
+            Height = 52,
+        };
+        Controls.Add(NavigationBar);
     }
 
     protected override string GetPersistString() => "TraceView";

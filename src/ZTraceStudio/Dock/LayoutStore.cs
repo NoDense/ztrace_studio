@@ -32,6 +32,7 @@ public sealed class ZTraceLayoutSettings
     public bool ShowEventHotspots { get; set; } = true;
     public bool ShowSmallFragmentMarkers { get; set; }
     public bool ShowDynamicLegend { get; set; } = true;
+    public bool ShowNavigationBar { get; set; } = true;
     public HideInactiveMode HideInactiveActors { get; set; } =
         HideInactiveMode.Never;
     public bool VerticalView { get; set; } = true;

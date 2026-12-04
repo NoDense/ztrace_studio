@@ -298,6 +298,14 @@ public sealed class MainForm : Form
         _dynamicLegendItem.Click += (_, _) =>
             SetDynamicLegend(_dynamicLegendItem.Checked);
         view.DropDownItems.Add(_dynamicLegendItem);
+        var navigationBar = new ToolStripMenuItem("Navigation Bar")
+        {
+            Checked = _traceDoc.NavigationBar.Visible,
+            CheckOnClick = true,
+        };
+        navigationBar.Click += (_, _) =>
+            SetNavigationBarVisible(navigationBar.Checked);
+        view.DropDownItems.Add(navigationBar);
         // Official View menu group "Empty Columns" (jb), order
         // Always / Never / Auto. Default Never (jf.r).
         var emptyColumns = new ToolStripMenuItem("Empty Columns");
@@ -1031,6 +1039,7 @@ public sealed class MainForm : Form
         viewer.ShowEventHotspots = settings.ShowEventHotspots;
         viewer.ShowSmallFragmentMarkers = settings.ShowSmallFragmentMarkers;
         viewer.ShowDynamicLegend = settings.ShowDynamicLegend;
+        _traceDoc.NavigationBar.Visible = settings.ShowNavigationBar;
         viewer.HideInactiveActors = settings.HideInactiveActors;
         _eventLog.ShowTimestamps = settings.EventLogShowTimestamps;
         _eventLog.ShowActor = settings.EventLogShowActor;
@@ -1051,6 +1060,8 @@ public sealed class MainForm : Form
         _layoutSettings.ShowSmallFragmentMarkers =
             viewer.ShowSmallFragmentMarkers;
         _layoutSettings.ShowDynamicLegend = viewer.ShowDynamicLegend;
+        _layoutSettings.ShowNavigationBar =
+            _traceDoc.NavigationBar.Visible;
         _layoutSettings.HideInactiveActors = viewer.HideInactiveActors;
         _layoutSettings.VerticalView = viewer.Vertical;
         _layoutSettings.ViewMode = viewer.Mode;
@@ -1527,6 +1538,7 @@ public sealed class MainForm : Form
         // refresh; only the first live snapshot initializes the view.
         _traceDoc.Viewer.UpdateTrace(_trace,
             preserveView: live && _liveViewInitialized);
+        _traceDoc.NavigationBar.SetTrace(_trace);
         _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _stackDoc.Panel.UpdateTrace(_trace);
         _graphsDoc.Panel.UpdateTrace(_trace, preserveState: live);
@@ -2283,6 +2295,13 @@ public sealed class MainForm : Form
         }
     }
 
+    private void SetNavigationBarVisible(bool visible)
+    {
+        _traceDoc.NavigationBar.Visible = visible;
+        _layoutSettings.ShowNavigationBar = visible;
+        SaveUserSettings();
+    }
+
     private void SetHideInactiveMode(HideInactiveMode mode)
     {
         _traceDoc.Viewer.HideInactiveActors = mode;
@@ -2373,6 +2392,7 @@ public sealed class MainForm : Form
     {
         SyncTimeMenus();
         _traceDoc.Viewer.Invalidate();
+        _traceDoc.NavigationBar.Invalidate();
         _cpuDoc.Panel.Invalidate();
         _stackDoc.Panel.Invalidate();
         _graphsDoc.RefreshTimeFormat();
