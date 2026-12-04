@@ -19,6 +19,11 @@ public static class OpenOcdRunner
         settings ??= new LiveSettings();
         string host = settings.Host;
         int port = settings.Port;
+        if (LiveSettings.IsAutoAddress(settings.RttAddress) &&
+            !settings.TryResolveAddress(out _, out string addressError))
+        {
+            throw new InvalidOperationException(addressError);
+        }
         if (IsPortOpen(host, port)) return (false, null);
 
         bool localHost = string.Equals(host, "127.0.0.1",

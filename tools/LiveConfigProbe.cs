@@ -180,6 +180,17 @@ internal static class LiveConfigProbe
             Check("auto RTT needs existing ELF",
                 !LiveSettings.Validate(noElf, out error),
                 "error=" + error);
+            bool connectGuard = false;
+            try
+            {
+                OpenOcdRunner.EnsureRunning(noElf);
+            }
+            catch (InvalidOperationException guardError)
+            {
+                connectGuard = guardError.Message.Contains("ELF");
+            }
+            Check("connect rejects unresolved auto address",
+                connectGuard, "guard=" + connectGuard);
 
             string config = OpenOcdRunner.BuildConfig(custom);
             Check("OpenOCD config",
