@@ -123,6 +123,8 @@ public sealed class TraceViewerBox : Control
     private bool _showSmallFragmentMarkers;
     private bool _showEventHotspots = true;
     private bool _showDynamicLegend = true;
+    private readonly VScrollBar _vScroll = new();
+    private bool _syncingScroll;
     private List<TraceBookmark> _bookmarks = new();
     private static readonly Pen SmallMarkerBlack = new(Color.Black, 2f);
     private static readonly Pen SmallMarkerWhite = new(Color.White, 2f);
@@ -141,6 +143,13 @@ public sealed class TraceViewerBox : Control
                  ControlStyles.UserPaint, true);
         Cursor = Cursors.Cross;
         TabStop = true;
+        // Official je.m_c: a right-docked time scrollbar reserving 16 px.
+        _vScroll.Dock = DockStyle.Right;
+        _vScroll.Width = SystemInformation.VerticalScrollBarWidth;
+        _vScroll.Visible = false;
+        _vScroll.TabStop = false;
+        _vScroll.ValueChanged += VScroll_ValueChanged;
+        Controls.Add(_vScroll);
     }
 
     public event EventHandler<TraceSelectionEventArgs> SelectionChanged;
@@ -351,6 +360,7 @@ public sealed class TraceViewerBox : Control
         {
             if (_vertical == value) return;
             _vertical = value;
+            SyncScrollBar();
             Invalidate();
         }
     }
@@ -420,6 +430,10 @@ public sealed class TraceViewerBox : Control
     public double ViewStart => Window().Start;
 
     /// <summary>Visible time range, used by the CPU Load Graph sync.</summary>
+    /// <summary>Paint width excluding the right-docked time scrollbar.</summary>
+    private int SurfaceWidth => Math.Max(1,
+        ClientSize.Width - (_vScroll.Visible ? _vScroll.Width : 0));
+
     public (double Start, double End) ViewRange => Window();
 
     /// <summary>Selected interval; equal endpoints mean a timestamp.</summary>
@@ -806,6 +820,75 @@ public sealed class TraceViewerBox : Control
         if (start < allowedStart) start = allowedStart;
         if (start + window > allowedEnd) start = allowedEnd - window;
         _viewEnd = start + window;
+        SyncScrollBar();
+    }
+
+    /// <summary>
+    /// Maps the visible window onto the official right-hand VScrollBar.
+    /// Values are milliseconds from the trace start; the thumb size is the
+    /// visible window so a drag is a direct pan.
+    /// </summary>
+    private void SyncScrollBar()
+    {
+        if (_syncingScroll) return;
+        if (_trace == null || !_vertical)
+        {
+            if (_vScroll.Visible) _vScroll.Visible = false;
+            return;
+        }
+
+        double span = Math.Max(0, _trace.End - _trace.Start);
+        double window = Math.Max(MinWindowSeconds(),
+            Math.Min(_windowSeconds, Math.Max(span, MinWindowSeconds())));
+        long maxUnits = (long)Math.Round(span * 1000.0);
+        long largeUnits = (long)Math.Round(window * 1000.0);
+        if (span <= window + 1e-9 || maxUnits <= largeUnits + 1)
+        {
+            if (_vScroll.Visible) _vScroll.Visible = false;
+            return;
+        }
+
+        int max = (int)Math.Min(int.MaxValue, maxUnits);
+        int large = (int)Math.Max(1, Math.Min(max, largeUnits));
+        _syncingScroll = true;
+        try
+        {
+            _vScroll.Visible = true;
+            _vScroll.Minimum = 0;
+            _vScroll.Maximum = max;
+            _vScroll.LargeChange = large;
+            _vScroll.SmallChange = Math.Max(1, large / 10);
+            var (start, _) = Window();
+            int value = (int)Math.Round(
+                (start - _trace.Start) * 1000.0);
+            int maxValue = Math.Max(0, max - large);
+            value = Math.Max(0, Math.Min(maxValue, value));
+            if (_vScroll.Value != value) _vScroll.Value = value;
+        }
+        finally
+        {
+            _syncingScroll = false;
+        }
+    }
+
+    private void VScroll_ValueChanged(object sender, EventArgs e)
+    {
+        if (_syncingScroll || _trace == null || !_vertical) return;
+        double window = _windowSeconds;
+        double maxStart = Math.Max(_trace.Start, _trace.End - window);
+        double start = _trace.Start + _vScroll.Value / 1000.0;
+        start = Math.Max(_trace.Start, Math.Min(maxStart, start));
+        _follow = false;
+        _viewEnd = start + window;
+        NormalizeWindow();
+        Invalidate();
+        ViewChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        SyncScrollBar();
     }
 
     private void ZoomAt(double factor, double anchorFraction)
@@ -881,7 +964,7 @@ public sealed class TraceViewerBox : Control
     private void DrawVertical(Graphics g)
     {
         var (start, end) = Window();
-        int width = ClientSize.Width;
+        int width = SurfaceWidth;
         int height = ClientSize.Height;
 
         PrepareActorVisibility(start, end);
@@ -935,7 +1018,7 @@ public sealed class TraceViewerBox : Control
     private void DrawHorizontal(Graphics g)
     {
         var (start, end) = Window();
-        int width = ClientSize.Width;
+        int width = SurfaceWidth;
         int height = ClientSize.Height;
         PrepareActorVisibility(start, end);
         var actors = VisibleActors();
@@ -1086,7 +1169,7 @@ public sealed class TraceViewerBox : Control
                     ? _trace.States.Count * StateColumnWidth + FieldGap
                     : 0) +
                 220 + AxisWidth + 8;
-            return need > ClientSize.Width;
+            return need > SurfaceWidth;
         }
         double laneNeed = HeaderHeight + 4 + actorCount * 16 +
             FieldGap + 42 + 34;
@@ -1128,9 +1211,9 @@ public sealed class TraceViewerBox : Control
     private void DrawVerticalHeader(Graphics g)
     {
         using var header = new SolidBrush(HeaderColor);
-        g.FillRectangle(header, 0, 0, ClientSize.Width, HeaderHeight);
+        g.FillRectangle(header, 0, 0, SurfaceWidth, HeaderHeight);
         using var line = new Pen(AxisColor);
-        g.DrawLine(line, 0, HeaderHeight, ClientSize.Width, HeaderHeight);
+        g.DrawLine(line, 0, HeaderHeight, SurfaceWidth, HeaderHeight);
 
         using var bold = new SolidBrush(TextColor);
         g.DrawString("CPU 0", _fontBold, bold, (float)(_scheduleLeft + 5), 4f);
@@ -1197,7 +1280,7 @@ public sealed class TraceViewerBox : Control
                 x + StateColumnWidth / 2.0, bottom - 24);
         }
 
-        g.DrawLine(axis, 0, bottom, ClientSize.Width, bottom);
+        g.DrawLine(axis, 0, bottom, SurfaceWidth, bottom);
     }
 
     private void DrawRotatedText(Graphics g, string text, Font font,
@@ -1215,7 +1298,7 @@ public sealed class TraceViewerBox : Control
     private void DrawVerticalBackground(Graphics g, List<ActorColumn> columns,
         double start, double end)
     {
-        int width = ClientSize.Width;
+        int width = SurfaceWidth;
         using (var white = new SolidBrush(Color.White))
         {
             g.FillRectangle(white, 0, (float)_dataTop, width,
@@ -1516,7 +1599,7 @@ public sealed class TraceViewerBox : Control
 
             double textWidth = g.MeasureString(ev.Text, _fontLabel).Width;
             double boxWidth = textWidth + 2;
-            double maxWidth = ClientSize.Width - 4 - labelLeft;
+            double maxWidth = SurfaceWidth - 4 - labelLeft;
             if (boxWidth > maxWidth) boxWidth = Math.Max(10, maxWidth);
             var box = new RectangleF((float)labelLeft,
                 (float)(displayY - 8), (float)boxWidth, (float)boxHeight);
@@ -1798,7 +1881,7 @@ public sealed class TraceViewerBox : Control
             else
             {
                 float x = (float)MapX(bookmark.Time, start, end,
-                    _scheduleLeft, ClientSize.Width - 12);
+                    _scheduleLeft, SurfaceWidth - 12);
                 float bottom = (float)(_horizontalFieldVisible
                     ? _eventBottom
                     : _dataBottom);
@@ -1828,16 +1911,16 @@ public sealed class TraceViewerBox : Control
         if (_vertical)
         {
             float y = (float)MapY(_currentTime, start, end);
-            g.FillRectangle(band, 0, y - 8, ClientSize.Width, 16);
-            g.DrawLine(line, 0, y, ClientSize.Width - 26, y);
+            g.FillRectangle(band, 0, y - 8, SurfaceWidth, 16);
+            g.DrawLine(line, 0, y, SurfaceWidth - 26, y);
             var size = g.MeasureString(text, _fontClock);
             g.DrawString(text, _fontClock, Brushes.Black,
-                ClientSize.Width - size.Width - 21, y - 6);
+                SurfaceWidth - size.Width - 21, y - 6);
         }
         else
         {
             float x = (float)MapX(_currentTime, start, end, _scheduleLeft,
-                ClientSize.Width - 12);
+                SurfaceWidth - 12);
             g.FillRectangle(band, x - 8, (float)_dataTop, 16,
                 (float)Math.Max(0, _dataBottom - _dataTop));
             g.DrawLine(line, x, (float)_dataTop, x, (float)_dataBottom);
@@ -1877,7 +1960,7 @@ public sealed class TraceViewerBox : Control
             float y1 = (float)MapY(start, visibleStart, visibleEnd);
             float y2 = (float)MapY(end, visibleStart, visibleEnd);
             if (y2 < y1) (y1, y2) = (y2, y1);
-            float right = ClientSize.Width - 16;
+            float right = SurfaceWidth - 16;
             g.FillRectangle(fill, 0, y1, right,
                 Math.Max(3, y2 - y1));
             float bracketX = right - size.Width - 26;
@@ -1903,9 +1986,9 @@ public sealed class TraceViewerBox : Control
         else
         {
             float x1 = (float)MapX(start, visibleStart, visibleEnd,
-                _scheduleLeft, ClientSize.Width - 12);
+                _scheduleLeft, SurfaceWidth - 12);
             float x2 = (float)MapX(end, visibleStart, visibleEnd,
-                _scheduleLeft, ClientSize.Width - 12);
+                _scheduleLeft, SurfaceWidth - 12);
             if (x2 < x1) (x1, x2) = (x2, x1);
             float top = (float)_dataTop;
             float axisY = (float)((_horizontalFieldVisible
@@ -1942,10 +2025,10 @@ public sealed class TraceViewerBox : Control
         {
             var size = g.MeasureString(startText, _fontClock);
             g.DrawString(startText, _fontClock, brush,
-                ClientSize.Width - size.Width - 6, 0);
+                SurfaceWidth - size.Width - 6, 0);
             size = g.MeasureString(endText, _fontClock);
             g.DrawString(endText, _fontClock, brush,
-                ClientSize.Width - size.Width - 6,
+                SurfaceWidth - size.Width - 6,
                 ClientSize.Height - 15);
         }
         else
@@ -1953,7 +2036,7 @@ public sealed class TraceViewerBox : Control
             g.DrawString(startText, _fontClock, brush, 0, 0);
             var size = g.MeasureString(endText, _fontClock);
             g.DrawString(endText, _fontClock, brush,
-                ClientSize.Width - size.Width - 6,
+                SurfaceWidth - size.Width - 6,
                 ClientSize.Height - 15);
         }
     }
@@ -1962,7 +2045,7 @@ public sealed class TraceViewerBox : Control
         int laneHeight)
     {
         using var back = new SolidBrush(HeaderColor);
-        g.FillRectangle(back, 0, 0, ClientSize.Width, 24);
+        g.FillRectangle(back, 0, 0, SurfaceWidth, 24);
         using var bold = new SolidBrush(TextColor);
         g.DrawString("Trace View - Horizontal", _fontBold, bold, 8, 4);
         using var muted = new SolidBrush(MutedColor);
@@ -1983,7 +2066,7 @@ public sealed class TraceViewerBox : Control
         {
             var actor = actors[i];
             int y = (int)_dataTop + i * laneHeight;
-            g.DrawLine(grid, 0, y, ClientSize.Width, y);
+            g.DrawLine(grid, 0, y, SurfaceWidth, y);
 
             bool background = !ShowDynamicLegend;
             using var chip = new SolidBrush(actor.Color);
@@ -2005,7 +2088,7 @@ public sealed class TraceViewerBox : Control
         }
 
         double bottom = _horizontalFieldVisible ? _eventBottom : _dataBottom;
-        g.DrawLine(grid, 0, (float)_dataBottom, ClientSize.Width,
+        g.DrawLine(grid, 0, (float)_dataBottom, SurfaceWidth,
             (float)_dataBottom);
         g.DrawLine(axis, nameWidth, (float)_dataTop, nameWidth, (float)bottom);
     }
@@ -2049,9 +2132,9 @@ public sealed class TraceViewerBox : Control
             {
                 if (fragment.End <= start || fragment.Start >= end) continue;
                 double x1 = MapX(Math.Max(fragment.Start, start), start, end,
-                    nameWidth, ClientSize.Width - 12);
+                    nameWidth, SurfaceWidth - 12);
                 double x2 = MapX(Math.Min(fragment.End, end), start, end,
-                    nameWidth, ClientSize.Width - 12);
+                    nameWidth, SurfaceWidth - 12);
                 var rect = new RectangleF((float)x1, y,
                     (float)Math.Max(1, x2 - x1 - 0.4), h);
                 using var brush = new SolidBrush(actor.Color);
@@ -2076,13 +2159,13 @@ public sealed class TraceViewerBox : Control
     {
         double y = (_horizontalFieldVisible ? _eventBottom : _dataBottom) + 6;
         using var axis = new Pen(AxisColor);
-        g.DrawLine(axis, nameWidth, (float)y, ClientSize.Width - 12, (float)y);
+        g.DrawLine(axis, nameWidth, (float)y, SurfaceWidth - 12, (float)y);
         double step = ChooseTimeStep(Math.Max(1e-9, end - start));
         long first = (long)Math.Ceiling(start / step);
         using var brush = new SolidBrush(MutedColor);
         for (double t = first * step; t <= end + 1e-12; t += step)
         {
-            double x = MapX(t, start, end, nameWidth, ClientSize.Width - 12);
+            double x = MapX(t, start, end, nameWidth, SurfaceWidth - 12);
             g.DrawLine(axis, (float)x, (float)y, (float)x, (float)y + 4);
             string label = TraceFormat.Clock(t);
             var size = g.MeasureString(label, _fontClock);
@@ -2631,7 +2714,7 @@ public sealed class TraceViewerBox : Control
             double height = Math.Max(1.0, _dataBottom - _dataTop);
             return start + (point.Y - _dataTop) / height * span;
         }
-        double width = Math.Max(1.0, ClientSize.Width - _scheduleLeft - 12);
+        double width = Math.Max(1.0, SurfaceWidth - _scheduleLeft - 12);
         return start + (point.X - _scheduleLeft) / width * span;
     }
 
@@ -2660,7 +2743,7 @@ public sealed class TraceViewerBox : Control
                 Math.Max(1.0, _dataBottom - _dataTop) * span;
         }
         return (current.X - origin.X) /
-            Math.Max(1.0, ClientSize.Width - _scheduleLeft - 12) * span;
+            Math.Max(1.0, SurfaceWidth - _scheduleLeft - 12) * span;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)

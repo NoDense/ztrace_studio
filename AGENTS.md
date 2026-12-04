@@ -54,7 +54,7 @@
 - 显示设置：View > Display Size（Minimum/Small/Medium/Large；官方条厚 3/7/17/25，gap 2/2/4/4，Medium 保持已记录的 24 px 泳道间距）、Display Mode（Gantt/Compact；单 actor 字段 Compact 等同 Gantt 并抑制 hotspots，Merged 禁用）、Event Hotspots（Ctrl+D，默认开，官方不透明灰阶）、Small Fragment Markers（Ctrl+L，默认关，≤3 px 片段画官方三笔十字标记，Minimum 尺寸抑制）；上述显示设置与竖向/横向、Gantt/Flat、Hide Inactive 模式、Event Log 列显隐/Sync on Click 均写入 `settings.json`，重启恢复。
 - 时间显示：View > Time Format（Trace Time / Native Ticks；Event Index 与 Wall Clock 禁用）和 View > Time Offset（Relative Earliest Event 默认 / Relative Last Event / Absolute）；画布右键 Time > Set as Relative Time Zero 设置自定义 Offset。格式统一作用于画布轴、Event Log、CPU/Stack、Selection/Actor Overview、Bookmark Organizer、Finder/Measure/Goto Timestamp 及过滤时间解析；Native Ticks 输出整数 tick，Relative Last Event 把最后事件显示为 1 tick，自定义 zero 后更早事件显示负时钟。
 - Dynamic / Background Legend：View > Show Dynamic Legend、工具栏 Legend 按钮和 L 键共用 `TraceViewerBox.ShowDynamicLegend`，默认 Dynamic。竖向 Dynamic 保留 132 px 顶部图例（旋转 actor 名、色块、显隐勾选），Background 隐藏表头、把半透明旋转 actor/state 名和 3 px actor 色条画进泳道背景；横向 Dynamic 保留 168 px 左侧名字列（名字/prio/色块），Background 去掉名字列、把名字和 prio 半透明画在泳道内，并把 “CPU 0” 标签右移避免与标题重叠。Background 下泳道顶部名字区域仍可点击；动态图例/名字列左键选择该 actor 的上一个实例、右键选择下一个实例（无当前实例时以可见窗口中心或 playhead 为参考，到端点时钳到首/末实例）。Docked Legend 面板（Views 菜单）用 DataGridView 列出 actor 色块/名称/优先级/显隐复选框；切换经 `viewer.SetActorVisible` 与画布图例、Actors 菜单、Filter 面板同步；Actor 集合不变时原位更新复选框以保留选中行，随 Layouts 保存（persist string `DockedLegend`），默认不显示。
-- 缩放/导航：窗口模型按官方 nb.e（最小 10 tick、两侧 20% 边距、最大 5/3 trace span）；Zoom In/Out 为 x2 并保持锚点；Ctrl+滚轮 x2 按光标锚点、普通滚轮 7.5% 平移；中键拖拽平移、中键双击居中、XButton1/2 缩放；Add/Subtract、PageUp/PageDown、Home/End、Esc、方向键（竖向 Up/Down 选上/下一可见事件、Left/Right 缩放；横向按官方 90° 旋转映射）；时间轴标签用官方 26 档 tick 阶梯（按 2–20 标签选取）；Zoom Preset 为可编辑下拉，官方默认 tick 数（100 / 1.000 / …）并支持 “100 us” / “10 s” 输入；用户按 Enter 确认的预设写入 settings.json 的 ZoomPresets（最多 20 条，内置 5 档不重复保存），重启后加载；Fit/Follow、竖/横切换、Gantt/Flat 切换（Flat 仍是简化实现）；playhead 当前时间光标（点击/选中更新，官方 ARGB 带 + 时钟标签）与可见窗口起止标签（Esc 清除）。demo tick=30.5 µs（32.768 kHz），10 tick 下限=305 µs，官方 100 tick 预设≈3.05 ms；100 µs 窗口低于下限会被钳到 305 µs。
+- 缩放/导航：窗口模型按官方 nb.e（最小 10 tick、两侧 20% 边距、最大 5/3 trace span）；Zoom In/Out 为 x2 并保持锚点；Ctrl+滚轮 x2 按光标锚点、普通滚轮 7.5% 平移；中键拖拽平移、中键双击居中、XButton1/2 缩放、右侧时间 VScrollBar（16 px，毫秒值映射视图起点，LargeChange=可见窗口，Fit/全览隐藏，横向隐藏）；Add/Subtract、PageUp/PageDown、Home/End、Esc、方向键（竖向 Up/Down 选上/下一可见事件、Left/Right 缩放；横向按官方 90° 旋转映射）；时间轴标签用官方 26 档 tick 阶梯（按 2–20 标签选取）；Zoom Preset 为可编辑下拉，官方默认 tick 数（100 / 1.000 / …）并支持 “100 us” / “10 s” 输入；用户按 Enter 确认的预设写入 settings.json 的 ZoomPresets（最多 20 条，内置 5 档不重复保存），重启后加载；Fit/Follow、竖/横切换、Gantt/Flat 切换（Flat 仍是简化实现）；playhead 当前时间光标（点击/选中更新，官方 ARGB 带 + 时钟标签）与可见窗口起止标签（Esc 清除）。demo tick=30.5 µs（32.768 kHz），10 tick 下限=305 µs，官方 100 tick 预设≈3.05 ms；100 µs 窗口低于下限会被钳到 305 µs。
 - 标签点击/悬停、片段/actor 选择、Selection Details 与状态栏联动；`--horizontal` 已实机截图验证。
 
 ### 数据层
@@ -88,6 +88,7 @@
 - `tools/EventLogCategoryProbe.cs`：验证头部 User Events / Service / Info Events 快捷按钮的计数、状态同步和按钮回写。
 - `tools/ViewPresetProbe.cs`：验证 View Presets 的 JSON roundtrip、MainForm 加载/应用、同名替换与菜单列表。
 - `tools/DockedLegendProbe.cs`：验证 Docked Legend 的 10 actor 行、显隐同步、原位刷新、截图与清理。
+- `tools/TraceScrollbarProbe.cs`：验证竖向 VScrollBar 的可见性、值映射、缩放同步、Fit/横向隐藏与截图。
 - `tools/TimeFormatProbe.cs`：验证 Human Readable/Native Ticks、三种内置 offset、自定义 zero、时间解析 roundtrip，并通过 MainForm 调用 SetTimeFormat/SetTimeOffset 导出 tick 轴 PNG。
 - `tools/CpuLoadProbe.cs`：加载 demo，导出 Histogram/Polygon/Polygon (Per Channel)/手动 Y 轴截图，并模拟空白拖拽验证 Trace View 时间区间与单击清除。
 - `tools/ActorGraphProbe.cs`：加载 demo，导出 Execution/Response/Fragmentation/Separation/Period 图，验证点选实例、图例开关、Zoom/Fit、MainForm 标题/显示/范围同步。
@@ -123,8 +124,8 @@
 - 布局模式：只有 Gantt + 简化 Flat；缺 Split、Merge、Per-Core/Per-Group Gantt、Vertical Looping；Flat 引线仍指向泳道中心。
 - 每字段 Display Mode 的 Compact/Merge 真语义（当前单 actor 字段 Compact=Gantt，Merged 禁用）；官方按字段保存的 DisplaySize/DisplayMode/标记开关未实现（当前为全局设置并已持久化）。
 - 次级（跨实例）标签槽：`LabelSlotSecondary=40` 已声明未使用；无灰色文字/灰框/4+40 px 标签链（当前模型没有跨实例标签）。
-- 时间轴滚动条（垂直 VScrollBar / 横向底部时间条）；playhead 当前时间光标与可见窗口起止标签已实现。
-- 缩放/导航剩余：350 ms 缩放动画、官方自定义横向时间滚动条。
+- 竖向时间 VScrollBar 已实现；横向底部时间条未实现。playhead 当前时间光标与可见窗口起止标签已实现。
+- 缩放/导航剩余：350 ms 缩放动画、横向底部时间条/官方自定义横向滚动条。
 - Interval channels/sets、state-machine 字段、Add Interval、区间高亮、Compress State Machines。
 - Field setup：Add Field/Setup Fields、Actor Names/Metrics/Async Event/External Data 字段、字段增删排序、字段头按钮。
 - 分析叠加：Data Event Markers、Instance Lines、Activated By。
@@ -207,6 +208,7 @@
 - Event Log 快捷类别：`tools/EventLogCategoryProbe.exe` 10 项全过——基线 197,206；隐藏 Service 后 2,810（Service 194,396）、恢复 197,206；隐藏 Info / notice 后 196,046（Info 1,160）、恢复；demo 无 User events（0）；按钮勾选状态与高级过滤 Apply 双向同步。
 - View Presets：`tools/ViewPresetProbe.exe` 9 项全过——store roundtrip（Alpha 1.25–2.5、Beta 3–4）、损坏 JSON 返回空、MainForm 启动加载 2 条、ApplyViewPreset 后 ViewRange 精确 3.0–4.0、StoreViewPreset 新增 Gamma 并持久化、同名 gamma 忽略大小写替换、View Presets 菜单列出 gamma。
 - Docked Legend：`tools/DockedLegendProbe.exe` 9 项全过——10 个 actor 行、idle 00/prio 40、勾选框与 `actor.Visible` 同步、隐藏触发 `viewer.VisibilityChanged`、`RefreshActors` 原位保留行、viewer 恢复勾选、清除 trace 清空；380×420 截图确认色块/名称/优先级列（输出 `D:\CrawlerLab\output\docked-legend.png`，未纳入仓库）。
+- 竖向时间滚动条：`tools/TraceScrollbarProbe.exe` 10 项全过——初始 Visible、thumb 在末端（max 13958/large 100）、2 s 窗口 Value/LargeChange=2000、`SurfaceWidth`=940−17、`scroll.Value=5000` 后 ViewRange.Start=trace.Start+5（5.501373）、WindowSeconds=1 时 LargeChange=1000、Fit 隐藏、横向隐藏/竖向恢复；截图确认右侧 scrollbar 与时间标签不重叠（输出 `D:\CrawlerLab\output\trace-scrollbar.png`，未纳入仓库）。
 - Event Log 列/导出：`include thread` 855 行导出 CSV 共 856 行（含 header），首行 `"Timestamp","Actor","CPU","Event Text"`；过滤时首条数据为 `=== Trace Start ===`（边界行不参与过滤，时间 `0:00.000.000`），`thread "main"` 引号正确转义；隐藏 Timestamp/Actor 后 TEXT 首行为 `CPU<TAB>Event Text`；CPU 列已截图验证。
 - 时间格式：TimeFormatProbe 验证 demo（start `0.501373291`、tick `30.517578 us`）Human Readable 起点 `0:00.000.000`、+1 ms `0:00.001.000`；Native Ticks 起点 `0`、end `457386`；Relative Last Event 最后事件 `1`、首事件 `-457385`；Absolute 起点 `16429`；自定义 zero 后 `-0:01.000.000`/`0:00.000.000`；解析 "0:00.000.000"/"0"/"1,000" 均回到绝对秒。MainForm 的 SetTimeFormat/SetTimeOffset 调用后无异常，Trace View 导出显示整数 tick 轴标签；默认相对时间截图已验证。
 - CPU Load 高级项：CpuLoadProbe 导出 900×420 的 Histogram、Polygon、Polygon (Per Channel)、手动 Y=50% 截图（Per Channel 自动轴 8.02%）；模拟在空白处拖拽 120 px 得到 Trace View 区间 `14.409686..14.425991`，单击空白后区间清除；Configure Y-Axis 窗体 Auto=false/75% 读回正确。
