@@ -129,6 +129,9 @@ public sealed class TraceViewerBox : Control
     private bool _showActorNames = true;
     private readonly VScrollBar _vScroll = new();
     private readonly HScrollBar _hScroll = new();
+    private readonly Dictionary<TraceEventLabel, LabelAnimation> _labelAnim = new();
+    private readonly Dictionary<TraceEventLabel, double> _labelLast = new();
+    private readonly Timer _labelAnimTimer = new() { Interval = 16 };
     private bool _syncingScroll;
     private List<TraceBookmark> _bookmarks = new();
     private static readonly Pen SmallMarkerBlack = new(Color.Black, 2f);
@@ -163,6 +166,15 @@ public sealed class TraceViewerBox : Control
         _vScroll.TabStop = false;
         _vScroll.ValueChanged += VScroll_ValueChanged;
         Controls.Add(_vScroll);
+        _labelAnimTimer.Tick += (_, _) =>
+        {
+            if (_labelAnim.Count == 0)
+            {
+                _labelAnimTimer.Stop();
+                return;
+            }
+            Invalidate();
+        };
     }
 
     public event EventHandler<TraceSelectionEventArgs> SelectionChanged;
@@ -360,6 +372,8 @@ public sealed class TraceViewerBox : Control
         _trace = trace;
         _selection = null;
         _hoverLabel = null;
+        _labelAnim.Clear();
+        _labelLast.Clear();
 
         if (!preserveView)
         {
@@ -431,6 +445,8 @@ public sealed class TraceViewerBox : Control
         {
             if (_vertical == value) return;
             _vertical = value;
+            _labelAnim.Clear();
+            _labelLast.Clear();
             SyncScrollBar();
             Invalidate();
         }
@@ -1732,6 +1748,7 @@ public sealed class TraceViewerBox : Control
 
         var placed = BuildLabelLayout(chosen, start, end,
             _dataBottom - _dataTop);
+        AnimatePlacements(placed);
 
         int shown = 0;
         foreach (var placement in placed)
@@ -1875,6 +1892,99 @@ public sealed class TraceViewerBox : Control
         }
 
         return placed;
+    }
+
+    /// <summary>
+    /// Official 750 ms ease-out-sine label movement (spec i8: easeOutSine
+    /// x0→x1 over T=750 ms). The first appearance of a label is immediate;
+    /// later layout changes glide from the last displayed time. Panning and
+    /// zooming therefore animate the labels, matching the official view.
+    /// </summary>
+    private void AnimatePlacements(List<PlacedLabel> placed)
+    {
+        var now = DateTime.UtcNow;
+        var seen = new HashSet<TraceEventLabel>();
+        bool active = false;
+        foreach (PlacedLabel placement in placed)
+        {
+            TraceEventLabel ev = placement.Event;
+            if (ev == null) continue;
+            seen.Add(ev);
+            double target = placement.DisplayTime;
+            if (!_labelLast.TryGetValue(ev, out double last))
+            {
+                _labelLast[ev] = target;
+                continue;
+            }
+            if (!_labelAnim.TryGetValue(ev, out LabelAnimation anim))
+            {
+                if (Math.Abs(target - last) <= 1e-12)
+                {
+                    placement.DisplayTime = target;
+                    _labelLast[ev] = target;
+                    continue;
+                }
+                anim = new LabelAnimation
+                {
+                    From = last,
+                    To = target,
+                    Start = now,
+                };
+                _labelAnim[ev] = anim;
+            }
+            else if (Math.Abs(anim.To - target) > 1e-12)
+            {
+                // Layout changed while the label was in flight: restart the
+                // easing from the currently displayed position.
+                double current = AnimationValue(anim, now);
+                anim.From = current;
+                anim.To = target;
+                anim.Start = now;
+            }
+            double elapsed = (now - anim.Start).TotalMilliseconds;
+            double value;
+            if (elapsed >= 750)
+            {
+                value = anim.To;
+                _labelAnim.Remove(ev);
+            }
+            else
+            {
+                value = anim.From + (anim.To - anim.From) *
+                    Math.Sin(elapsed / 750.0 * Math.PI / 2);
+                active = true;
+            }
+            placement.DisplayTime = value;
+            _labelLast[ev] = value;
+        }
+
+        if (_labelLast.Count > 0)
+        {
+            var stale = _labelLast.Keys.Where(e => !seen.Contains(e))
+                .ToList();
+            foreach (TraceEventLabel ev in stale)
+            {
+                _labelLast.Remove(ev);
+                _labelAnim.Remove(ev);
+            }
+        }
+        if (active)
+        {
+            if (!_labelAnimTimer.Enabled) _labelAnimTimer.Start();
+        }
+        else
+        {
+            _labelAnimTimer.Stop();
+        }
+    }
+
+    private static double AnimationValue(LabelAnimation anim, DateTime now)
+    {
+        double elapsed = (now - anim.Start).TotalMilliseconds;
+        if (elapsed >= 750) return anim.To;
+        if (elapsed <= 0) return anim.From;
+        return anim.From + (anim.To - anim.From) *
+            Math.Sin(elapsed / 750.0 * Math.PI / 2);
     }
 
     /// <summary>
@@ -2408,6 +2518,7 @@ public sealed class TraceViewerBox : Control
         }
 
         var placements = BuildLabelLayout(chosen, start, end, fieldWidth);
+        AnimatePlacements(placements);
         var laneOf = new Dictionary<TraceActor, int>();
         for (int i = 0; i < actors.Count; i++) laneOf[actors[i]] = i;
 
@@ -3467,6 +3578,8 @@ public sealed class TraceViewerBox : Control
     {
         if (disposing)
         {
+            _labelAnimTimer.Stop();
+            _labelAnimTimer.Dispose();
             _font.Dispose();
             _fontSmall.Dispose();
             _fontTiny.Dispose();
@@ -3499,6 +3612,13 @@ public sealed class TraceViewerBox : Control
     {
         public TraceEventLabel Event;
         public double DisplayTime;
+    }
+
+    private sealed class LabelAnimation
+    {
+        public double From;
+        public double To;
+        public DateTime Start;
     }
 
     private sealed class LabelHit

@@ -29,7 +29,7 @@
 ### 外壳与 UI
 
 - DockPanelSuite 主界面：Trace View、CPU Load Graphs、Event Log、Selection Details、Actor Overview（内部扩展）、Filter 面板；面板可关闭并从 Views / View > Tool Windows 重开。
-- GDI+ Trace View（垂直）：24 px actor 列、17 px 条厚、4 px inset、LightGray/White 时间带、Arial 8 标签、30/40 px 标签槽、虚线连接、35 px 切线三次 Bezier、按 EventKind 填色/边框、4 圈蓝色选中辉光；固定泳道宽度、所有可见线程始终显示。
+- GDI+ Trace View（垂直）：24 px actor 列、17 px 条厚、4 px inset、LightGray/White 时间带、Arial 8 标签、30/40 px 标签槽、虚线连接、35 px 切线三次 Bezier、按 EventKind 填色/边框、4 圈蓝色选中辉光；固定泳道宽度、所有可见线程始终显示。标签显示位置按官方 `i8` 的 750 ms ease-out-sine 动画过渡（首次出现立即放置，缩放/平移/布局变化从上一显示位置滑到新目标；横向共用同一动画状态，方向切换清空）。
 - 横向 Trace View：官方 `kj.an` + `i8` 布局移植——泳道下方事件标签条、旋转 90° 文字、4+30 px slot、虚线事件连接、S 形引线、垂直时间带、底部时间轴、标签/泳道选中联动；窗口过矮时标签条折叠为热点条。
 - Actors 菜单显隐；隐藏 actor 完全移除泳道，时间带背景保留，不出现收窄列。
 - Filter 面板按官方 4.12 事件类别接线（User / Scheduling / Notice / Service；Raw 事件当前模型不产生，故不显示）：Actor 与 Event Types 勾选实时作用于 Trace View 标签和 Event Log；Actor 列表使用官方对象层级的第一步——Tasks / ISRs 两个组（按优先级排序的 actor 子节点），组勾选批量切换子项，子项变化回写组勾选，顶部 Search 过滤 actor 并隐藏空组（组复选框为二态；官方三态复选框/Queues/Mutexes 等对象组未实现，属已记录近似）。Context switch 行归 Scheduling，Call/Block/Return/Timeout/Delay 归 Service；Search 不改变勾选状态，All/None 一键启用/禁用全部 actor 与事件类别，Save/Load 将 HiddenActors/HiddenCategories 写入/读入 JSON（默认目录 `%APPDATA%\ZTraceStudio\Filters`，官方格式未知，属已记录简化）；隐藏 actor 与类别状态在实时刷新后保持，Event Log 过滤后保持滚动位置。
@@ -119,6 +119,7 @@
 - `tools/TraceOverviewProbe.cs`：加载 demo（注入 2 warnings/2 bookmarks），验证元数据、Timeline/Warnings/Bookmarks 右列表与截图。
 - `tools/BookmarkProbe.cs`：验证 bookmark 文件 roundtrip/非法文件拒绝、画布旗标命中与点击选择、Selection Details 树、右键 Remove、Organizer 跳转、Export/Import（钳位、去重、错误不改状态）与竖/横向命中截图。
 - `tools/TraceViewMenuProbe.cs`：验证画布右键 View 子菜单（Display Size/Display Mode/各显示开关/Hide Empty/禁用项）、Show Bookmarks 隐藏旗标与命中，以及点击后的属性/事件与截图。
+- `tools/LabelAnimationProbe.cs`：验证事件标签首次立即布局、视图变化启动 750 ms 动画/计时器、完成后停止、位置移动、方向切换清空动画与截图。
 - `tools/UserEventLogProbe.cs`：用合成 trace 验证 User Events (custom) 的事件筛选、Timestamp/Actor/Tab 格式、Export/Export All、文本/Regex/大小写过滤、行点击/滚动/滚轮、双向选择同步、Views 浮动窗口、settings 持久化与截图。
 - `tools/ObjectListProbe.cs`：加载 demo，验证对象表计数/类型推断（9 Thread + 1 ISR + 6 Mutex）/名称、Object List 五列与 main 行、Views 浮动窗口和截图。
 - `tools/FinderTqlProbe.cs`：加载 demo，回归 Finder TQL where（实例/事件字段、时间单位、between、括号、作用域错误、`time 1 ms` offset）。
@@ -197,7 +198,6 @@
 
 ### P3
 
-- 事件标签 750 ms ease-out-sine 位移动画。
 - 顶层菜单 Alt 加速键已实现（`&File` / `&View` / `&Events` / `F&ind` / `&Bookmarks` / `&Layout` / `Vie&ws` / `&Trace` / `T&ools` / `Wi&ndow` / `&Help`，字母 F/V/E/I/B/L/W/T/O/N/H 唯一）；菜单项加速键仍未实现。方向键已实现：竖向 Up/Down 选上/下一可见事件、Left/Right 缩放；横向按官方 90° 旋转映射（Left/Right 选事件、Up/Down 缩放）。
 - Measure 250 ms 防抖与 Ready Time（需 ready/activation 数据）。
 - Hide Inactive 精确判定：官方 `jn.b` 的时间比较在反编译中不完全明确（完全包含 vs 相交），当前按实例区间相交；Auto 溢出阈值为近似（竖向宽度 / 横向高度）。
@@ -229,6 +229,7 @@
 - Stack Usage 统计表：`tools/StackStatsProbe.exe` 5 项全过——8 个采样 actor；idle 00 Stack 320 / Free 212 / Used 108、TzCtrl 256/72/184、Philosopher 0–5 768/392/376；960×520 截图确认表头与数值列对齐（输出 `D:\CrawlerLab\output\stack-usage-stats.png`，未纳入仓库）。
 - Stack Usage 命中：`tools/StackHitProbe.exe` 3 项全过——idle 00 采样点 `(245,401)`、选中后 `viewer.Selection=idle 00 / 4.795837`、图外点不命中；tooltip 文本为 actor/时间/unused。
 - Instance Lines：`tools/InstanceLinesProbe.exe` 4 项全过——属性开关、`ViewOptionsChanged` 2 次、2.0–2.6 s 截图确认每个 actor 实例起点虚线（输出 `D:\CrawlerLab\output\instance-lines.png`，未纳入仓库）。
+- 标签动画：`tools/LabelAnimationProbe.exe` 6 项全过——首次布局 `anim=0/last=21` 且计时器停止；视图变化后 `anim=2`、计时器启动；850 ms 后 `anim=0`、计时器停止；标签位置从 `4.887687` 移到 `4.915833`；再次启动动画后切到横向，`anim=0/last=0`；截图 `D:\CrawlerLab\output\label-animation.png`（未纳入仓库）。
 - Trace View 右键 View 子菜单：`tools/TraceViewMenuProbe.exe` 20 项全过——View 子菜单存在，Display Size 4 项（Medium 勾选）、Display Mode 3 项（Gantt 勾选、Merged 禁用）、Show Actor Names/Show Dynamic Legend/Show Events/Show Bookmarks/Show Event Hotspots 默认勾选、Small Fragment Markers/Instance Lines 默认未勾选、Hide Empty 3 项（Never 勾选）、Vertical Looping/Add Field/Setup Fields/Write Fields 禁用；标签命中点 `(460,187)` 为 `k_thread_sched_resume(Philosopher 0)`，关闭 Show Events 后命中为 null；Show Actor Names 关闭/恢复属性与勾选同步；Show Bookmarks 关闭后属性/勾选同步且旗标像素从绿色 `(44,119,48)` 变为黑色 `(0,0,0)`；点击 Display Size=Large、Display Mode=Compact、Hotspots=false、Instance Lines=true、Hide Inactive=Always，ViewOptionsChanged 共 11 次；截图输出 `D:\CrawlerLab\output\trace-view-menu.png`（未纳入仓库）。
 - Object List：`tools/ObjectListProbe.exe` 10 项全过——`DemoTrace.Objects` 16 个且与 header ObjectCount 一致；9 Thread + 1 ISR（Zephyr ISR）、6 Mutex `Fork 0–5`、16 个名称解析；Object List 5 列 `Type/Name/Handle/Priority/Stack`、16 行、main 行 `Thread|main|0x200005A8|0|1024`；Views 菜单可打开浮动 `Object List`（DockState=Float），MainForm 行数 16；截图 `D:\CrawlerLab\output\object-list.png`（未纳入仓库）。
 - User Events (custom)：`tools/UserEventLogProbe.exe` 23 项全过——3 条 user event + 1 条 service 只显示 3 条；默认导出 `0:00.500.000  value 42`，Actor+Tab 为 `0:00.500.000\tmain\tvalue 42`，隐藏 Timestamp 为 `main\tvalue 42`；`queue` 过滤 1 条且 Export=1/Export All=3；`VALUE` 大小写敏感 1、忽略大小写 2；`^value\s+\d+$` 1 条、非法 regex 恢复 3 条；点击首行选中 `value 42`、滚到第 3 行点击选中 `VALUE ready`、滚轮回 0；外部选择按 SourceId 选中第 3 行、非用户事件清空；Views 菜单可打开浮动 `User Events (custom)`（DockState=Float）；MainForm 注入 2 条用户事件后点击首行选中 Trace View SourceId 900001，Trace View 选中 900002 反选日志行；Timestamp/Actor/Tab 写入 settings.json。截图见 `D:\CrawlerLab\output\user-event-log.png`（未纳入仓库）。
