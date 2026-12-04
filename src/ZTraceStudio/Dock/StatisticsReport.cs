@@ -48,6 +48,12 @@ public static class StatisticsReport
         sb.Append("<h2>Trace Summary</h2><table class=\"summary\">");
         SummaryRow(sb, "Source", string.IsNullOrEmpty(trace.SourcePath)
             ? trace.Name : trace.SourcePath);
+        string sessionDescription = SessionDescriptionStore.Load(
+            SessionDescriptionStore.KeyFor(trace));
+        if (!string.IsNullOrWhiteSpace(sessionDescription))
+        {
+            SummaryRow(sb, "Session description", sessionDescription);
+        }
         SummaryRow(sb, "Platform", trace.PlatformVersion);
         SummaryRow(sb, "PSF version",
             "0x" + trace.PsfVersion.ToString("X2",

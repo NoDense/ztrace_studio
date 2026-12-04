@@ -154,6 +154,9 @@ public sealed class MainForm : Form
         _recentMenu = new ToolStripMenuItem("Recent Traces");
         _recentMenu.DropDownOpening += (_, _) => RebuildRecentMenu();
         file.DropDownItems.Add(_recentMenu);
+        file.DropDownItems.Add(new ToolStripMenuItem(
+            "Session &Description...", null,
+            (_, _) => ShowSessionDescription()));
         file.DropDownItems.Add(new ToolStripSeparator());
         file.DropDownItems.Add(new ToolStripMenuItem("Save Trace As...", null,
             (_, _) => SaveTraceAs()));
@@ -2679,6 +2682,22 @@ public sealed class MainForm : Form
         {
             _overviewForm.SetTrace(_trace, _bookmarks);
         }
+    }
+
+    private void ShowSessionDescription()
+    {
+        if (_trace == null) return;
+        string key = SessionDescriptionStore.KeyFor(_trace);
+        using var dialog = new SessionDescriptionForm(
+            SessionDescriptionStore.Load(key));
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        SessionDescriptionStore.Save(key, dialog.Description);
+        _overviewForm?.SetTrace(_trace, _bookmarks);
+        if (_statisticsReport != null && !_statisticsReport.IsDisposed)
+        {
+            _statisticsReport.SetTrace(_trace, _bookmarks);
+        }
+        _status.Text = "Session description saved";
     }
 
     private void ShowStatisticsReport()
