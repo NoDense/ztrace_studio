@@ -176,6 +176,13 @@ public sealed class TraceViewerBox : Control
             }
             Invalidate();
         };
+        VisibleChanged += (_, _) =>
+        {
+            if (Visible) return;
+            _labelAnimTimer.Stop();
+            _labelAnim.Clear();
+            _labelLast.Clear();
+        };
     }
 
     public event EventHandler<TraceSelectionEventArgs> SelectionChanged;

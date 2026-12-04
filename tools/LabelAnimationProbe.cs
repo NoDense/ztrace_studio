@@ -91,9 +91,23 @@ internal static class LabelAnimationProbe
                 "mid=" + mid.ToString("0.000000") + " settled=" +
                 settled.ToString("0.000000"));
 
+            // Hiding the view must stop the 16 ms timer and clear state.
+            viewer.SetView(trace.Start + 4.0, trace.Start + 5.0);
+            viewer.Refresh();
+            Application.DoEvents();
+            bool startedHide = animations.Count > 0;
+            viewer.Visible = false;
+            Check("hiding stops animation",
+                startedHide && animations.Count == 0 &&
+                last.Count == 0 && !timer.Enabled,
+                "started=" + startedHide + " anim=" +
+                animations.Count + " timer=" + timer.Enabled);
+            viewer.Visible = true;
+            Application.DoEvents();
+
             // Starting another animation and switching orientation must
             // discard the per-label state.
-            viewer.SetView(trace.Start + 4.0, trace.Start + 5.0);
+            viewer.SetView(trace.Start + 4.2, trace.Start + 5.2);
             viewer.Refresh();
             Application.DoEvents();
             bool started = animations.Count > 0;
