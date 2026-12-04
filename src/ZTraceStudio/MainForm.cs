@@ -81,6 +81,9 @@ public sealed class MainForm : Form
     private ToolStripMenuItem _layoutsMenu;
     private ToolStripMenuItem _recentMenu;
     private ManageLayoutsForm _manageLayoutsForm;
+    private readonly List<ViewPreset> _viewPresets = ViewPresetStore.Load();
+    private ToolStripMenuItem _viewPresetsMenu;
+    private ViewPresetManagerForm _viewPresetManager;
     private readonly HashSet<Control> _dropTargets = new();
     private DemoTrace _trace;
     private bool _syncing;
@@ -383,6 +386,11 @@ public sealed class MainForm : Form
         eventLogView.DropDownItems.Add(showActorMarker);
         view.DropDownItems.Add(new ToolStripSeparator());
         view.DropDownItems.Add(eventLogView);
+        view.DropDownItems.Add(new ToolStripSeparator());
+        _viewPresetsMenu = new ToolStripMenuItem("View Presets");
+        _viewPresetsMenu.DropDownOpening += (_, _) =>
+            RebuildViewPresetsMenu();
+        view.DropDownItems.Add(_viewPresetsMenu);
 
         // Official View > Tool Windows (first group).
         var toolWindows = new ToolStripMenuItem("Tool Windows");
@@ -2339,6 +2347,83 @@ public sealed class MainForm : Form
     private void GetViewAreaFromTrace()
     {
         _eventLog.SelectRowAtTime(_traceDoc.Viewer.ViewStart, true);
+    }
+
+    private void RebuildViewPresetsMenu()
+    {
+        _viewPresetsMenu.DropDownItems.Clear();
+        _viewPresetsMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Save Current View...", null,
+            (_, _) => SaveCurrentViewPreset()));
+        _viewPresetsMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Manage Presets...", null,
+            (_, _) => ShowViewPresetManager()));
+        if (_viewPresets.Count == 0) return;
+        _viewPresetsMenu.DropDownItems.Add(new ToolStripSeparator());
+        foreach (ViewPreset preset in _viewPresets
+                     .OrderBy(p => p.Name,
+                         StringComparer.OrdinalIgnoreCase))
+        {
+            var item = new ToolStripMenuItem(preset.Name);
+            item.ToolTipText = TraceFormat.Clock(preset.Start) + " - " +
+                               TraceFormat.Clock(preset.End);
+            item.Click += (_, _) => ApplyViewPreset(preset);
+            _viewPresetsMenu.DropDownItems.Add(item);
+        }
+    }
+
+    private void SaveCurrentViewPreset()
+    {
+        var (start, end) = _traceDoc.Viewer.ViewRange;
+        using var dialog = new ViewPresetNameForm(
+            "Preset " + (_viewPresets.Count + 1),
+            TraceFormat.Clock(start) + " - " + TraceFormat.Clock(end));
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        string name = dialog.PresetName;
+        if (name.Length == 0) return;
+        StoreViewPreset(name, start, end);
+        _status.Text = "View preset saved: " + name;
+    }
+
+    private void StoreViewPreset(string name, double start, double end)
+    {
+        _viewPresets.RemoveAll(p => string.Equals(p.Name, name,
+            StringComparison.OrdinalIgnoreCase));
+        _viewPresets.Add(new ViewPreset
+        {
+            Name = name,
+            Start = start,
+            End = end,
+        });
+        ViewPresetStore.Save(_viewPresets);
+        if (_viewPresetManager != null &&
+            !_viewPresetManager.IsDisposed)
+        {
+            _viewPresetManager.RefreshList();
+        }
+    }
+
+    private void ApplyViewPreset(ViewPreset preset)
+    {
+        if (preset == null) return;
+        _traceDoc.Viewer.SetView(preset.Start, preset.End);
+        _status.Text = "View preset: " + preset.Name;
+    }
+
+    private void ShowViewPresetManager()
+    {
+        if (_viewPresetManager == null || _viewPresetManager.IsDisposed)
+        {
+            _viewPresetManager = new ViewPresetManagerForm(_viewPresets);
+            _viewPresetManager.FormClosed += (_, _) =>
+                _viewPresetManager = null;
+            _viewPresetManager.Show(this);
+        }
+        else
+        {
+            _viewPresetManager.Activate();
+            _viewPresetManager.RefreshList();
+        }
     }
 
     private FinderForm EnsureFinder()
