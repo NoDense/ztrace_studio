@@ -48,6 +48,9 @@ public sealed class ZTraceLayoutSettings
     public bool EventLogShowEventTypeMarker { get; set; } = true;
     public bool EventLogShowActorMarker { get; set; } = true;
     public bool EventLogSyncOnClick { get; set; } = true;
+    public bool UserEventLogTimestamp { get; set; } = true;
+    public bool UserEventLogActor { get; set; }
+    public bool UserEventLogTab { get; set; }
 
     public bool Maximized { get; set; }
 
