@@ -20,7 +20,7 @@
 - 本项目实现设计记录：`docs/design/horizontal-event-field.json`、`docs/design/psfs-snapshot.json`。
 - 固件侧：`D:/zephyr_app/apps/percepio_trace_demo`（NUCLEO-F411RE），使用 `CONFIG_PERCEPIO_TRC_START_MODE_START_FROM_HOST=y`，RTT up channel 1（8192 B）、down channel 1（32 B，`TzCtrl`），`CONFIG_PERCEPIO_TRC_CFG_STREAM_PORT_RTT_MODE_NO_BLOCK_SKIP=y`。
 - 实时链路：OpenOCD `interface/stlink-dap.cfg` + `target/stm32f4x.cfg`，`_SEGGER_RTT` 地址 `0x20000110`，`rtt polling_interval 5`（默认 100 ms 会丢约 90% 事件），RTT server 端口 9090 / channel 1。
-- 录制/采集配置默认值：host 127.0.0.1、port 9090、channel 1、CB 0x20000110、RTT size 0x1000、adapter 4000 kHz、polling 5 ms、stlink-dap、stm32f4x；Trace > Live Configuration... 可修改并写入 `%APPDATA%\ZTraceStudio\live-settings.json`，下次 Connect Live/OpenOCD 重启生效。
+- 录制/采集配置默认值：host 127.0.0.1、port 9090、channel 1、CB 0x20000110、RTT size 0x1000、adapter 4000 kHz、polling 5 ms、stlink-dap、stm32f4x；Trace > Live Configuration... 可修改并写入 `%APPDATA%\ZTraceStudio\live-settings.json`，下次 Connect Live/OpenOCD 重启生效。可选择 zephyr.elf 并用 `_SEGGER_RTT` 符号自动填地址（地址留空或 `auto` 时连接前解析）。
 - 本机 OpenOCD：`D:/zephyr-sdk/hosttools/openocd/bin/openocd.exe`；烧录经 `D:/zephyr-rtos/.venv/Scripts/west.exe`，需从 `D:/zephyr-rtos` 目录执行。
 - 命令行：`--live` 实时连接、`--horizontal` 横向启动、`--open <file.psf|.psfs|.bin>` 启动时打开 trace。
 
@@ -78,7 +78,7 @@
 - 实时录制：工具栏 Record / Trace 菜单把当前会话缓冲与后续 RTT 数据写入 `.psf`；新会话 header/写失败/断线时自动停止。
 - 实时 RTT：stop/start 8 字节命令握手（`01 01 00 00 00 00 FD FF` / 停止 `01 00 00 00 00 00 FE FF`）；OpenOCD accept 后早期写入可能丢失，会重试到首个 header 解析成功。
 - 实时自愈：目标复位/停止流 2.5 s → 断开重连（OpenOCD 长连接会持有失效 RTT 指针，必须重连）；解析连续 3 s 失败同样重连；MainForm 监督本程序启动的 OpenOCD，进程退出自动重启。
-- 实时配置：Trace > Live Configuration... 无模式对话框编辑 host/port/RTT channel/CB address/RTT search size(hex)/adapter kHz/polling ms/OpenOCD interface/target/可执行文件路径；校验端口/channel/hex 地址/大小/速率/轮询/openocd 存在性，OK 保存到 `%APPDATA%\ZTraceStudio\live-settings.json` 并在状态栏提示（已连接时下次连接生效）；默认值与旧硬编码一致，Connect Live 与 OpenOCD watchdog 都使用该配置；非 127.0.0.1/localhost 的 host 只检查端口可达，要求用户手动启动 OpenOCD，不再尝试本地启动。
+- 实时配置：Trace > Live Configuration... 无模式对话框编辑 host/port/RTT channel/CB address/RTT search size(hex)/adapter kHz/polling ms/OpenOCD interface/target/可执行文件路径/Firmware ELF；可从 ELF 的 `_SEGGER_RTT` 符号填地址，地址留空或 `auto` 时连接前用 ELF 解析；校验端口/channel/hex 地址/大小/速率/轮询/openocd/ELF 存在性，OK 保存到 `%APPDATA%\ZTraceStudio\live-settings.json` 并在状态栏提示（已连接时下次连接生效）；默认值与旧硬编码一致，Connect Live 与 OpenOCD watchdog 都使用该配置；非 127.0.0.1/localhost 的 host 只检查端口可达，要求用户手动启动 OpenOCD，不再尝试本地启动。ELF 解析支持 32/64 位小端 section symbol table（SYMTAB/DYNSYM），用于真实 zephyr.elf。
 - 实时视图状态保持：首次快照后不再每秒强制 1 s/Follow；用户缩放/平移/暂停跟随在刷新后保留。
 - 实例分组：`TraceInstanceTracker` 处理 0x030 TaskReady、StatusBlocks/Return、0x03C/0x03D InstanceEnd、ISR begin/exit；官方 demo 464 instances（0 invariant violations），snapshot fixture 41 instances；CPU Usage 合计约 100%。THREAD_INIT 的 StackSize 与 0x0EA 最小未用栈已存入 `TraceActor.StackSize` / `MinUnusedStack`（demo：main 1024 / idle 320 / TzCtrl 256 / Philosophers 768），暂未渲染。
 
@@ -88,7 +88,7 @@
 - `tools/SnapshotProbe.cs`：输出 `.psfs` marker/ring/retained/timestamp 校验值。
 - `tools/RecordProbe.cs`：连接 RTT、录制指定文件。
 - `tools/RecoveryProbe.cs`：连接后通过 OpenOCD telnet `reset run`，验证复位恢复。
-- `tools/LiveConfigProbe.cs`：验证 LiveSettings 默认值/JSON roundtrip/损坏回退、校验规则、OpenOCD config/arguments 生成、Live Configuration 对话框字段/接受/截图、MainForm 菜单与应用保存。
+- `tools/LiveConfigProbe.cs`：验证 LiveSettings 默认值/JSON roundtrip/损坏回退、校验规则、ELF `_SEGGER_RTT` 解析（真实 zephyr.elf 0x20000110/0x20001010）与 auto 地址、OpenOCD config/arguments 生成、Live Configuration 对话框字段/ELF 按钮/接受/截图、MainForm 菜单与应用保存。
 - `tools/capture_window.ps1`：启动/附加 ZTraceStudio 并用 PrintWindow 截图（支持 `-Arguments`、`-Attach`）。
 - `tools/WorkspaceProbe.cs`：in-process 检查显示设置/Event Log 列恢复、Recent Traces 菜单、Trace View PNG 导出、布局加载/Reset/Manage Layouts（会读写 `%APPDATA%\ZTraceStudio` 的 settings/autosave，运行前先备份）。
 - `tools/EventLogProbe.cs`：加载 demo PSF，验证 Event Log 基线/过滤计数、Start/End 边界行、Show Start and End 开关、CSV 导出首末行。
@@ -191,7 +191,7 @@
 - User-event printf 已支持 flags（`-+`/空格/`0`/`#`）、宽度/精度、`h/hh/l/ll/z/j/t/L`、`%d/i/u/o/x/X/c/s/p/f/F/e/E/g/G/%%`；`%s` 走对象表解析（未注册句柄显示 `0x…`），`%p` 按 4/8 字节字宽，`%f` 按 float32 位型解释（32 位 varargs 近似），未知格式保留原文并继续。剩余：`%n` 与 `*` 宽度/精度的真实参数语义未验证（TraceRecorder 按每个 `%` 计一个参数）。
 - 内核对象状态建模：优先级变更不更新 actor、InstanceEnd 不关闭片段、mutex/semaphore/queue/heap 状态、堆分配历史、栈高水位均缺失。
 - Snapshot 采集工作流：无 Record Snapshot、target halt/resume/reset、RingBuffer snapshot 端口；固件只有 RTT streaming。
-- 采集配置剩余：无 ELF 自动查找 RTT 控制块；firmware demo 只支持 F411RE，H723ZG 未接入；远程 host 需手动启动 OpenOCD（本地启动逻辑仅在 localhost）。
+- 采集配置剩余：需手动选择 firmware ELF（未自动发现构建目录）；firmware demo 只支持 F411RE，H723ZG 未接入；远程 host 需手动启动 OpenOCD（本地启动逻辑仅在 localhost）。
 - 事件丢失诊断：counter gap 保留最多 1000 条并进入 Trace Warnings；无丢包统计/recorder warning；RTT SKIP 模式的丢弃无法直接上报。
 - 大 trace 预览/部分加载/内存估计（当前整文件读入 + 全量投影）。
 
@@ -217,7 +217,7 @@
 - snapshot fixture：`D:/tracealyzer_analysis/extracted/Zephyr/demo_zephyr.psfs`，期望值见上文；`tools/SnapshotProbe.exe` 可直接回归。
 - 实例模型：demo_zephyr.psf 464 instances、demo_zephyr.psfs 41；检查 response≥execution、fragmentation≥1、实例 index 连续、start 单调。
 - 实时：F411RE 烧录 `apps/percepio_trace_demo`，OpenOCD 就绪后运行 `ZTraceStudio.exe --live`；标题变为 `live.psf`、状态栏记录数持续增长即正常。Live Configuration 默认值保持不变时连接行为与旧硬编码一致。
-- 实时配置：`tools/LiveConfigProbe.exe` 14 项全过——缺失文件默认 127.0.0.1:9090/ch1/0x20000110/0x1000/4000 kHz/5 ms/stlink-dap/stm32f4x；自定义设置 JSON roundtrip、损坏回退默认；9 类非法值全部拒绝；`BuildConfig` 含 `adapter speed 1234`/`rtt setup 0x20000200 0x2000`/`polling_interval 7`/`server start 9191 2`，`BuildArguments` 为 `-f interface/test.cfg -f target/test.cfg -f "C:\temp\ztrace_rtt_demo.cfg"`；对话框字段/RTT size `0x2000`/OK 接受，截图 `D:\CrawlerLab\output\live-config.png`；Trace 菜单存在 `Live Configuration...`，MainForm 应用 198.51.100.7:9191 并持久化、状态栏 `Live configuration saved`（未纳入仓库）。
+- 实时配置：`tools/LiveConfigProbe.exe` 21 项全过——缺失文件默认 127.0.0.1:9090/ch1/0x20000110/0x1000/4000 kHz/5 ms/stlink-dap/stm32f4x；自定义设置 JSON roundtrip、损坏回退默认；9 类非法值全部拒绝；真实 ELF 符号解析 `build_percepio_trace_demo` → `0x20000110`、`build_alarm_manager_f411re_rtt` → `0x20001010`，非 ELF 拒绝；`auto` 地址从 ELF 解析且 BuildConfig 为 `rtt setup 0x20000110 0x2000`，缺失 ELF 被拒绝；`BuildConfig` 含 `adapter speed 1234`/`rtt setup 0x20000200 0x2000`/`polling_interval 7`/`server start 9191 2`，`BuildArguments` 为 `-f interface/test.cfg -f target/test.cfg -f "C:\temp\ztrace_rtt_demo.cfg"`；对话框字段/RTT size `0x2000`/Firmware ELF/From ELF 解析/OK 接受，截图 `D:\CrawlerLab\output\live-config.png`；Trace 菜单存在 `Live Configuration...`，MainForm 应用 198.51.100.7:9191 并持久化、状态栏 `Live configuration saved`（未纳入仓库）。
 - 复位恢复：`tools/RecoveryProbe.exe`（内部通过 OpenOCD telnet `reset run`），应在数秒内自动重连并恢复。
 - OpenOCD 崩溃恢复：`tools/watchdog_test.ps1`，应自动重启 OpenOCD 并恢复 `live.psf`。
 - Timestamp converter：合成 type 1–6 回归全部通过——type 1 `0/500/1000` → `0/0.5/1 s`，type 2 `0xFFFFFFFF/0xFFFFFFFE/0xFFFFFFFD` → `0/1/2 ms`，type 3/4 的 24+8 复合值在 period=1000、1 MHz 下按 `0/100 us/1 ms/1.1 ms` 递增，type 5/6 custom periodic 回绕正确；demo type 1 仍为 196,812 records / 10 actors / 2,851 labels / 1,648 switches / 0 warnings，start `0.501373291`、end `14.459686279`、tick `30.517578 us` 不变；snapshot fixture 仍为 261/3/159/201/60、0.80000025 s。

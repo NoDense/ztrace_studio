@@ -23,6 +23,7 @@ public sealed class LiveConfigurationForm : Form
     private readonly NumericUpDown _polling = new();
     private readonly TextBox _interface = new();
     private readonly TextBox _target = new();
+    private readonly TextBox _firmwareElf = new();
     private readonly TextBox _openocd = new();
     private readonly Button _ok = new();
     private readonly Button _cancel = new();
@@ -31,8 +32,8 @@ public sealed class LiveConfigurationForm : Form
     {
         settings ??= new LiveSettings();
         Text = "Live Configuration";
-        ClientSize = new Size(620, 390);
-        MinimumSize = new Size(540, 360);
+        ClientSize = new Size(620, 440);
+        MinimumSize = new Size(540, 400);
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
         MinimizeBox = false;
@@ -61,8 +62,27 @@ public sealed class LiveConfigurationForm : Form
         _channel.Maximum = 15;
         _channel.Value = Math.Max(_channel.Minimum,
             Math.Min(_channel.Maximum, settings.Channel));
-        AddRow(layout, "RTT control block address", _address);
+        var addressPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            Margin = new Padding(0),
+        };
+        addressPanel.ColumnStyles.Add(
+            new ColumnStyle(SizeType.Percent, 100f));
+        addressPanel.ColumnStyles.Add(
+            new ColumnStyle(SizeType.Absolute, 86f));
+        _address.Dock = DockStyle.Fill;
         _address.Text = settings.RttAddress;
+        var fromElf = new Button
+        {
+            Text = "From ELF...",
+            Dock = DockStyle.Fill,
+        };
+        fromElf.Click += (_, _) => ResolveRttFromElf();
+        addressPanel.Controls.Add(_address, 0, 0);
+        addressPanel.Controls.Add(fromElf, 1, 0);
+        AddRow(layout, "RTT control block address", addressPanel);
         AddRow(layout, "RTT search size (hex)", _size);
         _size.Hexadecimal = true;
         _size.Minimum = 0x100;
@@ -83,6 +103,27 @@ public sealed class LiveConfigurationForm : Form
         _interface.Text = settings.InterfaceConfig;
         AddRow(layout, "OpenOCD target config", _target);
         _target.Text = settings.TargetConfig;
+
+        var elfPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            Margin = new Padding(0),
+        };
+        elfPanel.ColumnStyles.Add(
+            new ColumnStyle(SizeType.Percent, 100f));
+        elfPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78f));
+        _firmwareElf.Dock = DockStyle.Fill;
+        _firmwareElf.Text = settings.FirmwareElf;
+        var browseElf = new Button
+        {
+            Text = "Browse...",
+            Dock = DockStyle.Fill,
+        };
+        browseElf.Click += (_, _) => BrowseFirmwareElf();
+        elfPanel.Controls.Add(_firmwareElf, 0, 0);
+        elfPanel.Controls.Add(browseElf, 1, 0);
+        AddRow(layout, "Firmware ELF (optional)", elfPanel);
 
         var pathPanel = new TableLayoutPanel
         {
@@ -149,6 +190,42 @@ public sealed class LiveConfigurationForm : Form
         layout.Controls.Add(control, 1, row);
     }
 
+    private void BrowseFirmwareElf()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Select firmware ELF",
+            Filter = "ELF files (*.elf)|*.elf|All files (*.*)|*.*",
+        };
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            _firmwareElf.Text = dialog.FileName;
+            ResolveRttFromElf();
+        }
+    }
+
+    private void ResolveRttFromElf()
+    {
+        string elf = _firmwareElf.Text.Trim();
+        if (string.IsNullOrEmpty(elf))
+        {
+            MessageBox.Show(this, "Select a firmware ELF first.",
+                "Live Configuration", MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+        if (!ElfSymbolReader.TryFindSymbol(elf, "_SEGGER_RTT",
+                out ulong value, out string error))
+        {
+            MessageBox.Show(this,
+                "Could not find _SEGGER_RTT:\n" + error,
+                "Live Configuration", MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
+        }
+        _address.Text = "0x" + value.ToString("X");
+    }
+
     private void BrowseOpenOcd()
     {
         using var dialog = new OpenFileDialog
@@ -170,6 +247,7 @@ public sealed class LiveConfigurationForm : Form
             Port = (int)_port.Value,
             Channel = (int)_channel.Value,
             RttAddress = _address.Text.Trim(),
+            FirmwareElf = _firmwareElf.Text.Trim(),
             RttSize = (int)_size.Value,
             AdapterKhz = (int)_adapter.Value,
             PollingIntervalMs = (int)_polling.Value,

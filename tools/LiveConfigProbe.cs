@@ -142,6 +142,45 @@ internal static class LiveConfigProbe
                 rejected == invalid.Length,
                 "rejected=" + rejected + "/" + invalid.Length);
 
+            const string demoElf =
+                "D:/zephyr_app/build_percepio_trace_demo/zephyr/zephyr.elf";
+            const string alarmElf =
+                "D:/zephyr_app/build_alarm_manager_f411re_rtt/zephyr/zephyr.elf";
+            bool demoFound = ElfSymbolReader.TryFindSymbol(demoElf,
+                "_SEGGER_RTT", out ulong demoRtt, out string elfError);
+            Check("ELF demo RTT symbol",
+                demoFound && demoRtt == 0x20000110UL,
+                "value=0x" + demoRtt.ToString("X") + " error=" +
+                elfError);
+            bool alarmFound = ElfSymbolReader.TryFindSymbol(alarmElf,
+                "_SEGGER_RTT", out ulong alarmRtt, out error);
+            Check("ELF alarm RTT symbol",
+                alarmFound && alarmRtt == 0x20001010UL,
+                "value=0x" + alarmRtt.ToString("X") + " error=" +
+                error);
+            string invalidElf = Path.Combine(Path.GetTempPath(),
+                "ztrace_invalid.elf");
+            File.WriteAllText(invalidElf, "not an elf");
+            Check("ELF invalid rejected",
+                !ElfSymbolReader.TryFindSymbol(invalidElf, "_SEGGER_RTT",
+                    out _, out error),
+                "error=" + error);
+
+            LiveSettings auto = custom.Clone();
+            auto.RttAddress = "auto";
+            auto.FirmwareElf = demoElf;
+            Check("auto RTT resolves",
+                auto.GetRttAddress() == "0x20000110" &&
+                LiveSettings.Validate(auto, out error) &&
+                OpenOcdRunner.BuildConfig(auto).Contains(
+                    "rtt setup 0x20000110 0x2000"),
+                "address=" + auto.GetRttAddress() + " error=" + error);
+            LiveSettings noElf = auto.Clone();
+            noElf.FirmwareElf = @"Z:\missing\zephyr.elf";
+            Check("auto RTT needs existing ELF",
+                !LiveSettings.Validate(noElf, out error),
+                "error=" + error);
+
             string config = OpenOcdRunner.BuildConfig(custom);
             Check("OpenOCD config",
                 config.Contains("adapter speed 1234") &&
@@ -156,7 +195,9 @@ internal static class LiveConfigProbe
                              "-f \"C:\\temp\\ztrace_rtt_demo.cfg\"",
                 arguments);
 
-            using (var dialog = new LiveConfigurationForm(custom))
+            LiveSettings dialogSettings = custom.Clone();
+            dialogSettings.FirmwareElf = demoElf;
+            using (var dialog = new LiveConfigurationForm(dialogSettings))
             {
                 dialog.Show();
                 Application.DoEvents();
@@ -178,6 +219,15 @@ internal static class LiveConfigProbe
                         "_port")).Value);
                 Check("dialog rtt size text",
                     dialog.RttSizeText == "0x2000", dialog.RttSizeText);
+                var elfField = (TextBox)Field(dialog, "_firmwareElf");
+                Check("dialog firmware ELF field",
+                    elfField.Text == demoElf, elfField.Text);
+                var addressField = (TextBox)Field(dialog, "_address");
+                addressField.Text = "auto";
+                Call(dialog, "ResolveRttFromElf");
+                Check("dialog resolves RTT from ELF",
+                    addressField.Text == "0x20000110",
+                    addressField.Text);
 
                 Directory.CreateDirectory("D:/CrawlerLab/output");
                 string png = "D:/CrawlerLab/output/live-config.png";
@@ -197,9 +247,12 @@ internal static class LiveConfigProbe
                     dialog.DialogResult == DialogResult.OK &&
                     dialog.Settings != null &&
                     dialog.Settings.Port == 9191 &&
-                    dialog.Settings.RttAddress == "0x20000200",
+                    dialog.Settings.RttAddress == "0x20000110" &&
+                    dialog.Settings.FirmwareElf == demoElf,
                     "result=" + dialog.DialogResult + " port=" +
-                    (dialog.Settings?.Port.ToString() ?? "-"));
+                    (dialog.Settings?.Port.ToString() ?? "-") +
+                    " address=" +
+                    (dialog.Settings?.RttAddress ?? "-"));
             }
 
             using (var form = new MainForm())

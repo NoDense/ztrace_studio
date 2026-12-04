@@ -83,7 +83,7 @@ public static class OpenOcdRunner
         return
             $"adapter speed {settings.AdapterKhz}\n" +
             "init\n" +
-            $"rtt setup {settings.RttAddress} " +
+            $"rtt setup {settings.GetRttAddress()} " +
             $"0x{settings.RttSize:X} \"SEGGER RTT\"\n" +
             "rtt start\n" +
             // OpenOCD's 100 ms default drains only ~10 KB/s, while the

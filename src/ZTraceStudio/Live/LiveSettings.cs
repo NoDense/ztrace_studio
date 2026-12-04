@@ -16,7 +16,10 @@ public sealed class LiveSettings
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 9090;
     public int Channel { get; set; } = 1;
+    /// <summary>"auto" (or empty) resolves from <see cref="FirmwareElf"/>.</summary>
     public string RttAddress { get; set; } = "0x20000110";
+    /// <summary>Zephyr zephyr.elf used when RTT address is auto.</summary>
+    public string FirmwareElf { get; set; } = "";
     public int RttSize { get; set; } = 0x1000;
     public int AdapterKhz { get; set; } = 4000;
     public int PollingIntervalMs { get; set; } = 5;
@@ -26,6 +29,50 @@ public sealed class LiveSettings
     public string OpenOcdPath { get; set; } = "";
 
     public LiveSettings Clone() => (LiveSettings)MemberwiseClone();
+
+    /// <summary>
+    /// Returns the configured RTT address, resolving _SEGGER_RTT from the
+    /// firmware ELF when the address is "auto" or empty.
+    /// </summary>
+    public string GetRttAddress()
+    {
+        if (!IsAutoAddress(RttAddress)) return (RttAddress ?? "").Trim();
+        if (!string.IsNullOrWhiteSpace(FirmwareElf) &&
+            ElfSymbolReader.TryFindSymbol(FirmwareElf, "_SEGGER_RTT",
+                out ulong value, out _))
+        {
+            return "0x" + value.ToString("X");
+        }
+        return (RttAddress ?? "").Trim();
+    }
+
+    public bool TryResolveAddress(out string address, out string error)
+    {
+        address = GetRttAddress();
+        error = "";
+        if (!IsAutoAddress(RttAddress))
+        {
+            return address.Length > 0;
+        }
+        if (string.IsNullOrWhiteSpace(FirmwareElf) ||
+            !File.Exists(FirmwareElf))
+        {
+            error = "Auto RTT address needs a firmware ELF file.";
+            return false;
+        }
+        if (!ElfSymbolReader.TryFindSymbol(FirmwareElf, "_SEGGER_RTT",
+                out ulong value, out error))
+        {
+            return false;
+        }
+        address = "0x" + value.ToString("X");
+        return true;
+    }
+
+    public static bool IsAutoAddress(string address) =>
+        string.IsNullOrWhiteSpace(address) ||
+        string.Equals(address.Trim(), "auto",
+            StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Validates the fields the OpenOCD RTT server needs.</summary>
     public static bool Validate(LiveSettings settings, out string error)
@@ -51,13 +98,22 @@ public sealed class LiveSettings
             error = "RTT channel must be between 0 and 15.";
             return false;
         }
-        string address = (settings.RttAddress ?? "").Trim();
-        if (address.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(settings.FirmwareElf) &&
+            !File.Exists(settings.FirmwareElf))
         {
-            address = address.Substring(2);
+            error = "Configured firmware ELF was not found.";
+            return false;
         }
-        if (address.Length == 0 ||
-            !ulong.TryParse(address, NumberStyles.HexNumber,
+        if (!settings.TryResolveAddress(out string address, out error))
+        {
+            return false;
+        }
+        string hex = address.StartsWith("0x",
+            StringComparison.OrdinalIgnoreCase)
+            ? address.Substring(2)
+            : address;
+        if (hex.Length == 0 ||
+            !ulong.TryParse(hex, NumberStyles.HexNumber,
                 CultureInfo.InvariantCulture, out _))
         {
             error = "RTT control block address must be hexadecimal.";
