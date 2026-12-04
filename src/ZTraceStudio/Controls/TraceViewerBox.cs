@@ -520,6 +520,15 @@ public sealed class TraceViewerBox : Control
         ViewChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>Sets actor visibility from the Docked Legend.</summary>
+    public void SetActorVisible(TraceActor actor, bool visible)
+    {
+        if (actor == null || actor.Visible == visible) return;
+        actor.Visible = visible;
+        VisibilityChanged?.Invoke(this, EventArgs.Empty);
+        Invalidate();
+    }
+
     /// <summary>Official TimelineClear: clears object and time selections.</summary>
     public void ClearSelection()
     {

@@ -31,6 +31,7 @@ public sealed class MainForm : Form
     private readonly SelectionDetailsPanel _selection = new();
     private readonly ActorInformationPanel _actorInfo = new();
     private readonly FilterPanel _filter = new();
+    private readonly DockedLegendPanel _dockedLegend = new();
     private FinderForm _finder;
     private TraceOverviewForm _overviewForm;
     private readonly List<TraceBookmark> _bookmarks = new();
@@ -544,6 +545,8 @@ public sealed class MainForm : Form
             "Filter", null, (_, _) => ShowPanel(_filter)));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Actor Overview", null, (_, _) => ShowPanel(_actorInfo)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Docked Legend", null, (_, _) => ShowPanel(_dockedLegend)));
 
         var trace = new ToolStripMenuItem("Trace");
         trace.DropDownItems.Add(new ToolStripMenuItem("Zoom In", null,
@@ -879,7 +882,7 @@ public sealed class MainForm : Form
     private DockContent[] AllPanels() => new DockContent[]
     {
         _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _warningsDoc, _eventLog,
-        _selection, _actorInfo, _filter,
+        _selection, _actorInfo, _filter, _dockedLegend,
     };
 
     private void ShowPanel(DockContent panel)
@@ -914,6 +917,7 @@ public sealed class MainForm : Form
             case "SelectionDetails": return _selection;
             case "FilterTool": return _filter;
             case "ActorInformation": return _actorInfo;
+            case "DockedLegend": return _dockedLegend;
             default: return null;
         }
     }
@@ -1213,6 +1217,7 @@ public sealed class MainForm : Form
         _cpuDoc.Panel.SetViewer(_traceDoc.Viewer);
         _stackDoc.Panel.SetViewer(_traceDoc.Viewer);
         _graphsDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _dockedLegend.SetViewer(_traceDoc.Viewer);
         _graphsDoc.Panel.InstanceRequested += (_, instance) =>
             _traceDoc.Viewer.SelectInstance(instance);
         _warningsDoc.WarningActivated += (_, warning) =>
@@ -1433,6 +1438,7 @@ public sealed class MainForm : Form
         _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _stackDoc.Panel.UpdateTrace(_trace);
         _graphsDoc.Panel.UpdateTrace(_trace, preserveState: live);
+        _dockedLegend.SetTrace(_trace);
         _warningsDoc.SetTrace(_trace);
         _eventLog.SetTrace(_trace, live);
         if (_overviewForm != null && !_overviewForm.IsDisposed)
@@ -1844,6 +1850,7 @@ public sealed class MainForm : Form
         }
         _traceDoc.Viewer.Invalidate();
         _cpuDoc.Panel.Invalidate();
+        _dockedLegend.RefreshActors();
     }
 
     private void ApplyWindowPreset(bool remember = false)
