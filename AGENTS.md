@@ -38,7 +38,7 @@
 - Event Log 列/导出/标记：CPU 列（`LogRow.Cpu`，事件取 `TraceLogEntry.Cpu = record.Core`，context-switch 取 `ContextSwitchRow.Cpu`）、View > Event Log 子菜单 Show Timestamps / Show Actor / Show CPU / Show Start and End / Show Event Type Marker / Show Actor Marker；Trace Start/End 为合成边界行（文本 `=== Trace Start ===` / `=== Trace End ===`，默认显示，绕过快速/高级过滤，点击定位该时间）；Event Text 左侧 6×10 色条按事件类型着色（沿用画布 EventKind 近似色），Actor 列隐藏且关闭事件类型标记时改用 actor 颜色；File > Export Event Log 导出当前过滤后的可见行，CSV 对全部字段做引号转义、Text 为 TAB 分隔，并遵守列显隐。
 - 文件工作流：File > Recent Traces 保存最近 10 条（最近打开置顶、缺失文件提示并从列表移除、Clear Recent Traces）；拖放 `.psf/.psfs/.bin` 到窗口任意非文本面板打开；File > Export Trace View Image... 将当前 Trace View 客户区渲染为 PNG。
 - Tools > Export Actor Data...：官方对话框（actor 多选列表、Name filter Starts with/Contains、Select all in view / Invert selection / Clear、TAB/SPACE 列、Include Statistics Summary）；输出每 actor 的 `Task/Interrupt <name>`、Instance/Fragment count、Execution/Response/Periodicity/Separation/Fragmentation 统计，以及 `Start time / Execution time / Response time / Fragments` 实例行；时间使用当前 Time Format/Offset。
-- Finder：工具栏 Find、顶层 Find 菜单和 Ctrl+F 打开浮动 Finder 窗口（官方 Finder 默认浮动，已按截图近似复刻 query / Start Search from Trace Start|active View / Text·Type·Description 列表 / Quick Help / Found N matches）。搜索全事件流、actor 实例和 context switch；支持 `event` / `actor` / `instance` / `time` 前缀，单时间戳与区间（`time a b`、`time a to b`、`time between a and b`，接受 m:ss.fff.uuu、ss.fff.uuu、秒及 us/ms/s 后缀）；F3 / Shift+F3 / Enter 循环结果，Ctrl+G 打开官方 Goto Timestamp 小窗，结果与 Trace View / Event Log 双向联动；Quick Help 显示选中事件或实例及 actor min/avg/max 指标。结果上限 5000 条并显示 “showing first N”；TQL where 子句、view/help 搜索、Quick Finder 内嵌条/pin/detach 未实现。
+- Finder：工具栏 Find、顶层 Find 菜单和 Ctrl+F 打开浮动 Finder 窗口（官方 Finder 默认浮动，已按截图近似复刻 query / Start Search from Trace Start|active View / Text·Type·Description 列表 / Quick Help / Found N matches）。搜索全事件流、actor 实例和 context switch；支持 `event` / `actor` / `instance` / `time` 前缀，单时间戳与区间（`time a b`、`time a to b`、`time between a and b`，接受 m:ss.fff.uuu、ss.fff.uuu、秒及 us/ms/s/ticks 后缀，`time 1 ms` 的“数字 空格 单位”也按单时间戳处理）；TQL where 子句支持 `event`/`instance` 查询后的 `where <field> <op> <value>`（字段 time/start/end/execution/response/fragments/separation/period/index/priority/cpu/actor/text/kind；运算符 = != < <= > >=、contains、starts with、ends with、between ... and ...；and/or/括号；时间字段单位相对当前 Time Offset 解析，实例字段仅对 instance 查询有效，作用域错误在状态栏提示）；F3 / Shift+F3 / Enter 循环结果，Ctrl+G 打开官方 Goto Timestamp 小窗，结果与 Trace View / Event Log 双向联动；Quick Help 显示选中事件或实例及 actor min/avg/max 指标。结果上限 5000 条并显示 “showing first N”；view/help 搜索、Quick Finder 内嵌条/pin/detach 未实现。
 - Bookmarks：顶层 Bookmarks 菜单 / Ctrl+B / 画布右键 Time > Add Bookmark；官方风格 Add Bookmark 名称+注释窗口；位置取 playhead、选中事件、区间起点或窗口中心。Bookmark Organizer 为无模式窗口（列表、Name/Timestamp/Comment、Remove/Close，编辑即时生效），画布竖向/横向绘制绿色虚线 + 旗标。按 trace 全路径保存到 `%APPDATA%\ZTraceStudio\bookmarks.json`（官方为内部目录、随 trace 保存，已记录简化）；live 会话仅内存保存。未实现：点击画布 bookmark 选择/Remove Bookmark 右键项、Organizer 点击跳转、Export/Import Bookmarks。
 - Selection Details 按官方结构重写：实例模型（ready/activation 起点、阻塞/InstanceEnd 终点、fragment 分组）、Previous/Next 实例导航、Instance n/total、Executing on、Starts/Finish、Previous/Next Start + Separation/Period、Execution/Response/Fragmentation min/avg/max、CPU Usage、Priority、不完整实例斜体提示、带标签节点双击跳转时间；事件选择显示简化事件树；实时刷新按 actor 名 + SourceId 恢复选择。Triggered by/Triggers、Priority Changed 历史、Extended Information、底部动作按钮未实现（需要激活/对象状态数据）。
 - Actor Overview（原 Actor Information 停靠页）按官方内容重写：actor 选择器（12 px 色块 + 名字）、实例表（Start Time / End Time / Execution Time / Response Time / Fragmentation，25 px 行高）、Instance Details 树（官方指标顺序、min/avg/max、CPU Usage、Priority、点击时间/实例节点导航）、Performed Events（官方 cue banner“Filter events by text”、Timestamp/Event 两列、Showing N event(s)、双击事件导航）；因停靠面板宽度布局改为纵向堆叠（官方为宽浮动窗左右布局，已记录为简化）；栈使用不在该面板显示，由独立 Stack Usage 视图使用 `TraceActor.StackSize` / `MinUnusedStack` / `StackSamples`。
@@ -90,8 +90,10 @@
 - `tools/ActorDataProbe.cs`：加载 demo，验证 Export Actor Data 文件内容（统计/TAB/SPACE）、默认全选、Name filter 与对话框布局截图。
 - `tools/WarningsProbe.cs`：复制 demo 并把中段起所有记录 count +2 制造一次 counter gap，验证 warning 时间/文本、视图行、双击事件与截图。
 - `tools/TraceOverviewProbe.cs`：加载 demo（注入 2 warnings/2 bookmarks），验证元数据、Timeline/Warnings/Bookmarks 右列表与截图。
+- `tools/FinderTqlProbe.cs`：加载 demo，回归 Finder TQL where（实例/事件字段、时间单位、between、括号、作用域错误、`time 1 ms` offset）。
+- `tools/FinderUiProbe.cs`：通过 `FinderForm.SetQuery` 验证 where 查询的 UI 结果计数与 `event thread` 基线。
 - `tools/watchdog_test.ps1`：kill OpenOCD 验证自动重启与重连。
-- 探针用 .NET Framework `csc.exe` 编译，引用 `src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe` + System.Drawing/System.Windows.Forms；`tools/*.exe` 已被 .gitignore 忽略。
+- 探针用 .NET Framework `csc.exe`（C# 5）或 dotnet SDK 的 Roslyn `csc.dll`（`/nostdlib+` + Framework 程序集引用）编译，引用 `src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe` + System.Drawing/System.Windows.Forms；`tools/*.exe` 已被 .gitignore 忽略。
 
 ## 剩余未实现功能
 
@@ -123,7 +125,7 @@
 
 **Finder**
 
-- TQL where 子句（time/execution/response/fragments 等）、view/help 搜索、Quick Finder 内嵌条与 pin/detach、完整虚拟结果列表（当前截断 5000）、官方 Quick Help 布局/配置。
+- view/help 搜索、Quick Finder 内嵌条与 pin/detach、完整虚拟结果列表（当前截断 5000）、官方 Quick Help 布局/配置。TQL where 子句已支持 time/start/end/execution/response/fragments/separation/period/index/priority/cpu/actor/text/kind。
 
 **分析面板**
 
@@ -182,6 +184,7 @@
 - Timestamp converter：合成 type 1–6 回归全部通过——type 1 `0/500/1000` → `0/0.5/1 s`，type 2 `0xFFFFFFFF/0xFFFFFFFE/0xFFFFFFFD` → `0/1/2 ms`，type 3/4 的 24+8 复合值在 period=1000、1 MHz 下按 `0/100 us/1 ms/1.1 ms` 递增，type 5/6 custom periodic 回绕正确；demo type 1 仍为 196,812 records / 10 actors / 2,851 labels / 1,648 switches / 0 warnings，start `0.501373291`、end `14.459686279`、tick `30.517578 us` 不变；snapshot fixture 仍为 261/3/159/201/60、0.80000025 s。
 - Live actor cache：完整 demo 解析得到 10 actors/10 ActorInfo；把 demo 从 75% 记录处截断后无缓存只剩 9 个十六进制名 actor，带 `ActorCache` 恢复 10 个带 name/priority/stack 的 actor。2 MB live slice + 30k labels/100k log/actor cache：184,441 records、2,714 labels、83,229 log、10 actors、0 warnings，全量重解析约 313–404 ms。
 - Finder：demo fixture 离屏探针通过——`event main` 4,921 hits、`actor Philosopher` 69 instances、`event context switch` 1,648、`time` 单时间戳/区间/`between` 均返回 1 条；`FinderForm.SetQuery` 填充结果数一致。in-process 冒烟测试通过：`MainForm.ShowFinder` 打开 FinderForm（Visible，936×639），`event thread` 853、`actor Philosopher` 69、`FindNext` 返回 true。实际窗口截图已验证：event / instance 两种查询均正常，列宽自动填满且无水平滚动条，Quick Help 显示选中事件与实例指标。
+- Finder TQL where：`tools/FinderTqlProbe.exe` 16 项全过——`instance where execution > 1 ms` 71、`instance Philosopher where response >= 1 ms and fragments > 1` 53、`event where time >= 1 ms and time < 2 ms` 130、`event where kind = "Context switch"` 1,648、`instance where separation > 0` 454、`instance where index = 1` 10、`instance where execution between 1 ms and 2 ms` 2、括号/or 70、`instance where priority > 0` 46、context-switch actor/kind 268、`event where cpu = 0` 197,204；非法语法与作用域错误返回 “Invalid where clause” 且 0 结果；`time 1 ms` 解析为 start+1 ms（0.502373291）。`tools/FinderUiProbe.exe` 通过 `FinderForm.SetQuery` 验证同样计数，`event thread` 仍为 853。
 - Stack Usage：demo 0x0EA 共 271 samples / 8 actors（Philosopher 4 为 33，其余 34），minUnused：idle 212、TzCtrl 72、Philosopher 0–5 392；main/Zephyr ISR 无采样不绘制。视图截图验证 Sync 跟随 Trace View、Y 轴 0–850、3 个时间标签不重叠、右侧图例。
 - Bookmarks：JSON 持久化 roundtrip 通过（乱序 1.25/2.5 s 保存后按时间加载，空列表可清空）；in-process 截图验证竖向/横向绿色虚线与旗标（4.2/4.7 s）、Add Bookmark 窗口、Bookmark Organizer（名称/时间/注释/Remove/Close）。
 - Legend：in-process 截图验证 vertical/horizontal × dynamic/background 四种组合；viewer / 工具栏 Legend / View 菜单三处状态同步（均为 true 或 false）；横向 Background 的 “CPU 0” 标签已避开 “Trace View - Horizontal” 标题。

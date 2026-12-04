@@ -74,40 +74,57 @@ public static class TraceSearchEngine
         string raw = (query ?? "").Trim();
         if (raw.Length == 0) return response;
 
-        if (raw.IndexOf(" where ",
-                StringComparison.OrdinalIgnoreCase) >= 0)
+        string baseQuery = raw;
+        TraceSearchWhereClause where = null;
+        if (TrySplitWhere(raw, out string beforeWhere, out string whereText))
         {
-            response.Note =
-                "TQL where clauses are not supported in this build.";
-            return response;
+            baseQuery = beforeWhere;
+            if (whereText.Length == 0)
+            {
+                response.Note = "Invalid where clause: expected a condition.";
+                return response;
+            }
+            if (!TraceSearchWhereClause.TryParse(whereText, out where,
+                    out string parseError))
+            {
+                response.Note = "Invalid where clause: " + parseError;
+                return response;
+            }
         }
 
         TraceSearchScope scope = TraceSearchScope.All;
-        string term = raw;
-        if (TryKeyword(raw, "event", out term))
+        string term = baseQuery;
+        if (TryKeyword(baseQuery, "event", out term))
         {
             scope = TraceSearchScope.Events;
         }
-        else if (TryKeyword(raw, "actor", out term))
+        else if (TryKeyword(baseQuery, "actor", out term))
         {
             scope = TraceSearchScope.Instances;
         }
-        else if (TryKeyword(raw, "instance", out term))
+        else if (TryKeyword(baseQuery, "instance", out term))
         {
             scope = TraceSearchScope.Instances;
         }
-        else if (TryKeyword(raw, "time", out term))
+        else if (TryKeyword(baseQuery, "time", out term))
         {
             scope = TraceSearchScope.Time;
+        }
+
+        if (where != null &&
+            !where.ValidateScope(scope, out string scopeError))
+        {
+            response.Note = "Invalid where clause: " + scopeError;
+            return response;
         }
 
         switch (scope)
         {
             case TraceSearchScope.Events:
-                SearchEvents(trace, term, maxResults, response);
+                SearchEvents(trace, term, maxResults, response, where);
                 break;
             case TraceSearchScope.Instances:
-                SearchInstances(trace, term, maxResults, response);
+                SearchInstances(trace, term, maxResults, response, where);
                 break;
             case TraceSearchScope.Time:
                 SearchTime(trace, term, response);
@@ -115,8 +132,8 @@ public static class TraceSearchEngine
             default:
                 // Instances are few; put them in first so a flood of event
                 // hits cannot push actor hits out of the visible cap.
-                SearchInstances(trace, term, maxResults, response);
-                SearchEvents(trace, term, maxResults, response);
+                SearchInstances(trace, term, maxResults, response, where);
+                SearchEvents(trace, term, maxResults, response, where);
                 break;
         }
 
@@ -146,10 +163,57 @@ public static class TraceSearchEngine
         return false;
     }
 
-    private static void SearchEvents(DemoTrace trace, string term, int max,
-        TraceSearchResponse response)
+    /// <summary>
+    /// Splits "base query where condition" at the first top-level "where"
+    /// word (quoted text is ignored). The condition itself may contain
+    /// "where" inside quoted strings.
+    /// </summary>
+    private static bool TrySplitWhere(string raw, out string baseQuery,
+        out string whereText)
     {
-        if (term.Length < 3)
+        baseQuery = raw;
+        whereText = null;
+        char quote = '\0';
+        for (int i = 0; i < raw.Length; i++)
+        {
+            char c = raw[i];
+            if (quote != '\0')
+            {
+                if (c == '\\')
+                {
+                    i++;
+                    continue;
+                }
+                if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"')
+            {
+                quote = c;
+                continue;
+            }
+            if (i + 5 <= raw.Length &&
+                raw.Substring(i, 5).Equals("where",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                bool leftBoundary = i == 0 || char.IsWhiteSpace(raw[i - 1]);
+                bool rightBoundary = i + 5 == raw.Length ||
+                    char.IsWhiteSpace(raw[i + 5]);
+                if (leftBoundary && rightBoundary)
+                {
+                    baseQuery = raw.Substring(0, i).Trim();
+                    whereText = raw.Substring(i + 5).Trim();
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void SearchEvents(DemoTrace trace, string term, int max,
+        TraceSearchResponse response, TraceSearchWhereClause where)
+    {
+        if (term.Length < 3 && where == null)
         {
             if (response.Total == 0)
             {
@@ -163,7 +227,15 @@ public static class TraceSearchEngine
         {
             foreach (TraceLogEntry entry in trace.Log)
             {
-                if (!Matches(entry.Text, entry.ActorName, term)) continue;
+                string actorName = entry.ActorName ?? entry.Actor?.Name ?? "";
+                if (!Matches(entry.Text, actorName, term)) continue;
+                if (where != null && !where.Matches(new TraceSearchWhereRow(
+                        null, entry.Actor, actorName, entry.Time,
+                        entry.Time, entry.Text, entry.Kind.ToString(),
+                        entry.Cpu)))
+                {
+                    continue;
+                }
                 response.Total++;
                 if (response.Results.Count >= max) continue;
                 response.Results.Add(new TraceSearchResult
@@ -171,7 +243,7 @@ public static class TraceSearchEngine
                     Kind = TraceSearchKind.Event,
                     Time = entry.Time,
                     Actor = entry.Actor,
-                    ActorName = entry.ActorName ?? "",
+                    ActorName = actorName,
                     LogEntry = entry,
                     SourceId = entry.SourceId,
                 });
@@ -183,6 +255,12 @@ public static class TraceSearchEngine
             {
                 string actorName = ev.Actor?.Name ?? "";
                 if (!Matches(ev.Text, actorName, term)) continue;
+                if (where != null && !where.Matches(new TraceSearchWhereRow(
+                        null, ev.Actor, actorName, ev.Time, ev.Time,
+                        ev.Text, ev.Kind.ToString(), 0)))
+                {
+                    continue;
+                }
                 response.Total++;
                 if (response.Results.Count >= max) continue;
                 response.Results.Add(new TraceSearchResult
@@ -202,7 +280,14 @@ public static class TraceSearchEngine
         foreach (ContextSwitchRow cs in trace.ContextSwitches)
         {
             string text = ContextText(cs);
+            string actorName = cs.To ?? cs.ToActor?.Name ?? "";
             if (!Matches(text, cs.To + " " + cs.From, term)) continue;
+            if (where != null && !where.Matches(new TraceSearchWhereRow(
+                    null, cs.ToActor, actorName, cs.Time, cs.Time, text,
+                    "Context switch", cs.Cpu)))
+            {
+                continue;
+            }
             response.Total++;
             if (response.Results.Count >= max) continue;
             response.Results.Add(new TraceSearchResult
@@ -210,7 +295,7 @@ public static class TraceSearchEngine
                 Kind = TraceSearchKind.Event,
                 Time = cs.Time,
                 Actor = cs.ToActor,
-                ActorName = cs.To ?? "",
+                ActorName = actorName,
                 ContextSwitch = cs,
                 IsContextSwitch = true,
             });
@@ -218,7 +303,7 @@ public static class TraceSearchEngine
     }
 
     private static void SearchInstances(DemoTrace trace, string term,
-        int max, TraceSearchResponse response)
+        int max, TraceSearchResponse response, TraceSearchWhereClause where)
     {
         string actorTerm = term;
         int wantedIndex = -1;
@@ -257,6 +342,15 @@ public static class TraceSearchEngine
                 {
                     continue;
                 }
+                if (where != null && !where.Matches(new TraceSearchWhereRow(
+                        instance, actor, actor.Name, instance.Start,
+                        instance.End, null, null,
+                        instance.Fragments.Count > 0
+                            ? instance.Fragments[0].Core
+                            : 0)))
+                {
+                    continue;
+                }
                 response.Total++;
                 if (response.Results.Count >= max) continue;
                 response.Results.Add(new TraceSearchResult
@@ -288,6 +382,18 @@ public static class TraceSearchEngine
         if (parts.Length == 1)
         {
             if (!TryParseTimeValue(parts[0], out start))
+            {
+                response.Note = InvalidTimeNote;
+                return;
+            }
+            end = start;
+            interval = false;
+        }
+        else if (parts.Length == 2 && IsDurationUnit(parts[1]))
+        {
+            // "time 1 ms" is a single timestamp; without this the unit token
+            // was parsed as a second (invalid) endpoint.
+            if (!TryParseTimeValue(parts[0] + parts[1], out start))
             {
                 response.Note = InvalidTimeNote;
                 return;
@@ -357,33 +463,94 @@ public static class TraceSearchEngine
     private static double Clamp(DemoTrace trace, double time) =>
         Math.Max(trace.Start, Math.Min(trace.End, time));
 
-    private static bool TryParseTimeValue(string text, out double seconds)
+    internal static bool TryParseTimeValue(string text, out double seconds)
     {
         seconds = 0;
         if (string.IsNullOrWhiteSpace(text)) return false;
-        text = text.Trim();
+        text = text.Trim().Replace(",", "");
 
-        double scale = 1;
-        if (text.EndsWith("us", StringComparison.OrdinalIgnoreCase) ||
-            text.EndsWith("µs", StringComparison.OrdinalIgnoreCase))
+        // A unit suffix is relative to the current time offset; parsing it
+        // through TryParseClock (which adds the offset) and scaling after
+        // that would scale the offset too (e.g. "1 ms" became 0.001501 s).
+        if (TryTimeUnitScale(text, out double scale, out string numberText))
         {
-            scale = 1e-6;
-            text = text.Substring(0, text.Length - 2).Trim();
-        }
-        else if (text.EndsWith("ms", StringComparison.OrdinalIgnoreCase))
-        {
-            scale = 1e-3;
-            text = text.Substring(0, text.Length - 2).Trim();
-        }
-        else if (text.EndsWith("s", StringComparison.OrdinalIgnoreCase))
-        {
-            scale = 1;
-            text = text.Substring(0, text.Length - 1).Trim();
+            if (!double.TryParse(numberText, NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out double amount))
+            {
+                return false;
+            }
+            seconds = TraceFormat.OffsetSeconds + amount * scale;
+            return true;
         }
 
         if (!TraceFormat.TryParseClock(text, out double value)) return false;
-        seconds = value * scale;
+        seconds = value;
         return true;
+    }
+
+    private static bool IsDurationUnit(string text)
+    {
+        switch ((text ?? "").ToLowerInvariant())
+        {
+            case "ns":
+            case "us":
+            case "µs":
+            case "μs":
+            case "ms":
+            case "s":
+            case "sec":
+            case "tick":
+            case "ticks":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool TryTimeUnitScale(string text, out double scale,
+        out string numberText)
+    {
+        scale = 1;
+        numberText = text;
+        string[] suffixes =
+        {
+            "ticks", "tick", "ns", "us", "µs", "μs", "ms", "sec", "s",
+        };
+        foreach (string suffix in suffixes)
+        {
+            if (!text.EndsWith(suffix,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            string candidate = text.Substring(0,
+                text.Length - suffix.Length).Trim();
+            if (candidate.Length == 0) continue;
+            switch (suffix.ToLowerInvariant())
+            {
+                case "ticks":
+                case "tick":
+                    scale = TraceFormat.TickSeconds;
+                    break;
+                case "ns":
+                    scale = 1e-9;
+                    break;
+                case "us":
+                case "µs":
+                case "μs":
+                    scale = 1e-6;
+                    break;
+                case "ms":
+                    scale = 1e-3;
+                    break;
+                default:
+                    scale = 1;
+                    break;
+            }
+            numberText = candidate;
+            return true;
+        }
+        return false;
     }
 
     private static bool Matches(string text, string actorName, string term)

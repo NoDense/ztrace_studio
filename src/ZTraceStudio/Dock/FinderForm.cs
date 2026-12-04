@@ -9,8 +9,9 @@ namespace ZTraceStudio.Dock;
 /// <summary>
 /// Full Finder window (official Finder tool). The official view floats by
 /// default and has a Quick Help side panel; this implementation keeps that
-/// shape, but searches the current trace's full event log and actor
-/// instances only (views/manual pages/TQL are outside the current model).
+/// shape. It searches the full event log and actor instances; views/manual
+/// pages remain outside the model. TQL where clauses support the fields
+/// documented in Quick Help.
 /// F3 / Shift+F3 cycle results; Ctrl+G asks MainForm for Goto Timestamp.
 /// </summary>
 public sealed class FinderForm : Form
@@ -748,11 +749,18 @@ public sealed class FinderForm : Form
         "  time <start> <end>  Select an interval.\r\n" +
         "  time between <start> and <end>\r\n" +
         "  Timestamps accept m:ss.fff.uuu, ss.fff.uuu or seconds;\r\n" +
-        "  us / ms / s suffixes are also accepted.\r\n\r\n" +
+        "  us / ms / s suffixes are also accepted (\"time 1 ms\").\r\n\r\n" +
+        "Where clauses:\r\n" +
+        "  event <text> where time >= 1 s and time < 2 s\r\n" +
+        "  instance <name> where execution > 1 ms and fragments > 1\r\n" +
+        "  Fields: time/start/end, execution, response, fragments,\r\n" +
+        "  separation, period, index, priority, cpu, actor, text, kind.\r\n" +
+        "  Operators: = != < <= > >=, contains, starts with, ends with,\r\n" +
+        "  between ... and ...; combine with and / or / parentheses.\r\n" +
+        "  Durations accept ns / us / ms / s / ticks.\r\n\r\n" +
         "Keys:\r\n" +
         "  F3 / Shift+F3  Next / previous result\r\n" +
         "  Enter  Go to result\r\n" +
         "  Ctrl+G  Go to timestamp\r\n" +
-        "  Esc  Close Finder\r\n\r\n" +
-        "TQL where clauses are not supported in this build.";
+        "  Esc  Close Finder";
 }
