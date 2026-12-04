@@ -712,6 +712,111 @@ public sealed class TraceViewerBox : Control
         Select(resolved, ensureVisible);
     }
 
+    /// <summary>Adds one event to the selection (Ctrl+click equivalent).</summary>
+    public void SelectEventAdditive(TraceEventLabel ev)
+    {
+        if (ev == null) return;
+        TraceEventLabel resolved = ev.SourceId == 0
+            ? ev
+            : _trace?.Events.FirstOrDefault(e =>
+                e.SourceId == ev.SourceId) ?? ev;
+        Select(resolved, ensureVisible: true,
+            source: TraceSelectionSource.Event, additive: true);
+    }
+
+    /// <summary>
+    /// Restores a multi-selection after a live trace rebuild. Actor objects
+    /// are re-resolved by name, events by SourceId and fragments by time;
+    /// bookmarks are matched by name and timestamp. The original order is
+    /// preserved so the head selection stays the same.
+    /// </summary>
+    public void RestoreSelections(
+        IReadOnlyList<TraceSelectionEventArgs> previous)
+    {
+        if (_trace == null || previous == null || previous.Count == 0)
+            return;
+        var restored = new List<TraceSelectionEventArgs>();
+        foreach (TraceSelectionEventArgs old in previous)
+        {
+            if (old == null) continue;
+            if (old.Bookmark != null)
+            {
+                TraceBookmark bookmark = _bookmarks?.FirstOrDefault(b =>
+                    b != null && string.Equals(b.Name, old.Bookmark.Name,
+                        StringComparison.Ordinal) &&
+                    Math.Abs(b.Time - old.Bookmark.Time) <=
+                        _trace.TickSeconds);
+                if (bookmark != null)
+                {
+                    restored.Add(new TraceSelectionEventArgs
+                    {
+                        Time = bookmark.Time,
+                        Bookmark = bookmark,
+                        Source = TraceSelectionSource.Bookmark,
+                    });
+                }
+                continue;
+            }
+
+            TraceActor actor = old.Actor == null
+                ? null
+                : _trace.Actors.FirstOrDefault(a =>
+                    string.Equals(a.Name, old.Actor.Name,
+                        StringComparison.Ordinal));
+            if (old.Label != null)
+            {
+                TraceEventLabel label = old.Label.SourceId == 0
+                    ? null
+                    : _trace.Events.FirstOrDefault(e =>
+                        e.SourceId == old.Label.SourceId);
+                if (label == null && actor != null)
+                {
+                    label = _trace.Events.FirstOrDefault(e =>
+                        ReferenceEquals(e.Actor, actor) &&
+                        string.Equals(e.Text, old.Label.Text,
+                            StringComparison.Ordinal) &&
+                        Math.Abs(e.Time - old.Time) <=
+                            _trace.TickSeconds);
+                }
+                if (label != null)
+                {
+                    TraceFragment fragment = label.Actor.Fragments
+                        .FirstOrDefault(f => f.Start <= label.Time &&
+                            label.Time <= f.End);
+                    restored.Add(new TraceSelectionEventArgs
+                    {
+                        Actor = label.Actor,
+                        Time = label.Time,
+                        Fragment = fragment,
+                        Label = label,
+                        Source = TraceSelectionSource.Event,
+                    });
+                    continue;
+                }
+            }
+            if (actor == null) continue;
+
+            TraceFragment hit = actor.Fragments.FirstOrDefault(f =>
+                f.Start <= old.Time && old.Time <= f.End);
+            restored.Add(new TraceSelectionEventArgs
+            {
+                Actor = actor,
+                Time = old.Time,
+                Fragment = hit,
+                Label = old.Source == TraceSelectionSource.Event
+                    ? NearestEvent(actor, old.Time)
+                    : null,
+                Source = old.Source,
+            });
+        }
+
+        _selections.Clear();
+        _selections.AddRange(restored);
+        if (_selections.Count > 0) SetCurrentTime(_selections[0].Time);
+        SelectionChanged?.Invoke(this, _selection);
+        Invalidate();
+    }
+
     /// <summary>
     /// Selection navigation, ported from official nb.e
     /// (Tracealyzer.Application.decompiled.cs:82313): keep the current zoom;

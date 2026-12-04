@@ -1621,8 +1621,7 @@ public sealed class MainForm : Form
 
     private void ApplyTrace(DemoTrace trace, int warningCount, bool live = false)
     {
-        TraceSelectionEventArgs previousSelection =
-            _traceDoc.Viewer.Selection;
+        var previousSelections = _traceDoc.Viewer.Selections.ToList();
         _trace = trace;
         _traceIsLive = live;
         ApplyActorColors();
@@ -1668,9 +1667,9 @@ public sealed class MainForm : Form
         _actorInfo.SetTrace(_trace);
         _selection.UpdateSelection(null, _trace);
         _actorInfo.UpdateSelection(null, _trace);
-        if (live && previousSelection != null)
+        if (live && previousSelections.Count > 0)
         {
-            RestoreLiveSelection(previousSelection);
+            _traceDoc.Viewer.RestoreSelections(previousSelections);
         }
 
         if (live)
@@ -2625,40 +2624,6 @@ public sealed class MainForm : Form
         if (_dynamicLegendItem != null)
         {
             _dynamicLegendItem.Checked = enabled;
-        }
-    }
-
-    /// <summary>
-    /// Live snapshots rebuild every actor/fragment/event object. Re-resolve
-    /// the previous selection by actor name and source id so Selection
-    /// Details does not flicker empty once per second.
-    /// </summary>
-    private void RestoreLiveSelection(TraceSelectionEventArgs previous)
-    {
-        if (previous?.Actor == null || _trace == null) return;
-        var actor = _trace.Actors.FirstOrDefault(a =>
-            string.Equals(a.Name, previous.Actor.Name,
-                StringComparison.Ordinal));
-        if (actor == null) return;
-
-        if (previous.Source == TraceSelectionSource.Event &&
-            previous.Label != null && previous.Label.SourceId != 0)
-        {
-            var label = _trace.Events.FirstOrDefault(e =>
-                e.SourceId == previous.Label.SourceId);
-            if (label != null)
-            {
-                _traceDoc.Viewer.SelectEvent(label, ensureVisible: false);
-                return;
-            }
-        }
-
-        var fragment = actor.Fragments.FirstOrDefault(f =>
-            f.Start <= previous.Time && previous.Time <= f.End);
-        if (fragment != null)
-        {
-            _traceDoc.Viewer.SelectFragment(fragment, previous.Time,
-                ensureVisible: false);
         }
     }
 
