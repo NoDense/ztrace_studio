@@ -48,6 +48,7 @@ internal static class LiveConfigProbe
         RttSize = 0x2000,
         AdapterKhz = 1234,
         PollingIntervalMs = 7,
+        BufferMb = 8,
         InterfaceConfig = "interface/test.cfg",
         TargetConfig = "target/test.cfg",
         OpenOcdPath = "",
@@ -90,6 +91,7 @@ internal static class LiveConfigProbe
                 defaults.RttSize == 0x1000 &&
                 defaults.AdapterKhz == 4000 &&
                 defaults.PollingIntervalMs == 5 &&
+                defaults.BufferMb == 4 &&
                 defaults.InterfaceConfig == "interface/stlink-dap.cfg" &&
                 defaults.TargetConfig == "target/stm32f4x.cfg",
                 "host=" + defaults.Host + " port=" + defaults.Port +
@@ -105,6 +107,7 @@ internal static class LiveConfigProbe
                 loaded.RttSize == custom.RttSize &&
                 loaded.AdapterKhz == custom.AdapterKhz &&
                 loaded.PollingIntervalMs == custom.PollingIntervalMs &&
+                loaded.BufferMb == custom.BufferMb &&
                 loaded.InterfaceConfig == custom.InterfaceConfig &&
                 loaded.TargetConfig == custom.TargetConfig,
                 "host=" + loaded.Host + " port=" + loaded.Port);
@@ -127,6 +130,8 @@ internal static class LiveConfigProbe
                 ("small rtt size", s => s.RttSize = 0x10),
                 ("slow adapter", s => s.AdapterKhz = 10),
                 ("polling 0", s => s.PollingIntervalMs = 0),
+                ("buffer 1", s => s.BufferMb = 1),
+                ("buffer 17", s => s.BufferMb = 17),
                 ("empty interface", s => s.InterfaceConfig = ""),
                 ("missing openocd",
                     s => s.OpenOcdPath = @"Z:\does\not\exist.exe"),
@@ -221,6 +226,8 @@ internal static class LiveConfigProbe
                         2 &&
                     ((TextBox)Field(dialog, "_address")).Text ==
                         "0x20000200" &&
+                    (int)((NumericUpDown)Field(dialog,
+                        "_bufferMb")).Value == 8 &&
                     ((TextBox)Field(dialog, "_interface")).Text ==
                         "interface/test.cfg" &&
                     ((TextBox)Field(dialog, "_target")).Text ==
@@ -289,7 +296,7 @@ internal static class LiveConfigProbe
                 var status = (ToolStripStatusLabel)Field(form, "_status");
                 Check("MainForm applies settings",
                     live.Host == "198.51.100.7" &&
-                    live.Port == 9191 &&
+                    live.Port == 9191 && live.BufferMb == 8 &&
                     LiveSettingsStore.Load().Host == "198.51.100.7",
                     "host=" + live.Host + " port=" + live.Port);
                 Check("MainForm status",

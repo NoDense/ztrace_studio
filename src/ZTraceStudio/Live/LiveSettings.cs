@@ -23,6 +23,8 @@ public sealed class LiveSettings
     public int RttSize { get; set; } = 0x1000;
     public int AdapterKhz { get; set; } = 4000;
     public int PollingIntervalMs { get; set; } = 5;
+    /// <summary>Live RTT ring buffer budget in MB (2..16).</summary>
+    public int BufferMb { get; set; } = 4;
     public string InterfaceConfig { get; set; } = "interface/stlink-dap.cfg";
     public string TargetConfig { get; set; } = "target/stm32f4x.cfg";
     /// <summary>Empty selects the bundled/SDK/PATH OpenOCD.</summary>
@@ -133,6 +135,11 @@ public sealed class LiveSettings
             settings.PollingIntervalMs > 1000)
         {
             error = "RTT polling interval must be between 1 and 1000 ms.";
+            return false;
+        }
+        if (settings.BufferMb < 2 || settings.BufferMb > 16)
+        {
+            error = "Capture buffer must be between 2 and 16 MB.";
             return false;
         }
         if (string.IsNullOrWhiteSpace(settings.InterfaceConfig) ||

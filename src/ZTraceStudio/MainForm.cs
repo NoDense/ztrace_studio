@@ -1742,7 +1742,8 @@ public sealed class MainForm : Form
             var start = await Task.Run(() =>
                 OpenOcdRunner.EnsureRunning(settings));
             _openOcd = start.Process;
-            _live = new RttLiveSession();
+            _live = new RttLiveSession(
+                Math.Max(2, settings.BufferMb) * 1024 * 1024);
             _live.Updated += Live_Updated;
             _live.Status += Live_Status;
             _live.Connect(settings.Host, settings.Port);

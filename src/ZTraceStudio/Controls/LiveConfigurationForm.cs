@@ -21,6 +21,7 @@ public sealed class LiveConfigurationForm : Form
     private readonly NumericUpDown _size = new();
     private readonly NumericUpDown _adapter = new();
     private readonly NumericUpDown _polling = new();
+    private readonly NumericUpDown _bufferMb = new();
     private readonly TextBox _interface = new();
     private readonly TextBox _target = new();
     private readonly TextBox _firmwareElf = new();
@@ -32,8 +33,8 @@ public sealed class LiveConfigurationForm : Form
     {
         settings ??= new LiveSettings();
         Text = "Live Configuration";
-        ClientSize = new Size(620, 440);
-        MinimumSize = new Size(540, 400);
+        ClientSize = new Size(620, 470);
+        MinimumSize = new Size(540, 430);
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
         MinimizeBox = false;
@@ -99,6 +100,11 @@ public sealed class LiveConfigurationForm : Form
         _polling.Maximum = 1000;
         _polling.Value = Math.Max(_polling.Minimum,
             Math.Min(_polling.Maximum, settings.PollingIntervalMs));
+        AddRow(layout, "Capture buffer (MB)", _bufferMb);
+        _bufferMb.Minimum = 2;
+        _bufferMb.Maximum = 16;
+        _bufferMb.Value = Math.Max(_bufferMb.Minimum,
+            Math.Min(_bufferMb.Maximum, settings.BufferMb));
         AddRow(layout, "OpenOCD interface config", _interface);
         _interface.Text = settings.InterfaceConfig;
         AddRow(layout, "OpenOCD target config", _target);
@@ -251,6 +257,7 @@ public sealed class LiveConfigurationForm : Form
             RttSize = (int)_size.Value,
             AdapterKhz = (int)_adapter.Value,
             PollingIntervalMs = (int)_polling.Value,
+            BufferMb = (int)_bufferMb.Value,
             InterfaceConfig = _interface.Text.Trim(),
             TargetConfig = _target.Text.Trim(),
             OpenOcdPath = _openocd.Text.Trim(),
