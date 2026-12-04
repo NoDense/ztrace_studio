@@ -99,6 +99,15 @@ public sealed class CpuLoadPanel : Control
         }
     }
 
+    /// <summary>Official Reset all views: full trace in this view's range.</summary>
+    public void FitToFull()
+    {
+        if (_trace == null) return;
+        _ownStart = _trace.Start;
+        _ownEnd = _trace.End;
+        Invalidate();
+    }
+
     public int Resolution
     {
         get => _resolution;

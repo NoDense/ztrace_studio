@@ -42,7 +42,13 @@ public sealed class TraceViewDocument : DockContent
 
 public sealed class CpuLoadDocument : DockContent
 {
+    private readonly ToolStripSplitButton _syncButton;
+    private readonly ToolStripMenuItem _syncWithTraceItem;
+
     public CpuLoadPanel Panel { get; }
+
+    /// <summary>Official Sync > Reset all views to default View Port.</summary>
+    public event EventHandler ResetAllViewsRequested;
 
     public CpuLoadDocument()
     {
@@ -54,31 +60,45 @@ public sealed class CpuLoadDocument : DockContent
         BackColor = Color.White;
         Padding = new Padding(2);
 
-        // Compact official toolbar: Sync toggle, Resolution presets and the
-        // data-source combo ("CPU 0"; per-CPU "All CPUs" awaits multicore).
-        var header = new System.Windows.Forms.Panel
+        // Compact official toolbar: Sync split button (toggle + menu),
+        // Resolution presets and the data-source combo ("CPU 0"; per-CPU
+        // "All CPUs" awaits multicore).
+        var toolbar = new ToolStrip
         {
             Dock = DockStyle.Top,
-            Height = 27,
-            BackColor = Color.White,
-        };
-        var tip = new ToolTip();
-        var sync = new CheckBox
-        {
-            Text = "Sync",
-            Checked = true,
-            AutoSize = true,
-            Location = new Point(6, 5),
+            GripStyle = ToolStripGripStyle.Hidden,
             Font = new Font("Segoe UI", 8.5f),
+            Padding = new Padding(4, 1, 2, 1),
+            RenderMode = ToolStripRenderMode.System,
         };
-        tip.SetToolTip(sync, "Sync the time range with the Trace View");
-        sync.CheckedChanged += (_, _) => Panel.SyncToView = sync.Checked;
+        _syncButton = new ToolStripSplitButton("Sync")
+        {
+            DisplayStyle = ToolStripItemDisplayStyle.Text,
+            ToolTipText = "Sync the time range with the Trace View",
+        };
+        _syncButton.ButtonClick += (_, _) => SetSync(!Panel.SyncToView);
+        _syncWithTraceItem = new ToolStripMenuItem("Sync with Trace View")
+        {
+            CheckOnClick = false,
+            Checked = true,
+        };
+        _syncWithTraceItem.Click += (_, _) =>
+            SetSync(!_syncWithTraceItem.Checked);
+        var reset = new ToolStripMenuItem(
+            "Reset all views to default View Port", null,
+            (_, _) => ResetAllViewsRequested?.Invoke(this,
+                EventArgs.Empty));
+        _syncButton.DropDownItems.AddRange(new ToolStripItem[]
+        {
+            _syncWithTraceItem, new ToolStripSeparator(), reset,
+        });
+        _syncButton.DropDownOpening += (_, _) =>
+            _syncWithTraceItem.Checked = Panel.SyncToView;
 
         var resolution = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             Width = 104,
-            Location = new Point(62, 3),
             Font = new Font("Segoe UI", 8.5f),
         };
         foreach (string name in CpuLoadPanel.ResolutionNames)
@@ -86,7 +106,6 @@ public sealed class CpuLoadDocument : DockContent
             resolution.Items.Add(name);
         }
         resolution.SelectedIndex = 2;
-        tip.SetToolTip(resolution, "Resolution");
         resolution.SelectedIndexChanged += (_, _) =>
         {
             if (resolution.SelectedIndex >= 0)
@@ -100,21 +119,42 @@ public sealed class CpuLoadDocument : DockContent
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             Width = 82,
-            Location = new Point(172, 3),
             Font = new Font("Segoe UI", 8.5f),
         };
         source.Items.Add("CPU 0");
         source.SelectedIndex = 0;
-        tip.SetToolTip(source, "CPU Load Graph");
         source.Enabled = false;
 
-        header.Controls.Add(sync);
-        header.Controls.Add(resolution);
-        header.Controls.Add(source);
+        toolbar.Items.Add(_syncButton);
+        toolbar.Items.Add(new ToolStripControlHost(resolution)
+        {
+            ToolTipText = "Resolution",
+            Margin = new Padding(6, 1, 4, 1),
+        });
+        toolbar.Items.Add(new ToolStripControlHost(source)
+        {
+            ToolTipText = "CPU Load Graph",
+            Margin = new Padding(0, 1, 0, 1),
+        });
 
         Panel = new CpuLoadPanel { Dock = DockStyle.Fill };
         Controls.Add(Panel);
-        Controls.Add(header);
+        Controls.Add(toolbar);
+        SetSync(true);
+    }
+
+    private void SetSync(bool enabled)
+    {
+        Panel.SyncToView = enabled;
+        _syncWithTraceItem.Checked = enabled;
+        // ToolStripSplitButton has no Checked state; use the official-style
+        // pressed highlight while synced.
+        _syncButton.BackColor = enabled
+            ? SystemColors.Highlight
+            : Color.Transparent;
+        _syncButton.ForeColor = enabled
+            ? SystemColors.HighlightText
+            : SystemColors.ControlText;
     }
 
     protected override string GetPersistString() => "CPU";

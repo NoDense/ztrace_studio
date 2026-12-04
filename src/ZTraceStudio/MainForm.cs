@@ -1334,6 +1334,7 @@ public sealed class MainForm : Form
         };
         _cpuDoc.Panel.SelectionChanged += (_, e) =>
             _traceDoc.Viewer.SelectSelection(e);
+        _cpuDoc.ResetAllViewsRequested += (_, _) => ResetAllViewPorts();
         _traceDoc.Viewer.SelectionChanged += (_, e) =>
         {
             _selection.UpdateSelection(e, _trace);
@@ -2491,6 +2492,20 @@ public sealed class MainForm : Form
             _status.Text = "Bookmark: " + selection.Bookmark.Name + "  ·  " +
                            TraceFormat.Clock(selection.Time);
         }
+    }
+
+    /// <summary>
+    /// Official CPU Load Sync > Reset all views to default View Port:
+    /// every analysis view returns to the full trace.
+    /// </summary>
+    private void ResetAllViewPorts()
+    {
+        if (_trace == null) return;
+        _traceDoc.Viewer.Fit();
+        _cpuDoc.Panel.FitToFull();
+        _stackDoc.Panel.Invalidate();
+        _graphsDoc.Panel.FitToFull();
+        _status.Text = "All views reset to default View Port";
     }
 
     private void SetDynamicLegend(bool enabled)
