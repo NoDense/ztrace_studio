@@ -1059,6 +1059,7 @@ public sealed class MainForm : Form
         viewer.ShowInstanceLines = settings.ShowInstanceLines;
         viewer.ShowSmallFragmentMarkers = settings.ShowSmallFragmentMarkers;
         viewer.ShowDynamicLegend = settings.ShowDynamicLegend;
+        viewer.ShowBookmarks = settings.ShowBookmarks;
         _traceDoc.NavigationBar.Visible = settings.ShowNavigationBar;
         viewer.HideInactiveActors = settings.HideInactiveActors;
         _eventLog.ShowTimestamps = settings.EventLogShowTimestamps;
@@ -1081,6 +1082,7 @@ public sealed class MainForm : Form
         _layoutSettings.ShowSmallFragmentMarkers =
             viewer.ShowSmallFragmentMarkers;
         _layoutSettings.ShowDynamicLegend = viewer.ShowDynamicLegend;
+        _layoutSettings.ShowBookmarks = viewer.ShowBookmarks;
         _layoutSettings.ShowNavigationBar =
             _traceDoc.NavigationBar.Visible;
         _layoutSettings.HideInactiveActors = viewer.HideInactiveActors;

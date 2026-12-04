@@ -33,6 +33,7 @@ public sealed class ZTraceLayoutSettings
     public bool ShowInstanceLines { get; set; }
     public bool ShowSmallFragmentMarkers { get; set; }
     public bool ShowDynamicLegend { get; set; } = true;
+    public bool ShowBookmarks { get; set; } = true;
     public bool ShowNavigationBar { get; set; } = true;
     public HideInactiveMode HideInactiveActors { get; set; } =
         HideInactiveMode.Never;

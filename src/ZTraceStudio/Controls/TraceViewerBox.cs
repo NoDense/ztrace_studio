@@ -124,6 +124,7 @@ public sealed class TraceViewerBox : Control
     private bool _showEventHotspots = true;
     private bool _showInstanceLines;
     private bool _showDynamicLegend = true;
+    private bool _showBookmarks = true;
     private readonly VScrollBar _vScroll = new();
     private readonly HScrollBar _hScroll = new();
     private bool _syncingScroll;
@@ -285,6 +286,19 @@ public sealed class TraceViewerBox : Control
         {
             if (_showDynamicLegend == value) return;
             _showDynamicLegend = value;
+            Invalidate();
+            ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Official View > Show Bookmarks (default on).</summary>
+    public bool ShowBookmarks
+    {
+        get => _showBookmarks;
+        set
+        {
+            if (_showBookmarks == value) return;
+            _showBookmarks = value;
             Invalidate();
             ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -1961,7 +1975,11 @@ public sealed class TraceViewerBox : Control
     /// </summary>
     private void DrawBookmarks(Graphics g, double start, double end)
     {
-        if (_bookmarks == null || _bookmarks.Count == 0) return;
+        if (!_showBookmarks || _bookmarks == null ||
+            _bookmarks.Count == 0)
+        {
+            return;
+        }
         using var pen = new Pen(Color.FromArgb(0x2E, 0x7D, 0x32), 1.4f)
         {
             DashStyle = DashStyle.Dash,
@@ -2725,7 +2743,8 @@ public sealed class TraceViewerBox : Control
     /// </summary>
     private TraceBookmark HitTestBookmark(Point point)
     {
-        if (_trace == null || _bookmarks == null) return null;
+        if (!_showBookmarks || _trace == null || _bookmarks == null)
+            return null;
         var (start, end) = Window();
         foreach (TraceBookmark bookmark in _bookmarks)
         {
@@ -2836,21 +2855,58 @@ public sealed class TraceViewerBox : Control
         });
         menu.Items.Add(timeMenu);
 
-        var context = _selection ?? HitTestSelection(point);
-        if (context?.Actor != null)
+        // Official View submenu (Application.decompiled.cs:485707+). Options
+        // that need model data (Vertical Looping, fields) stay disabled.
+        var viewMenu = new ToolStripMenuItem("View");
+        var displaySize = new ToolStripMenuItem("Display Size");
+        foreach (TraceDisplaySize size in new[]
+                 {
+                     TraceDisplaySize.Minimum, TraceDisplaySize.Small,
+                     TraceDisplaySize.Medium, TraceDisplaySize.Large,
+                 })
         {
-            var objectMenu = new ToolStripMenuItem(context.Actor.Name);
-            foreach (string label in new[]
+            var item = new ToolStripMenuItem(size.ToString())
             {
-                "Instance Details", "Actor Overview", "Blocking Time Graph",
-                "Object History", "Object Statistics",
-            })
-            {
-                objectMenu.DropDownItems.Add(
-                    new ToolStripMenuItem(label) { Enabled = false });
-            }
-            menu.Items.Add(objectMenu);
+                Checked = _displaySize == size,
+                Tag = size,
+            };
+            item.Click += (s, _) => DisplaySize =
+                (TraceDisplaySize)((ToolStripMenuItem)s).Tag;
+            displaySize.DropDownItems.Add(item);
         }
+        viewMenu.DropDownItems.Add(displaySize);
+
+        var displayMode = new ToolStripMenuItem("Display Mode");
+        foreach (TraceFieldDisplayMode mode in new[]
+                 {
+                     TraceFieldDisplayMode.Gantt,
+                     TraceFieldDisplayMode.Compact,
+                     TraceFieldDisplayMode.Merged,
+                 })
+        {
+            var item = new ToolStripMenuItem(mode.ToString())
+            {
+                Checked = _fieldDisplayMode == mode,
+                Enabled = mode != TraceFieldDisplayMode.Merged,
+                Tag = mode,
+            };
+            item.Click += (s, _) => FieldDisplayMode =
+                (TraceFieldDisplayMode)((ToolStripMenuItem)s).Tag;
+            displayMode.DropDownItems.Add(item);
+        }
+        viewMenu.DropDownItems.Add(displayMode);
+        viewMenu.DropDownItems.Add(new ToolStripSeparator());
+        viewMenu.DropDownItems.Add(CheckItem("Show Dynamic Legend",
+            _showDynamicLegend, v => ShowDynamicLegend = v));
+        viewMenu.DropDownItems.Add(CheckItem("Show Bookmarks",
+            _showBookmarks, v => ShowBookmarks = v));
+        viewMenu.DropDownItems.Add(CheckItem("Show Event Hotspots",
+            _showEventHotspots, v => ShowEventHotspots = v));
+        viewMenu.DropDownItems.Add(CheckItem("Small Fragment Markers",
+            _showSmallFragmentMarkers, v => ShowSmallFragmentMarkers = v));
+        viewMenu.DropDownItems.Add(CheckItem("Instance Lines",
+            _showInstanceLines, v => ShowInstanceLines = v));
+        viewMenu.DropDownItems.Add(new ToolStripSeparator());
 
         // Official box submenu order Auto / Never / Always; enabled only in
         // Gantt layouts.
@@ -2874,9 +2930,48 @@ public sealed class TraceViewerBox : Control
                     (HideInactiveMode)((ToolStripMenuItem)s).Tag;
             hide.DropDownItems.Add(item);
         }
-        menu.Items.Add(hide);
+        viewMenu.DropDownItems.Add(hide);
+        viewMenu.DropDownItems.Add(new ToolStripSeparator());
+        foreach (string label in new[]
+                 {
+                     "Vertical Looping View", "Add Field...",
+                     "Setup Fields...", "Write Fields to Log...",
+                 })
+        {
+            viewMenu.DropDownItems.Add(
+                new ToolStripMenuItem(label) { Enabled = false });
+        }
+        menu.Items.Add(viewMenu);
+
+        var context = _selection ?? HitTestSelection(point);
+        if (context?.Actor != null)
+        {
+            var objectMenu = new ToolStripMenuItem(context.Actor.Name);
+            foreach (string label in new[]
+            {
+                "Instance Details", "Actor Overview", "Blocking Time Graph",
+                "Object History", "Object Statistics",
+            })
+            {
+                objectMenu.DropDownItems.Add(
+                    new ToolStripMenuItem(label) { Enabled = false });
+            }
+            menu.Items.Add(objectMenu);
+        }
 
         return menu;
+    }
+
+    private static ToolStripMenuItem CheckItem(string text, bool isChecked,
+        Action<bool> setter)
+    {
+        var item = new ToolStripMenuItem(text)
+        {
+            CheckOnClick = true,
+            Checked = isChecked,
+        };
+        item.Click += (_, _) => setter(item.Checked);
+        return item;
     }
 
     private TraceSelectionEventArgs HitTestSelection(Point point)
