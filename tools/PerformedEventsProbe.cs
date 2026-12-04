@@ -93,6 +93,11 @@ internal static class PerformedEventsProbe
                     list.Items[0].SubItems[0].Text.Contains(":"),
                     "columns=" + list.Columns.Count + " rows=" +
                     list.Items.Count);
+                var countLabel = (Label)Field(doc, "_countLabel");
+                Check("count label",
+                    countLabel.Text == "Showing " +
+                        doc.EventCount + " event(s)",
+                    countLabel.Text);
 
                 TraceLogEntry activated = null;
                 doc.EventActivated += (_, entry) => activated = entry;

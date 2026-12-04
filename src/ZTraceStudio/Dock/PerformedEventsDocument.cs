@@ -32,6 +32,7 @@ public sealed class PerformedEventsDocument : DockContent
     private readonly List<TraceLogEntry> _view = new();
     private readonly ColumnHeader _timeColumn;
     private readonly ColumnHeader _textColumn;
+    private readonly Label _countLabel = new();
 
     private DemoTrace _trace;
     private TraceActor _actor;
@@ -118,7 +119,15 @@ public sealed class PerformedEventsDocument : DockContent
             }
         };
 
+        _countLabel.Dock = DockStyle.Bottom;
+        _countLabel.Height = 20;
+        _countLabel.TextAlign = ContentAlignment.MiddleLeft;
+        _countLabel.Padding = new Padding(4, 0, 0, 0);
+        _countLabel.ForeColor = Color.FromArgb(0x66, 0x6E, 0x78);
+        _countLabel.Font = new Font("Segoe UI", 8f);
+
         Controls.Add(_list);
+        Controls.Add(_countLabel);
         Controls.Add(tools);
     }
 
@@ -259,6 +268,7 @@ public sealed class PerformedEventsDocument : DockContent
         _previous.Enabled = any;
         _next.Enabled = any;
         _clone.Enabled = false;
+        _countLabel.Text = "Showing " + _view.Count + " event(s)";
     }
 
     private void SelectIndex(int index)
