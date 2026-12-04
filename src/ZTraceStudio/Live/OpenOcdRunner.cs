@@ -13,8 +13,15 @@ namespace ZTraceStudio.Live;
 /// </summary>
 public static class OpenOcdRunner
 {
+    public static (bool Started, Process Process) EnsureRunning() =>
+        EnsureRunning((LiveSettings)null);
+
     public static (bool Started, Process Process) EnsureRunning(
-        LiveSettings settings = null)
+        string host, int port) =>
+        EnsureRunning(new LiveSettings { Host = host, Port = port });
+
+    public static (bool Started, Process Process) EnsureRunning(
+        LiveSettings settings)
     {
         settings ??= new LiveSettings();
         string host = settings.Host;

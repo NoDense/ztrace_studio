@@ -25,7 +25,13 @@ public sealed class BookmarkOrganizerForm : Form
     private bool _updating;
 
     public BookmarkOrganizerForm(List<TraceBookmark> bookmarks,
-        Action changed, Action<TraceBookmark> navigate = null)
+        Action changed)
+        : this(bookmarks, changed, null)
+    {
+    }
+
+    public BookmarkOrganizerForm(List<TraceBookmark> bookmarks,
+        Action changed, Action<TraceBookmark> navigate)
     {
         _bookmarks = bookmarks ?? new List<TraceBookmark>();
         _changed = changed;
