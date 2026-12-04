@@ -2,15 +2,21 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Newtonsoft.Json;
+using ZTraceStudio.Controls;
+using ZTraceStudio.Model;
 
 namespace ZTraceStudio.Dock;
 
-/// <summary>One saved Trace View time window.</summary>
+/// <summary>One saved Trace View time window and view state.</summary>
 public sealed class ViewPreset
 {
     public string Name { get; set; } = "";
     public double Start { get; set; }
     public double End { get; set; }
+    public bool? Vertical { get; set; }
+    public TraceViewMode? Mode { get; set; }
+    public TimeFormatMode? TimeFormat { get; set; }
+    public TimestampOffsetMode? TimeOffset { get; set; }
 
     public override string ToString() => Name;
 }

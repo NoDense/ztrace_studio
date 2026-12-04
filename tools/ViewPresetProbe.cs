@@ -5,7 +5,9 @@ using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
 using ZTraceStudio;
+using ZTraceStudio.Controls;
 using ZTraceStudio.Dock;
+using ZTraceStudio.Model;
 
 internal static class ViewPresetProbe
 {
@@ -86,7 +88,12 @@ internal static class ViewPresetProbe
                     " end=" + range.End.ToString("0.000000"));
 
                 MethodInfo store = typeof(MainForm).GetMethod(
-                    "StoreViewPreset", Flags);
+                    "StoreViewPreset", Flags, null,
+                    new[] { typeof(string), typeof(double), typeof(double) },
+                    null);
+                MethodInfo storePreset = typeof(MainForm).GetMethod(
+                    "StoreViewPreset", Flags, null,
+                    new[] { typeof(ViewPreset) }, null);
                 store.Invoke(form, new object[] { "Gamma", 5.0, 6.5 });
                 Check("new preset in memory",
                     viewPresets.Any(p => p.Name == "Gamma"),
@@ -116,6 +123,28 @@ internal static class ViewPresetProbe
                         .OfType<ToolStripMenuItem>()
                         .Any(item => item.Text == "gamma"),
                     "items=" + menu.DropDownItems.Count);
+
+                var statePreset = new ViewPreset
+                {
+                    Name = "State",
+                    Start = traceDoc.Viewer.ViewRange.Start,
+                    End = traceDoc.Viewer.ViewRange.End,
+                    Vertical = false,
+                    Mode = TraceViewMode.Flat,
+                    TimeFormat = TimeFormatMode.Ticks,
+                    TimeOffset = TimestampOffsetMode.Absolute,
+                };
+                storePreset.Invoke(form, new object[] { statePreset });
+                apply.Invoke(form, new object[] { statePreset });
+                Check("preset state applied",
+                    !traceDoc.Viewer.Vertical &&
+                    traceDoc.Viewer.Mode == TraceViewMode.Flat &&
+                    TraceFormat.Mode == TimeFormatMode.Ticks &&
+                    TraceFormat.OffsetMode == TimestampOffsetMode.Absolute,
+                    "vertical=" + traceDoc.Viewer.Vertical +
+                    " mode=" + traceDoc.Viewer.Mode +
+                    " format=" + TraceFormat.Mode +
+                    " offset=" + TraceFormat.OffsetMode);
             }
         }
         catch (Exception ex)

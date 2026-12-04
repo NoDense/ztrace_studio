@@ -2534,20 +2534,34 @@ public sealed class MainForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         string name = dialog.PresetName;
         if (name.Length == 0) return;
-        StoreViewPreset(name, start, end);
+        StoreViewPreset(new ViewPreset
+        {
+            Name = name,
+            Start = start,
+            End = end,
+            Vertical = _traceDoc.Viewer.Vertical,
+            Mode = _traceDoc.Viewer.Mode,
+            TimeFormat = TraceFormat.Mode,
+            TimeOffset = TraceFormat.OffsetMode,
+        });
         _status.Text = "View preset saved: " + name;
     }
 
-    private void StoreViewPreset(string name, double start, double end)
-    {
-        _viewPresets.RemoveAll(p => string.Equals(p.Name, name,
-            StringComparison.OrdinalIgnoreCase));
-        _viewPresets.Add(new ViewPreset
+    private void StoreViewPreset(string name, double start, double end) =>
+        StoreViewPreset(new ViewPreset
         {
             Name = name,
             Start = start,
             End = end,
         });
+
+    private void StoreViewPreset(ViewPreset preset)
+    {
+        if (preset == null || string.IsNullOrWhiteSpace(preset.Name))
+            return;
+        _viewPresets.RemoveAll(p => string.Equals(p.Name, preset.Name,
+            StringComparison.OrdinalIgnoreCase));
+        _viewPresets.Add(preset);
         ViewPresetStore.Save(_viewPresets);
         if (_viewPresetManager != null &&
             !_viewPresetManager.IsDisposed)
@@ -2559,6 +2573,13 @@ public sealed class MainForm : Form
     private void ApplyViewPreset(ViewPreset preset)
     {
         if (preset == null) return;
+        if (preset.Vertical.HasValue)
+            SetOrientation(preset.Vertical.Value);
+        if (preset.Mode.HasValue) SetMode(preset.Mode.Value);
+        if (preset.TimeFormat.HasValue)
+            SetTimeFormat(preset.TimeFormat.Value);
+        if (preset.TimeOffset.HasValue)
+            SetTimeOffset(preset.TimeOffset.Value);
         _traceDoc.Viewer.SetView(preset.Start, preset.End);
         _status.Text = "View preset: " + preset.Name;
     }
