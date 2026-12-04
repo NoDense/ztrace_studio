@@ -95,6 +95,7 @@ internal static class TraceViewMenuProbe
                 Item(viewMenu, "Show Dynamic Legend");
             Check("toggle states",
                 dynamicLegend != null && dynamicLegend.Checked &&
+                Item(viewMenu, "Show Actor Names").Checked &&
                 Item(viewMenu, "Show Events").Checked &&
                 Item(viewMenu, "Show Bookmarks").Checked &&
                 Item(viewMenu, "Show Event Hotspots").Checked &&
@@ -140,6 +141,17 @@ internal static class TraceViewMenuProbe
             showEvents.PerformClick();
             viewer.Refresh();
             Application.DoEvents();
+
+            ToolStripMenuItem showNames = Item(viewMenu,
+                "Show Actor Names");
+            showNames.PerformClick();
+            Check("Show Actor Names toggles",
+                !viewer.ShowActorNames && !showNames.Checked,
+                "value=" + viewer.ShowActorNames);
+            showNames.PerformClick();
+            Check("Show Actor Names restored",
+                viewer.ShowActorNames && showNames.Checked,
+                "value=" + viewer.ShowActorNames);
 
             var hide = Item(viewMenu, "Hide Empty Actor Columns");
             Check("hide inactive submenu",

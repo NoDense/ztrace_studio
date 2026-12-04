@@ -1068,6 +1068,7 @@ public sealed class MainForm : Form
         viewer.ShowDynamicLegend = settings.ShowDynamicLegend;
         viewer.ShowBookmarks = settings.ShowBookmarks;
         viewer.ShowEvents = settings.ShowEvents;
+        viewer.ShowActorNames = settings.ShowActorNames;
         _traceDoc.NavigationBar.Visible = settings.ShowNavigationBar;
         viewer.HideInactiveActors = settings.HideInactiveActors;
         _eventLog.ShowTimestamps = settings.EventLogShowTimestamps;
@@ -1095,6 +1096,7 @@ public sealed class MainForm : Form
         _layoutSettings.ShowDynamicLegend = viewer.ShowDynamicLegend;
         _layoutSettings.ShowBookmarks = viewer.ShowBookmarks;
         _layoutSettings.ShowEvents = viewer.ShowEvents;
+        _layoutSettings.ShowActorNames = viewer.ShowActorNames;
         _layoutSettings.ShowNavigationBar =
             _traceDoc.NavigationBar.Visible;
         _layoutSettings.HideInactiveActors = viewer.HideInactiveActors;

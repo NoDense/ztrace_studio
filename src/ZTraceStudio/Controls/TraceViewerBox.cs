@@ -126,6 +126,7 @@ public sealed class TraceViewerBox : Control
     private bool _showDynamicLegend = true;
     private bool _showBookmarks = true;
     private bool _showEvents = true;
+    private bool _showActorNames = true;
     private readonly VScrollBar _vScroll = new();
     private readonly HScrollBar _hScroll = new();
     private bool _syncingScroll;
@@ -313,6 +314,19 @@ public sealed class TraceViewerBox : Control
         {
             if (_showEvents == value) return;
             _showEvents = value;
+            Invalidate();
+            ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Official View > Show Actor Names (default on).</summary>
+    public bool ShowActorNames
+    {
+        get => _showActorNames;
+        set
+        {
+            if (_showActorNames == value) return;
+            _showActorNames = value;
             Invalidate();
             ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -1358,8 +1372,11 @@ public sealed class TraceViewerBox : Control
             g.DrawLine(grid, (float)x, top, (float)x, bottom);
 
             double center = column.Center;
-            DrawRotatedText(g, actor.Name, _fontActor, TextColor,
-                center, bottom - 24);
+            if (_showActorNames)
+            {
+                DrawRotatedText(g, actor.Name, _fontActor, TextColor,
+                    center, bottom - 24);
+            }
 
             using var chip = new SolidBrush(actor.Color);
             g.FillRectangle(chip, (float)(center - 5), bottom - 18, 10, 10);
@@ -1472,8 +1489,11 @@ public sealed class TraceViewerBox : Control
             var actor = column.Actor;
             var size = g.MeasureString(actor.Name, _fontActor, 1000,
                 StringFormat.GenericTypographic);
-            DrawRotatedText(g, actor.Name, _fontActor, labelColor,
-                column.Center, _dataTop + size.Width + 8);
+            if (_showActorNames)
+            {
+                DrawRotatedText(g, actor.Name, _fontActor, labelColor,
+                    column.Center, _dataTop + size.Width + 8);
+            }
 
             using (var chip = new SolidBrush(actor.Color))
             {
@@ -2224,15 +2244,18 @@ public sealed class TraceViewerBox : Control
             bool background = !ShowDynamicLegend;
             using var chip = new SolidBrush(actor.Color);
             g.FillRectangle(chip, 8, y + laneHeight / 2 - 5, 10, 10);
-            using var text = new SolidBrush(background
-                ? Color.FromArgb(130, TextColor)
-                : TextColor);
-            g.DrawString(actor.Name, _fontBold, text, 24, y + 2);
-            using var prio = new SolidBrush(background
-                ? Color.FromArgb(110, Color.DimGray)
-                : Color.DimGray);
-            g.DrawString($"prio {actor.Priority}", _fontTiny,
-                prio, 24, y + 14);
+            if (_showActorNames)
+            {
+                using var text = new SolidBrush(background
+                    ? Color.FromArgb(130, TextColor)
+                    : TextColor);
+                g.DrawString(actor.Name, _fontBold, text, 24, y + 2);
+                using var prio = new SolidBrush(background
+                    ? Color.FromArgb(110, Color.DimGray)
+                    : Color.DimGray);
+                g.DrawString($"prio {actor.Priority}", _fontTiny,
+                    prio, 24, y + 14);
+            }
             int hitWidth = background
                 ? Math.Max(nameWidth, 168)
                 : nameWidth;
@@ -2912,6 +2935,8 @@ public sealed class TraceViewerBox : Control
         }
         viewMenu.DropDownItems.Add(displayMode);
         viewMenu.DropDownItems.Add(new ToolStripSeparator());
+        viewMenu.DropDownItems.Add(CheckItem("Show Actor Names",
+            _showActorNames, v => ShowActorNames = v));
         viewMenu.DropDownItems.Add(CheckItem("Show Dynamic Legend",
             _showDynamicLegend, v => ShowDynamicLegend = v));
         viewMenu.DropDownItems.Add(CheckItem("Show Events",
