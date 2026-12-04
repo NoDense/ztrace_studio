@@ -605,6 +605,62 @@ public sealed class TraceViewerBox : Control
         Invalidate();
     }
 
+    /// <summary>
+    /// Official dynamic-legend navigation: left click finds the previous
+    /// instance of the actor, right click the next. Without a current
+    /// selection the view center is the reference; at the ends the first or
+    /// last instance is selected so the click always lands on the actor.
+    /// </summary>
+    private void SelectAdjacentInstance(TraceActor actor, bool previous)
+    {
+        if (actor == null || _trace == null) return;
+        List<TraceInstance> instances = TraceInstanceQueries.ForActor(actor);
+        if (instances.Count == 0)
+        {
+            SelectActorAt(actor, _hasCurrentTime
+                ? _currentTime
+                : ViewStart + WindowSeconds / 2.0);
+            return;
+        }
+
+        TraceInstance current = null;
+        if (_selection != null && ReferenceEquals(_selection.Actor, actor))
+        {
+            current = _selection.Fragment != null
+                ? TraceInstanceQueries.FindByFragment(instances,
+                    _selection.Fragment)
+                : TraceInstanceQueries.FindByTime(instances,
+                    _selection.Time);
+        }
+
+        TraceInstance target = null;
+        if (current != null)
+        {
+            target = previous
+                ? TraceInstanceQueries.Previous(instances, current)
+                : TraceInstanceQueries.Next(instances, current);
+        }
+        if (target == null)
+        {
+            double reference = _hasCurrentTime
+                ? _currentTime
+                : (_selection?.Time ?? ViewStart + WindowSeconds / 2.0);
+            if (previous)
+            {
+                target = instances.LastOrDefault(i =>
+                    i.Start < reference - 1e-12);
+                if (target == null) target = instances[0];
+            }
+            else
+            {
+                target = instances.FirstOrDefault(i =>
+                    i.Start > reference + 1e-12);
+                if (target == null) target = instances[instances.Count - 1];
+            }
+        }
+        SelectInstance(target);
+    }
+
     /// <summary>Selects an actor at a time (fragment when running).</summary>
     public void SelectActorAt(TraceActor actor, double time)
     {
@@ -2351,7 +2407,14 @@ public sealed class TraceViewerBox : Control
         _ctrlAtMouseDown = (ModifierKeys & Keys.Control) != 0;
         if (e.Button == MouseButtons.Right)
         {
-            // Official right-click never changes the selection.
+            // Official dynamic legend: right click finds the next instance.
+            // The canvas context menu itself never changes the selection.
+            foreach (var hit in _actorHits)
+            {
+                if (!hit.Rect.Contains(e.Location)) continue;
+                SelectAdjacentInstance(hit.Actor, previous: false);
+                return;
+            }
             ShowViewContextMenu(e.Location);
             return;
         }
@@ -2807,11 +2870,8 @@ public sealed class TraceViewerBox : Control
         foreach (var hit in _actorHits)
         {
             if (!hit.Rect.Contains(p)) continue;
-            var ev = NearestEvent(hit.Actor, _follow ? _trace.End :
-                _viewEnd - _windowSeconds / 2);
-            Select(ev, ensureVisible: true,
-                source: TraceSelectionSource.Actor,
-                additive: _ctrlAtMouseDown);
+            // Dynamic legend left click finds the previous instance.
+            SelectAdjacentInstance(hit.Actor, previous: true);
             return;
         }
     }
