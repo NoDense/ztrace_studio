@@ -6,15 +6,18 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 
 - **多种数据来源**：flat `.psf`、`.psfs` snapshot、原始 RAM dump（`.bin`），以及通过 OpenOCD RTT 的实时采集；支持保存与录制为 `.psf`。
 - **时间戳兼容**：PSF timestamp type 1–6（free-running、OS timer、custom periodic，递增/递减）。
-- **实时采集**：自动启动 OpenOCD、RTT stop/start 同步、断线/目标复位后自动重连、滚动解析与录制；裁剪历史时保留 actor 元数据，实时 Event Log 保留最新 100k 行。
-- **Trace View**：竖向/横向布局、Gantt/Flat 模式、缩放、平移、Fit/Follow、playhead、可见窗口时间标签、时间区间选择与 Measure、多选与右键菜单。
-- **显示设置**：Display Size（Minimum/Small/Medium/Large）、Dynamic / Background Legend、Small Fragment Markers、Event Hotspots、Hide Inactive Actors（Always/Never/Auto）；显示选项与横竖/Gantt/Flat、Event Log 列显隐随设置持久化。
-- **时间显示**：Trace Time / Native Ticks 格式；相对最早/最后事件、绝对偏移与自定义 Relative Time Zero，统一作用于所有视图与时间输入。
-- **事件视图**：事件标签、Event Log、事件类型与 Actor 过滤、高级过滤（正则 include/exclude、时间范围、Sources 树）、Trace Start/End 边界行、事件类型/Actor 色条标记、列显隐（Timestamp/Actor/CPU）与 CSV/TAB 导出，日志与画布双向选择联动。
+- **实时采集**：自动启动 OpenOCD、RTT stop/start 同步、断线/目标复位后自动重连、滚动解析与录制；裁剪历史时保留 actor 元数据，实时 Event Log 保留最新 100k 行。Trace > Live Configuration... 可配置 host/port/channel、RTT 控制块（可自动从 firmware ELF 的 `_SEGGER_RTT` 解析）、adapter/polling、OpenOCD interface/target、采集缓冲（2–16 MB）。
+- **Trace View**：竖向/横向布局、Gantt/Flat 模式、缩放、平移、Fit/Follow、playhead、可见窗口时间标签、事件标签 750 ms ease-out-sine 位移动画、时间区间选择与 Measure、多选与右键菜单。
+- **显示设置**：Display Size（Minimum/Small/Medium/Large）、Dynamic / Background Legend、Show Actor Names / Show Events / Show Bookmarks、Small Fragment Markers、Event Hotspots、Instance Lines、Hide Inactive Actors（Always/Never/Auto）；显示选项与横竖/Gantt/Flat、Event Log 列显隐随设置持久化。
+- **时间显示**：Trace Time / Native Ticks / Event Index 格式；相对最早/最后事件、绝对偏移与自定义 Relative Time Zero，统一作用于所有视图与时间输入。
+- **事件视图**：事件标签、Event Log、事件类型与 Actor 过滤（Tasks/ISRs 分组树）、高级过滤（正则 include/exclude、时间范围、Sources 树）、Trace Start/End 边界行、事件类型/Actor 色条标记、列显隐（Timestamp/Actor/CPU）与 CSV/TAB 导出，日志与画布双向选择联动。
+- **User Events (custom)**：用户事件文本日志，Timestamp / Actor Name / Tab Separated 格式、文本/正则/大小写过滤、Export / Export All，点击与 Trace View 双向选择。
 - **查找**：Finder 搜索事件文本、Actor 实例和时间戳/区间，支持 F3/Shift+F3 导航、Goto Timestamp、Quick Help，并与画布/日志选择联动。
-- **Bookmarks**：添加命名/注释书签、绿色画布标记、Bookmark Organizer，并按 trace 保存。
-- **选择详情**：实例指标（Execution/Response/Fragmentation/CPU Usage、Separation/Period）、上一/下一实例导航、区间用量。
+- **Bookmarks**：添加命名/注释书签、绿色画布标记、Selection Details 树、右键 Remove、Bookmark Organizer 跳转，支持自有 JSON 与官方 `fmt-abs` `.bmkxml` 导入/导出，并按 trace 保存。
+- **选择详情**：实例指标（Execution/Response/Fragmentation/CPU Usage、Separation/Period）、上一/下一实例导航、区间用量、Bookmark / Selected Interval / Selected Time 节点。
 - **Actor Overview**：Actor 选择器、实例表、Instance Details、Performed Events。
+- **Performed Events**：当前 actor 的事件列表、Previous/Next、事件文本过滤、事件计数，点击/Enter/双击与 Trace View 联动。
+- **Object List**：PSF 内核对象（Thread/ISR/Mutex/Semaphore/MessageQueue 等）类型、名称、句柄、优先级与栈。
 - **CPU Load Graphs**：按时间窗口切片、分辨率切换、Histogram / Polygon / Polygon (Per Channel)、Configure Y-Axis、拖拽区间选择、tooltip、选择、缩放与 Trace View 视口同步。
 - **Actor Instance Graphs**：Execution/Response/Interference/Fragmentation/Separation/Period 散点图、Actor 图例过滤、Sync、缩放、点选联动 Trace View。
 - **Trace Warnings**：counter gap 的 Timestamp/CPU/Message/Offset 列表，双击跳转对应时间。
