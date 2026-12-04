@@ -92,6 +92,7 @@
 - `tools/TraceScrollbarProbe.cs`：验证竖向 VScrollBar 的可见性、值映射、缩放同步、Fit/横向隐藏与截图。
 - `tools/TraceHScrollbarProbe.cs`：验证横向底部时间条的值映射、SurfaceHeight、方向切换与截图。
 - `tools/StatisticsReportProbe.cs`：加载 demo，验证 Statistics Report HTML 内容/转义/idle CPU、Report Viewer 与 HTML 文件输出。
+- `tools/MenuAccelProbe.cs`：验证 9 个顶层菜单的 `&` 加速键文本与 Alt 字母唯一性。
 - `tools/TimeFormatProbe.cs`：验证 Human Readable/Native Ticks、三种内置 offset、自定义 zero、时间解析 roundtrip，并通过 MainForm 调用 SetTimeFormat/SetTimeOffset 导出 tick 轴 PNG。
 - `tools/CpuLoadProbe.cs`：加载 demo，导出 Histogram/Polygon/Polygon (Per Channel)/手动 Y 轴截图，并模拟空白拖拽验证 Trace View 时间区间与单击清除。
 - `tools/ActorGraphProbe.cs`：加载 demo，导出 Execution/Response/Fragmentation/Separation/Period 图，验证点选实例、图例开关、Zoom/Fit、MainForm 标题/显示/范围同步。
@@ -173,7 +174,7 @@
 ### P3
 
 - 事件标签 750 ms ease-out-sine 位移动画。
-- 菜单加速键仍未实现。方向键已实现：竖向 Up/Down 选上/下一可见事件、Left/Right 缩放；横向按官方 90° 旋转映射（Left/Right 选事件、Up/Down 缩放）。
+- 顶层菜单 Alt 加速键已实现（`&File` / `&View` / `F&ind` / `&Bookmarks` / `&Layout` / `Vie&ws` / `&Trace` / `T&ools` / `&Help`，字母 F/V/I/B/L/W/T/O/H 唯一）；菜单项加速键仍未实现。方向键已实现：竖向 Up/Down 选上/下一可见事件、Left/Right 缩放；横向按官方 90° 旋转映射（Left/Right 选事件、Up/Down 缩放）。
 - Shift+点击测量、区间右键菜单、Measure 250 ms 防抖与 Ready Time（需 ready/activation 数据）。
 - Hide Inactive 精确判定：官方 `jn.b` 的时间比较在反编译中不完全明确（完全包含 vs 相交），当前按实例区间相交；Auto 溢出阈值为近似（竖向宽度 / 横向高度）。
 - 事件类别/颜色完整性：Error/Async/Raw 目前并入 Return/Notice；blocked sleep 未用官方样式。
@@ -214,6 +215,7 @@
 - 竖向时间滚动条：`tools/TraceScrollbarProbe.exe` 10 项全过——初始 Visible、thumb 在末端（max 13958/large 100）、2 s 窗口 Value/LargeChange=2000、`SurfaceWidth`=940−17、`scroll.Value=5000` 后 ViewRange.Start=trace.Start+5（5.501373）、WindowSeconds=1 时 LargeChange=1000、Fit 隐藏、横向隐藏/竖向恢复；截图确认右侧 scrollbar 与时间标签不重叠（输出 `D:\CrawlerLab\output\trace-scrollbar.png`，未纳入仓库）。
 - 横向时间条：`tools/TraceHScrollbarProbe.exe` 10 项全过——初始 HScroll 可见/VScroll 隐藏、2 s 窗口 Value/LargeChange=2000、SurfaceHeight=740−17、`h.Value=5000` 后 ViewRange.Start=trace.Start+5、WindowSeconds=1 时 LargeChange=1000、Fit 隐藏、竖向切换显示 VScroll/隐藏 HScroll、横向恢复；截图确认底部时间条与右上窗口起止标签不重叠（输出 `D:\CrawlerLab\output\trace-hscrollbar.png`，未纳入仓库）。
 - Statistics Report：`tools/StatisticsReportProbe.exe` 10 项全过——demo HTML 含 196,812 records、Zephyr-v3.0.0、Philosopher 0/idle 00、Warnings None、2 bookmarks、HTML 转义（`&lt;mark&gt;`/`&amp;`）、idle CPU `88.04 %`；Report Viewer `CurrentHtml` 6,772 字符、标题 `Statistics Report - demo_zephyr.psf`；Chrome 1200×1000 截图确认 Summary/Actor 表（输出 `D:\CrawlerLab\output\statistics-report.html/.png`，未纳入仓库）。
+- 菜单加速键：`tools/MenuAccelProbe.exe` 10 项全过——`&File` / `&View` / `F&ind` / `&Bookmarks` / `&Layout` / `Vie&ws` / `&Trace` / `T&ools` / `&Help` 全部匹配，Alt 字母 F,V,I,B,L,W,T,O,H 唯一。
 - Event Log 列/导出：`include thread` 855 行导出 CSV 共 856 行（含 header），首行 `"Timestamp","Actor","CPU","Event Text"`；过滤时首条数据为 `=== Trace Start ===`（边界行不参与过滤，时间 `0:00.000.000`），`thread "main"` 引号正确转义；隐藏 Timestamp/Actor 后 TEXT 首行为 `CPU<TAB>Event Text`；CPU 列已截图验证。
 - 时间格式：TimeFormatProbe 验证 demo（start `0.501373291`、tick `30.517578 us`）Human Readable 起点 `0:00.000.000`、+1 ms `0:00.001.000`；Native Ticks 起点 `0`、end `457386`；Relative Last Event 最后事件 `1`、首事件 `-457385`；Absolute 起点 `16429`；自定义 zero 后 `-0:01.000.000`/`0:00.000.000`；解析 "0:00.000.000"/"0"/"1,000" 均回到绝对秒。MainForm 的 SetTimeFormat/SetTimeOffset 调用后无异常，Trace View 导出显示整数 tick 轴标签；默认相对时间截图已验证。
 - CPU Load 高级项：CpuLoadProbe 导出 900×420 的 Histogram、Polygon、Polygon (Per Channel)、手动 Y=50% 截图（Per Channel 自动轴 8.02%）；模拟在空白处拖拽 120 px 得到 Trace View 区间 `14.409686..14.425991`，单击空白后区间清除；Configure Y-Axis 窗体 Auto=false/75% 读回正确。

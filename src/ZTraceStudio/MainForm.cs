@@ -146,7 +146,7 @@ public sealed class MainForm : Form
             Padding = new Padding(4, 2, 0, 2),
         };
 
-        var file = new ToolStripMenuItem("File");
+        var file = new ToolStripMenuItem("&File");
         file.DropDownItems.Add(new ToolStripMenuItem("Open Trace...", null,
             (_, _) => OpenTraceDialog(), Keys.Control | Keys.O));
         _recentMenu = new ToolStripMenuItem("Recent Traces");
@@ -164,7 +164,7 @@ public sealed class MainForm : Form
         file.DropDownItems.Add(new ToolStripMenuItem("Exit", null,
             (_, _) => Close()));
 
-        var view = new ToolStripMenuItem("View");
+        var view = new ToolStripMenuItem("&View");
         _verticalItem = new ToolStripMenuItem("Vertical View", null,
             (_, _) => SetOrientation(true));
         _horizontalItem = new ToolStripMenuItem("Horizontal View", null,
@@ -419,7 +419,7 @@ public sealed class MainForm : Form
 
         // Official Finder commands: Ctrl+F opens the Finder, F3 / Shift+F3
         // cycle results and Ctrl+G goes to a timestamp.
-        var find = new ToolStripMenuItem("Find");
+        var find = new ToolStripMenuItem("F&ind");
         find.DropDownItems.Add(new ToolStripMenuItem("Find...", null,
             (_, _) => ShowFinder(), Keys.Control | Keys.F));
         find.DropDownItems.Add(new ToolStripMenuItem("Find Next", null,
@@ -431,7 +431,7 @@ public sealed class MainForm : Form
             "Go to Timestamp...", null, (_, _) => ShowGotoTimestamp(),
             Keys.Control | Keys.G));
 
-        var bookmarks = new ToolStripMenuItem("Bookmarks");
+        var bookmarks = new ToolStripMenuItem("&Bookmarks");
         bookmarks.DropDownItems.Add(new ToolStripMenuItem(
             "Add Bookmark", null, (_, _) => AddBookmark(),
             Keys.Control | Keys.B));
@@ -439,7 +439,7 @@ public sealed class MainForm : Form
             "Bookmark Organizer...", null,
             (_, _) => ShowBookmarkOrganizer()));
 
-        var layout = new ToolStripMenuItem("Layout");
+        var layout = new ToolStripMenuItem("&Layout");
         layout.DropDownItems.Add(new ToolStripMenuItem(
             "Reset to Default Layout", null, (_, _) =>
                 ResetToDefaultLayout()));
@@ -508,7 +508,7 @@ public sealed class MainForm : Form
         layout.DropDownItems.Add(new ToolStripMenuItem(
             "Manage Layout...", null, (_, _) => ShowManageLayouts()));
 
-        var views = new ToolStripMenuItem("Views");
+        var views = new ToolStripMenuItem("Vie&ws");
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Trace View, Vertical", null, (_, _) =>
             {
@@ -549,7 +549,7 @@ public sealed class MainForm : Form
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Docked Legend", null, (_, _) => ShowPanel(_dockedLegend)));
 
-        var trace = new ToolStripMenuItem("Trace");
+        var trace = new ToolStripMenuItem("&Trace");
         trace.DropDownItems.Add(new ToolStripMenuItem("Zoom In", null,
             (_, _) => ZoomIn(), Keys.Control | Keys.Oemplus));
         trace.DropDownItems.Add(new ToolStripMenuItem("Zoom Out", null,
@@ -564,7 +564,7 @@ public sealed class MainForm : Form
         trace.DropDownItems.Add(new ToolStripMenuItem("Start/Stop Recording", null,
             (_, _) => ToggleRecording()));
 
-        var help = new ToolStripMenuItem("Help");
+        var help = new ToolStripMenuItem("&Help");
         help.DropDownItems.Add(new ToolStripMenuItem("About ZTrace Studio", null,
             (_, _) => MessageBox.Show(this,
                 "ZTrace Studio " + Application.ProductVersion +
@@ -579,7 +579,7 @@ public sealed class MainForm : Form
         menu.Items.Add(layout);
         menu.Items.Add(views);
         menu.Items.Add(trace);
-        var tools = new ToolStripMenuItem("Tools");
+        var tools = new ToolStripMenuItem("T&ools");
         tools.DropDownItems.Add(new ToolStripMenuItem(
             "Statistics Report...", null,
             (_, _) => ShowStatisticsReport()));
