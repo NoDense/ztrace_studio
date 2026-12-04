@@ -1,6 +1,9 @@
 using System;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Windows.Forms;
 using ZTraceStudio.Dock;
 using ZTraceStudio.Model;
@@ -15,6 +18,15 @@ internal static class FilterPanelProbe
         Console.WriteLine((ok ? "PASS " : "FAIL ") + label + " :: " +
                           detail);
         if (!ok) _failures++;
+    }
+
+    private static object Field(object target, string name)
+    {
+        FieldInfo info = target.GetType().GetField(name,
+            BindingFlags.NonPublic | BindingFlags.Instance);
+        if (info == null) throw new MissingFieldException(
+            target.GetType().Name, name);
+        return info.GetValue(target);
     }
 
     [STAThread]
@@ -33,10 +45,60 @@ internal static class FilterPanelProbe
         Check("all visible baseline",
             trace.Actors.All(a => a.Visible), "visible=all");
 
+        var tree = (TreeView)Field(panel, "_actorsTree");
+        TreeNode tasks = tree.Nodes.Cast<TreeNode>()
+            .FirstOrDefault(n => n.Text == "Tasks");
+        TreeNode isrs = tree.Nodes.Cast<TreeNode>()
+            .FirstOrDefault(n => n.Text == "ISRs");
+        Check("actor groups",
+            tree.Nodes.Count == 2 && tasks != null && isrs != null &&
+            tasks.Nodes.Count == 9 && isrs.Nodes.Count == 1 &&
+            tasks.Checked && isrs.Checked,
+            "roots=" + string.Join("/", tree.Nodes
+                .Cast<TreeNode>().Select(n => n.Text + ":" +
+                    n.Nodes.Count).ToArray()));
+
+        tasks.Checked = false;
+        Check("group uncheck hides tasks",
+            trace.Actors.Where(a => !a.IsIsr).All(a => !a.Visible) &&
+            trace.Actors.Where(a => a.IsIsr).All(a => a.Visible),
+            "visible=" + trace.Actors.Count(a => a.Visible));
+        tasks.Checked = true;
+        Check("group check restores tasks",
+            trace.Actors.All(a => a.Visible),
+            "visible=" + trace.Actors.Count(a => a.Visible));
+
+        TreeNode philosopherNode = tasks.Nodes.Cast<TreeNode>()
+            .First(n => n.Text == "Philosopher 0");
+        philosopherNode.Checked = false;
+        TraceActor philosopher0 = trace.Actors.First(
+            a => a.Name == "Philosopher 0");
+        Check("child check updates actor and group",
+            !philosopher0.Visible && !tasks.Checked &&
+            isrs.Checked,
+            "actor=" + philosopher0.Visible +
+            " group=" + tasks.Checked);
+        panel.SetAll(true);
+
         panel.SetActorSearch("Phil");
         Check("search filters actor list",
             panel.DisplayedActorCount == 6,
             "count=" + panel.DisplayedActorCount);
+        tasks = tree.Nodes.Cast<TreeNode>()
+            .FirstOrDefault(n => n.Text == "Tasks");
+        Check("search prunes tree groups",
+            tree.Nodes.Count == 1 && tasks != null &&
+            tasks.Nodes.Count == 6,
+            "roots=" + string.Join("/", tree.Nodes
+                .Cast<TreeNode>().Select(n => n.Text + ":" +
+                    n.Nodes.Count).ToArray()));
+        panel.SetActorSearch("Zephyr");
+        Check("search keeps ISR group",
+            panel.DisplayedActorCount == 1 &&
+            tree.Nodes.Count == 1 &&
+            tree.Nodes[0].Text == "ISRs",
+            "roots=" + string.Join("/", tree.Nodes
+                .Cast<TreeNode>().Select(n => n.Text).ToArray()));
         panel.SetActorSearch("");
         Check("clear search restores list",
             panel.DisplayedActorCount == 10,
@@ -70,6 +132,15 @@ internal static class FilterPanelProbe
             panel.Filter.IsCategoryVisible(TraceEventCategory.Service),
             "notice=" + panel.Filter.IsCategoryVisible(
                 TraceEventCategory.Notice));
+        tasks = tree.Nodes.Cast<TreeNode>()
+            .FirstOrDefault(n => n.Text == "Tasks");
+        TreeNode hiddenNode = tasks?.Nodes.Cast<TreeNode>()
+            .FirstOrDefault(n => n.Text == "Philosopher 0");
+        Check("apply state updates tree checks",
+            hiddenNode != null && !hiddenNode.Checked &&
+            tasks != null && !tasks.Checked,
+            "node=" + (hiddenNode?.Checked) +
+            " group=" + (tasks?.Checked));
 
         string path = Path.Combine(Path.GetTempPath(),
             "ztrace_filter_panel_probe.json");
@@ -88,6 +159,19 @@ internal static class FilterPanelProbe
             " categories=" + collected(captured.HiddenCategories));
 
         try { File.Delete(path); } catch { }
+
+        panel.Show();
+        Application.DoEvents();
+        Directory.CreateDirectory("D:/CrawlerLab/output");
+        string png = "D:/CrawlerLab/output/filter-panel-tree.png";
+        using (var bitmap = new Bitmap(panel.Width, panel.Height))
+        {
+            panel.DrawToBitmap(bitmap,
+                new Rectangle(0, 0, panel.Width, panel.Height));
+            bitmap.Save(png, ImageFormat.Png);
+        }
+        Check("tree screenshot", File.Exists(png) &&
+            new FileInfo(png).Length > 0, png);
         panel.Dispose();
 
         Console.WriteLine("RESULT failures=" + _failures);

@@ -2371,7 +2371,7 @@ public sealed class ActorInformationPanel : DockContent
 
 public sealed class FilterPanel : DockContent
 {
-    private readonly CheckedListBox _actors = new();
+    private readonly TreeView _actorsTree = new();
     private readonly CheckedListBox _events = new();
     private readonly TextBox _search = new();
     private readonly ToolTip _toolTip = new();
@@ -2401,24 +2401,16 @@ public sealed class FilterPanel : DockContent
             Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
             ForeColor = Color.FromArgb(0x55, 0x5F, 0x6B),
         };
-        _actors.Dock = DockStyle.Top;
-        _actors.Height = 190;
-        _actors.BorderStyle = BorderStyle.None;
-        _actors.CheckOnClick = true;
-        _actors.Font = new Font("Segoe UI", 8.5f);
-        _actors.ItemCheck += (_, e) =>
-        {
-            if (_syncing) return;
-            if (e.Index < 0 || e.Index >= _actors.Items.Count) return;
-            if (_actors.Items[e.Index] is ActorItem item)
-            {
-                bool visible = e.NewValue == CheckState.Checked;
-                item.Actor.Visible = visible;
-                _filter.SetActorVisible(item.Actor.Name, visible);
-                BeginInvoke(new Action(() =>
-                    FilterChanged?.Invoke(this, EventArgs.Empty)));
-            }
-        };
+        _actorsTree.Dock = DockStyle.Top;
+        _actorsTree.Height = 190;
+        _actorsTree.BorderStyle = BorderStyle.None;
+        _actorsTree.CheckBoxes = true;
+        _actorsTree.ShowLines = false;
+        _actorsTree.ShowRootLines = false;
+        _actorsTree.HideSelection = false;
+        _actorsTree.ItemHeight = 20;
+        _actorsTree.Font = new Font("Segoe UI", 8.5f);
+        _actorsTree.AfterCheck += (_, e) => ActorNodeChecked(e.Node);
 
         var eventTitle = new Label
         {
@@ -2529,7 +2521,7 @@ public sealed class FilterPanel : DockContent
 
         Controls.Add(_events);
         Controls.Add(eventTitle);
-        Controls.Add(_actors);
+        Controls.Add(_actorsTree);
         Controls.Add(actorTitle);
         Controls.Add(tools);
         Controls.Add(searchPanel);
@@ -2550,34 +2542,132 @@ public sealed class FilterPanel : DockContent
         ApplyActorSearch();
     }
 
-    public int DisplayedActorCount => _actors.Items.Count;
+    public int DisplayedActorCount
+    {
+        get
+        {
+            int count = 0;
+            foreach (TreeNode group in _actorsTree.Nodes)
+            {
+                foreach (TreeNode node in group.Nodes)
+                {
+                    if (node.Tag is TraceActor) count++;
+                }
+            }
+            return count;
+        }
+    }
 
     public void SetActorSearch(string text) => _search.Text = text ?? "";
 
+    /// <summary>
+    /// Official filter hierarchy: actors are grouped under Tasks and ISRs
+    /// (the kernel-object groups have no lanes to filter in this view).
+    /// Group check boxes apply to all children; a partly checked group
+    /// shows unchecked because TreeView has no native tri-state checkbox.
+    /// </summary>
     private void ApplyActorSearch()
     {
         _syncing = true;
-        _actors.BeginUpdate();
+        _actorsTree.BeginUpdate();
         try
         {
-            _actors.Items.Clear();
+            _actorsTree.Nodes.Clear();
             if (_trace == null) return;
             string term = _search.Text.Trim();
-            foreach (var actor in _trace.Actors.OrderBy(a => a.Priority))
-            {
-                if (term.Length > 0 &&
-                    actor.Name.IndexOf(term,
-                        StringComparison.OrdinalIgnoreCase) < 0)
-                {
-                    continue;
-                }
-                _actors.Items.Add(new ActorItem(actor), actor.Visible);
-            }
+            AddActorGroup("Tasks", _trace.Actors.Where(a => !a.IsIsr)
+                .OrderBy(a => a.Priority), term);
+            AddActorGroup("ISRs", _trace.Actors.Where(a => a.IsIsr)
+                .OrderBy(a => a.Priority), term);
+            _actorsTree.ExpandAll();
         }
         finally
         {
-            _actors.EndUpdate();
+            _actorsTree.EndUpdate();
             _syncing = false;
+        }
+    }
+
+    private void AddActorGroup(string title,
+        IEnumerable<TraceActor> actors, string term)
+    {
+        var matching = actors.Where(a => term.Length == 0 ||
+            a.Name.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)
+            .ToList();
+        if (matching.Count == 0) return;
+        var group = new TreeNode(title) { Tag = title };
+        foreach (TraceActor actor in matching)
+        {
+            group.Nodes.Add(new TreeNode(actor.Name)
+            {
+                Tag = actor,
+                Checked = actor.Visible,
+            });
+        }
+        group.Checked = matching.All(a => a.Visible);
+        _actorsTree.Nodes.Add(group);
+    }
+
+    private void ActorNodeChecked(TreeNode node)
+    {
+        if (_syncing || node == null) return;
+        if (node.Tag is TraceActor actor)
+        {
+            actor.Visible = node.Checked;
+            _filter.SetActorVisible(actor.Name, node.Checked);
+            if (node.Parent != null)
+            {
+                _syncing = true;
+                try
+                {
+                    node.Parent.Checked = node.Parent.Nodes
+                        .Cast<TreeNode>().All(n => n.Checked);
+                }
+                finally
+                {
+                    _syncing = false;
+                }
+            }
+        }
+        else if (node.Tag is string)
+        {
+            _syncing = true;
+            try
+            {
+                foreach (TreeNode child in node.Nodes)
+                {
+                    child.Checked = node.Checked;
+                    if (child.Tag is TraceActor childActor)
+                    {
+                        childActor.Visible = node.Checked;
+                        _filter.SetActorVisible(childActor.Name,
+                            node.Checked);
+                    }
+                }
+            }
+            finally
+            {
+                _syncing = false;
+            }
+        }
+        else
+        {
+            return;
+        }
+        _filter.CaptureActorVisibility(_trace);
+        NotifyFilterChanged();
+    }
+
+    private void NotifyFilterChanged()
+    {
+        if (IsHandleCreated)
+        {
+            BeginInvoke(new Action(() =>
+                FilterChanged?.Invoke(this, EventArgs.Empty)));
+        }
+        else
+        {
+            FilterChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -2600,8 +2690,14 @@ public sealed class FilterPanel : DockContent
         _syncing = true;
         try
         {
-            for (int i = 0; i < _actors.Items.Count; i++)
-                _actors.SetItemChecked(i, visible);
+            foreach (TreeNode group in _actorsTree.Nodes)
+            {
+                group.Checked = visible;
+                foreach (TreeNode node in group.Nodes)
+                {
+                    node.Checked = visible;
+                }
+            }
             for (int i = 0; i < _events.Items.Count; i++)
                 _events.SetItemChecked(i, visible);
         }
@@ -2777,13 +2873,19 @@ public sealed class FilterPanel : DockContent
         _syncing = true;
         try
         {
-            for (int i = 0; i < _actors.Items.Count; i++)
+            foreach (TreeNode group in _actorsTree.Nodes)
             {
-                if (_actors.Items[i] is ActorItem item &&
-                    _actors.GetItemChecked(i) != item.Actor.Visible)
+                bool all = true;
+                foreach (TreeNode node in group.Nodes)
                 {
-                    _actors.SetItemChecked(i, item.Actor.Visible);
+                    if (node.Tag is not TraceActor actor) continue;
+                    if (node.Checked != actor.Visible)
+                    {
+                        node.Checked = actor.Visible;
+                    }
+                    if (!actor.Visible) all = false;
                 }
+                group.Checked = all;
             }
             _filter.CaptureActorVisibility(_trace);
         }
@@ -2793,12 +2895,6 @@ public sealed class FilterPanel : DockContent
         }
     }
 
-    private sealed class ActorItem
-    {
-        public TraceActor Actor;
-        public ActorItem(TraceActor actor) { Actor = actor; }
-        public override string ToString() => Actor.Name;
-    }
 
     private sealed class EventTypeItem
     {
