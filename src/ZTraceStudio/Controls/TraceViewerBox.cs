@@ -124,6 +124,7 @@ public sealed class TraceViewerBox : Control
     private bool _showEventHotspots = true;
     private bool _showDynamicLegend = true;
     private readonly VScrollBar _vScroll = new();
+    private readonly HScrollBar _hScroll = new();
     private bool _syncingScroll;
     private List<TraceBookmark> _bookmarks = new();
     private static readonly Pen SmallMarkerBlack = new(Color.Black, 2f);
@@ -143,6 +144,14 @@ public sealed class TraceViewerBox : Control
                  ControlStyles.UserPaint, true);
         Cursor = Cursors.Cross;
         TabStop = true;
+        // Horizontal time bar: bottom-docked. Added before the VScroll so the
+        // VScroll docks first and the HScroll does not run underneath it.
+        _hScroll.Dock = DockStyle.Bottom;
+        _hScroll.Height = SystemInformation.HorizontalScrollBarHeight;
+        _hScroll.Visible = false;
+        _hScroll.TabStop = false;
+        _hScroll.ValueChanged += HScroll_ValueChanged;
+        Controls.Add(_hScroll);
         // Official je.m_c: a right-docked time scrollbar reserving 16 px.
         _vScroll.Dock = DockStyle.Right;
         _vScroll.Width = SystemInformation.VerticalScrollBarWidth;
@@ -433,6 +442,10 @@ public sealed class TraceViewerBox : Control
     /// <summary>Paint width excluding the right-docked time scrollbar.</summary>
     private int SurfaceWidth => Math.Max(1,
         ClientSize.Width - (_vScroll.Visible ? _vScroll.Width : 0));
+
+    /// <summary>Paint height excluding the bottom time scrollbar.</summary>
+    private int SurfaceHeight => Math.Max(1,
+        ClientSize.Height - (_hScroll.Visible ? _hScroll.Height : 0));
 
     public (double Start, double End) ViewRange => Window();
 
@@ -831,9 +844,10 @@ public sealed class TraceViewerBox : Control
     private void SyncScrollBar()
     {
         if (_syncingScroll) return;
-        if (_trace == null || !_vertical)
+        if (_trace == null)
         {
             if (_vScroll.Visible) _vScroll.Visible = false;
+            if (_hScroll.Visible) _hScroll.Visible = false;
             return;
         }
 
@@ -842,9 +856,16 @@ public sealed class TraceViewerBox : Control
             Math.Min(_windowSeconds, Math.Max(span, MinWindowSeconds())));
         long maxUnits = (long)Math.Round(span * 1000.0);
         long largeUnits = (long)Math.Round(window * 1000.0);
+        ScrollBar active = _vertical
+            ? (ScrollBar)_vScroll
+            : (ScrollBar)_hScroll;
+        ScrollBar inactive = _vertical
+            ? (ScrollBar)_hScroll
+            : (ScrollBar)_vScroll;
         if (span <= window + 1e-9 || maxUnits <= largeUnits + 1)
         {
             if (_vScroll.Visible) _vScroll.Visible = false;
+            if (_hScroll.Visible) _hScroll.Visible = false;
             return;
         }
 
@@ -853,17 +874,18 @@ public sealed class TraceViewerBox : Control
         _syncingScroll = true;
         try
         {
-            _vScroll.Visible = true;
-            _vScroll.Minimum = 0;
-            _vScroll.Maximum = max;
-            _vScroll.LargeChange = large;
-            _vScroll.SmallChange = Math.Max(1, large / 10);
+            inactive.Visible = false;
+            active.Visible = true;
+            active.Minimum = 0;
+            active.Maximum = max;
+            active.LargeChange = large;
+            active.SmallChange = Math.Max(1, large / 10);
             var (start, _) = Window();
             int value = (int)Math.Round(
                 (start - _trace.Start) * 1000.0);
             int maxValue = Math.Max(0, max - large);
             value = Math.Max(0, Math.Min(maxValue, value));
-            if (_vScroll.Value != value) _vScroll.Value = value;
+            if (active.Value != value) active.Value = value;
         }
         finally
         {
@@ -871,12 +893,19 @@ public sealed class TraceViewerBox : Control
         }
     }
 
-    private void VScroll_ValueChanged(object sender, EventArgs e)
+    private void VScroll_ValueChanged(object sender, EventArgs e) =>
+        ScrollValueChanged(_vScroll, vertical: true);
+
+    private void HScroll_ValueChanged(object sender, EventArgs e) =>
+        ScrollValueChanged(_hScroll, vertical: false);
+
+    private void ScrollValueChanged(ScrollBar bar, bool vertical)
     {
-        if (_syncingScroll || _trace == null || !_vertical) return;
+        if (_syncingScroll || _trace == null || _vertical != vertical)
+            return;
         double window = _windowSeconds;
         double maxStart = Math.Max(_trace.Start, _trace.End - window);
-        double start = _trace.Start + _vScroll.Value / 1000.0;
+        double start = _trace.Start + bar.Value / 1000.0;
         start = Math.Max(_trace.Start, Math.Min(maxStart, start));
         _follow = false;
         _viewEnd = start + window;
@@ -965,7 +994,7 @@ public sealed class TraceViewerBox : Control
     {
         var (start, end) = Window();
         int width = SurfaceWidth;
-        int height = ClientSize.Height;
+        int height = SurfaceHeight;
 
         PrepareActorVisibility(start, end);
         _dataTop = HeaderHeight + (ShowDynamicLegend ? LegendHeight : 0) + 10;
@@ -1019,7 +1048,7 @@ public sealed class TraceViewerBox : Control
     {
         var (start, end) = Window();
         int width = SurfaceWidth;
-        int height = ClientSize.Height;
+        int height = SurfaceHeight;
         PrepareActorVisibility(start, end);
         var actors = VisibleActors();
 
@@ -1173,7 +1202,7 @@ public sealed class TraceViewerBox : Control
         }
         double laneNeed = HeaderHeight + 4 + actorCount * 16 +
             FieldGap + 42 + 34;
-        return laneNeed > ClientSize.Height;
+        return laneNeed > SurfaceHeight;
     }
 
     private bool IsEventVisible(TraceEventLabel ev) =>
@@ -2029,15 +2058,19 @@ public sealed class TraceViewerBox : Control
             size = g.MeasureString(endText, _fontClock);
             g.DrawString(endText, _fontClock, brush,
                 SurfaceWidth - size.Width - 6,
-                ClientSize.Height - 15);
+                SurfaceHeight - 15);
         }
         else
         {
-            g.DrawString(startText, _fontClock, brush, 0, 0);
-            var size = g.MeasureString(endText, _fontClock);
+            // Keep the start label off the "Trace View - Horizontal" title;
+            // both endpoints right-align like the vertical view.
+            var size = g.MeasureString(startText, _fontClock);
+            g.DrawString(startText, _fontClock, brush,
+                SurfaceWidth - size.Width - 6, 0);
+            size = g.MeasureString(endText, _fontClock);
             g.DrawString(endText, _fontClock, brush,
                 SurfaceWidth - size.Width - 6,
-                ClientSize.Height - 15);
+                SurfaceHeight - 15);
         }
     }
 
