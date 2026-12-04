@@ -88,6 +88,17 @@ internal static class StatisticsReportProbe
                 "length=" + form.CurrentHtml.Length);
             Check("report viewer title",
                 form.Text.Contains("Statistics Report"), form.Text);
+            ToolStripButton print = form.Controls.OfType<ToolStrip>()
+                .SelectMany(t => t.Items.OfType<ToolStripButton>())
+                .FirstOrDefault(b => b.Text == "Print...");
+            bool hasPrintMethod = typeof(StatisticsReportForm).GetMethod(
+                "PrintReport",
+                System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance) != null;
+            Check("report print action",
+                print != null && print.Enabled && hasPrintMethod,
+                "button=" + (print != null) + " method=" +
+                hasPrintMethod);
             form.Close();
         }
 

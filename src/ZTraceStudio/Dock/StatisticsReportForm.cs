@@ -42,10 +42,13 @@ public sealed class StatisticsReportForm : Form
         save.Click += (_, _) => SaveReport();
         var refresh = new ToolStripButton("Refresh");
         refresh.Click += (_, _) => RefreshReport();
+        var print = new ToolStripButton("Print...");
+        print.Click += (_, _) => PrintReport();
         var close = new ToolStripButton("Close");
         close.Click += (_, _) => Close();
         tools.Items.Add(save);
         tools.Items.Add(refresh);
+        tools.Items.Add(print);
         tools.Items.Add(new ToolStripSeparator());
         tools.Items.Add(close);
 
@@ -77,6 +80,22 @@ public sealed class StatisticsReportForm : Form
                (string.IsNullOrEmpty(_trace?.Name)
                    ? ""
                    : " - " + _trace.Name);
+    }
+
+    /// <summary>Official Report Viewer print action (HTML print dialog).</summary>
+    private void PrintReport()
+    {
+        if (string.IsNullOrEmpty(CurrentHtml)) return;
+        try
+        {
+            _browser.ShowPrintDialog();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Unable to print the report: " +
+                ex.Message, "Statistics Report", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
     }
 
     private void SaveReport()
