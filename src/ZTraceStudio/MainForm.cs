@@ -1232,6 +1232,9 @@ public sealed class MainForm : Form
                 _finder.SyncSelection(e);
             }
         };
+        _traceDoc.Viewer.TimeSelectionChanged += (_, _) =>
+            _selection.UpdateTimeSelection(_traceDoc.Viewer.TimeSelection,
+                _trace);
         _traceDoc.Viewer.BookmarkRequested += (_, time) =>
             AddBookmarkAt(time);
         _traceDoc.Viewer.RelativeTimeZeroRequested += (_, time) =>

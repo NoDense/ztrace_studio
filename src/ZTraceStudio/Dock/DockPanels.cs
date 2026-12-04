@@ -1146,6 +1146,8 @@ public sealed class SelectionDetailsPanel : DockContent
     private TraceActor _actor;
     private List<TraceInstance> _instances;
     private TraceInstance _instance;
+    private (double Start, double End)? _timeSelection;
+    private TraceSelectionEventArgs _lastSelection;
 
     /// <summary>Previous/Next instance navigation request.</summary>
     public event EventHandler<TraceInstance> InstanceRequested;
@@ -1225,7 +1227,36 @@ public sealed class SelectionDetailsPanel : DockContent
 
     public void UpdateSelection(TraceSelectionEventArgs selection, DemoTrace trace)
     {
+        bool traceChanged = !ReferenceEquals(_trace, trace);
         _trace = trace;
+        if (traceChanged)
+        {
+            _timeSelection = null;
+        }
+        _lastSelection = selection;
+        Rebuild();
+    }
+
+    /// <summary>
+    /// Shows the Trace View time selection. Official Selection Details has
+    /// top-level "Selected Interval" / "Selected Time" nodes; a zero-length
+    /// selection uses the timestamp variant.
+    /// </summary>
+    public void UpdateTimeSelection((double Start, double End)? interval,
+        DemoTrace trace)
+    {
+        bool traceChanged = !ReferenceEquals(_trace, trace);
+        _trace = trace;
+        if (traceChanged)
+        {
+            _lastSelection = null;
+        }
+        _timeSelection = interval;
+        Rebuild();
+    }
+
+    private void Rebuild()
+    {
         _tree.BeginUpdate();
         try
         {
@@ -1236,34 +1267,77 @@ public sealed class SelectionDetailsPanel : DockContent
             _previous.Enabled = false;
             _next.Enabled = false;
 
-            if (selection?.Actor == null)
+            bool hasInterval = _timeSelection.HasValue;
+            bool isTimestamp = hasInterval && IsTimestamp(
+                _timeSelection.Value.Start, _timeSelection.Value.End);
+            if (hasInterval)
             {
-                _tree.Nodes.Add("(Nothing Selected)");
-                Text = "Selection Details";
-                TabText = "Selection Details";
+                AddTimeSelectionNodes(_timeSelection.Value.Start,
+                    _timeSelection.Value.End);
+            }
+
+            if (_lastSelection?.Actor == null)
+            {
+                if (!hasInterval) _tree.Nodes.Add("(Nothing Selected)");
+                Text = hasInterval
+                    ? (isTimestamp
+                        ? "Selection Details - Selected Time"
+                        : "Selection Details - Selected Interval")
+                    : "Selection Details";
+                TabText = Text;
                 return;
             }
 
-            _actor = selection.Actor;
+            _actor = _lastSelection.Actor;
             Text = "Selection Details - " + _actor.Name;
             TabText = Text;
 
             // Official m7: data-event selections show event details; the
             // instance metrics tree is for fragment/instance selections.
-            if (selection.Source == TraceSelectionSource.Event &&
-                selection.Label != null)
+            if (_lastSelection.Source == TraceSelectionSource.Event &&
+                _lastSelection.Label != null)
             {
-                BuildEventTree(selection);
+                BuildEventTree(_lastSelection);
             }
             else
             {
-                BuildInstanceTree(selection);
+                BuildInstanceTree(_lastSelection);
             }
         }
         finally
         {
             _tree.EndUpdate();
         }
+    }
+
+    private bool IsTimestamp(double start, double end)
+    {
+        double tick = _trace?.TickSeconds ?? 1e-9;
+        return end - start <= tick * 0.5;
+    }
+
+    private void AddTimeSelectionNodes(double start, double end)
+    {
+        if (IsTimestamp(start, end))
+        {
+            var timeRoot = _tree.Nodes.Add("Selected Time");
+            var timeNode = timeRoot.Nodes.Add(
+                "Time: " + TraceFormat.Clock(start));
+            timeNode.Tag = start;
+            timeRoot.ExpandAll();
+            return;
+        }
+
+        var intervalRoot = _tree.Nodes.Add("Selected Interval");
+        var startNode = intervalRoot.Nodes.Add(
+            "Start: " + TraceFormat.Clock(start));
+        startNode.Tag = start;
+        var endNode = intervalRoot.Nodes.Add(
+            "End: " + TraceFormat.Clock(end));
+        endNode.Tag = end;
+        intervalRoot.Nodes.Add("Duration: " +
+            TraceFormat.MeasureDuration(end - start));
+        intervalRoot.ExpandAll();
     }
 
     private void BuildEventTree(TraceSelectionEventArgs selection)
