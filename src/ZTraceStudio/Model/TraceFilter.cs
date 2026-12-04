@@ -24,6 +24,13 @@ public enum TraceEventCategory
 /// directly; the hidden names are mirrored here so a live refresh, which
 /// rebuilds every actor, keeps the user's selection.
 /// </summary>
+/// <summary>Serializable Filter panel state (hidden actor/category names).</summary>
+public sealed class TraceFilterState
+{
+    public List<string> HiddenActors { get; set; } = new();
+    public List<string> HiddenCategories { get; set; } = new();
+}
+
 public sealed class TraceFilter
 {
     private readonly HashSet<string> _hiddenActors =

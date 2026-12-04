@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using Newtonsoft.Json;
 using WeifenLuo.WinFormsUI.Docking;
 using ZTraceStudio.Controls;
 using ZTraceStudio.Model;
@@ -2309,6 +2310,8 @@ public sealed class FilterPanel : DockContent
 {
     private readonly CheckedListBox _actors = new();
     private readonly CheckedListBox _events = new();
+    private readonly TextBox _search = new();
+    private readonly ToolTip _toolTip = new();
     private readonly TraceFilter _filter = new();
     private DemoTrace _trace;
     private bool _syncing;
@@ -2391,10 +2394,82 @@ public sealed class FilterPanel : DockContent
             }
         };
 
+        var searchPanel = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 26,
+            Padding = new Padding(0, 2, 0, 2),
+        };
+        var searchLabel = new Label
+        {
+            AutoSize = true,
+            Location = new Point(0, 5),
+            Text = "Search",
+        };
+        _search.Location = new Point(48, 3);
+        _search.Width = 180;
+        _search.Anchor = AnchorStyles.Top | AnchorStyles.Left |
+                         AnchorStyles.Right;
+        _search.TextChanged += (_, _) => ApplyActorSearch();
+        searchPanel.Resize += (_, _) =>
+        {
+            _search.Width = Math.Max(60,
+                searchPanel.Width - _search.Left - 2);
+        };
+        searchPanel.Controls.Add(searchLabel);
+        searchPanel.Controls.Add(_search);
+
+        var tools = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 30,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            AutoScroll = true,
+        };
+        var all = new Button
+        {
+            Text = "All",
+            Size = new Size(56, 24),
+            Margin = new Padding(0, 3, 4, 0),
+        };
+        all.Click += (_, _) => SetAll(true);
+        var none = new Button
+        {
+            Text = "None",
+            Size = new Size(56, 24),
+            Margin = new Padding(0, 3, 4, 0),
+        };
+        none.Click += (_, _) => SetAll(false);
+        var save = new Button
+        {
+            Text = "Save",
+            Size = new Size(56, 24),
+            Margin = new Padding(0, 3, 4, 0),
+        };
+        save.Click += (_, _) => SaveWithDialog();
+        var load = new Button
+        {
+            Text = "Load",
+            Size = new Size(56, 24),
+            Margin = new Padding(0, 3, 0, 0),
+        };
+        load.Click += (_, _) => LoadWithDialog();
+        _toolTip.SetToolTip(all, "Enable all actors and event types");
+        _toolTip.SetToolTip(none, "Disable all actors and event types");
+        _toolTip.SetToolTip(save, "Save this filter to a JSON file");
+        _toolTip.SetToolTip(load, "Load a filter from a JSON file");
+        tools.Controls.Add(all);
+        tools.Controls.Add(none);
+        tools.Controls.Add(save);
+        tools.Controls.Add(load);
+
         Controls.Add(_events);
         Controls.Add(eventTitle);
         Controls.Add(_actors);
         Controls.Add(actorTitle);
+        Controls.Add(tools);
+        Controls.Add(searchPanel);
     }
 
     protected override string GetPersistString() => "FilterTool";
@@ -2408,18 +2483,32 @@ public sealed class FilterPanel : DockContent
     public void SetTrace(DemoTrace trace)
     {
         _trace = trace;
+        if (trace != null) _filter.ApplyActorVisibility(trace);
+        ApplyActorSearch();
+    }
+
+    public int DisplayedActorCount => _actors.Items.Count;
+
+    public void SetActorSearch(string text) => _search.Text = text ?? "";
+
+    private void ApplyActorSearch()
+    {
         _syncing = true;
+        _actors.BeginUpdate();
         try
         {
-            _actors.BeginUpdate();
             _actors.Items.Clear();
-            if (trace != null)
+            if (_trace == null) return;
+            string term = _search.Text.Trim();
+            foreach (var actor in _trace.Actors.OrderBy(a => a.Priority))
             {
-                _filter.ApplyActorVisibility(trace);
-                foreach (var actor in trace.Actors.OrderBy(a => a.Priority))
+                if (term.Length > 0 &&
+                    actor.Name.IndexOf(term,
+                        StringComparison.OrdinalIgnoreCase) < 0)
                 {
-                    _actors.Items.Add(new ActorItem(actor), actor.Visible);
+                    continue;
                 }
+                _actors.Items.Add(new ActorItem(actor), actor.Visible);
             }
         }
         finally
@@ -2427,6 +2516,191 @@ public sealed class FilterPanel : DockContent
             _actors.EndUpdate();
             _syncing = false;
         }
+    }
+
+    /// <summary>Enables or disables every actor and event category.</summary>
+    public void SetAll(bool visible)
+    {
+        if (_trace != null)
+        {
+            foreach (TraceActor actor in _trace.Actors)
+            {
+                actor.Visible = visible;
+                _filter.SetActorVisible(actor.Name, visible);
+            }
+        }
+        foreach (var value in Enum.GetValues(
+                     typeof(TraceEventCategory)))
+        {
+            _filter.SetCategoryVisible((TraceEventCategory)value, visible);
+        }
+        _syncing = true;
+        try
+        {
+            for (int i = 0; i < _actors.Items.Count; i++)
+                _actors.SetItemChecked(i, visible);
+            for (int i = 0; i < _events.Items.Count; i++)
+                _events.SetItemChecked(i, visible);
+        }
+        finally
+        {
+            _syncing = false;
+        }
+        FilterChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public TraceFilterState CaptureState()
+    {
+        var state = new TraceFilterState();
+        if (_trace != null)
+        {
+            foreach (TraceActor actor in _trace.Actors)
+            {
+                if (!actor.Visible) state.HiddenActors.Add(actor.Name);
+            }
+        }
+        foreach (var value in Enum.GetValues(
+                     typeof(TraceEventCategory)))
+        {
+            var category = (TraceEventCategory)value;
+            if (!_filter.IsCategoryVisible(category))
+            {
+                state.HiddenCategories.Add(category.ToString());
+            }
+        }
+        return state;
+    }
+
+    public void ApplyState(TraceFilterState state)
+    {
+        if (state == null) return;
+        state.HiddenActors ??= new List<string>();
+        state.HiddenCategories ??= new List<string>();
+        if (_trace != null)
+        {
+            foreach (TraceActor actor in _trace.Actors)
+            {
+                bool visible = !state.HiddenActors.Any(name =>
+                    string.Equals(name, actor.Name,
+                        StringComparison.Ordinal));
+                actor.Visible = visible;
+                _filter.SetActorVisible(actor.Name, visible);
+            }
+        }
+        foreach (var value in Enum.GetValues(
+                     typeof(TraceEventCategory)))
+        {
+            var category = (TraceEventCategory)value;
+            bool visible = !state.HiddenCategories.Any(name =>
+                string.Equals(name, category.ToString(),
+                    StringComparison.OrdinalIgnoreCase));
+            _filter.SetCategoryVisible(category, visible);
+        }
+        ApplyActorSearch();
+        _syncing = true;
+        try
+        {
+            for (int i = 0; i < _events.Items.Count; i++)
+            {
+                if (_events.Items[i] is EventTypeItem item)
+                {
+                    _events.SetItemChecked(i,
+                        _filter.IsCategoryVisible(item.Category));
+                }
+            }
+        }
+        finally
+        {
+            _syncing = false;
+        }
+        FilterChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SaveFilterTo(string path)
+    {
+        File.WriteAllText(path, JsonConvert.SerializeObject(
+            CaptureState(), Formatting.Indented),
+            new UTF8Encoding(false));
+    }
+
+    public bool LoadFilterFrom(string path, out string error)
+    {
+        error = null;
+        try
+        {
+            var state = JsonConvert.DeserializeObject<TraceFilterState>(
+                File.ReadAllText(path));
+            if (state == null)
+            {
+                error = "Filter file is empty or invalid.";
+                return false;
+            }
+            ApplyState(state);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    private void SaveWithDialog()
+    {
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Save Trace Filter",
+            Filter = "Trace filter (*.json)|*.json|All files (*.*)|*.*",
+            DefaultExt = "json",
+            AddExtension = true,
+            FileName = "trace-filter.json",
+            InitialDirectory = FilterDirectory(),
+        };
+        if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+        try
+        {
+            SaveFilterTo(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(FindForm(), "Save failed: " + ex.Message,
+                "Filter", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void LoadWithDialog()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Load Trace Filter",
+            Filter = "Trace filter (*.json)|*.json|All files (*.*)|*.*",
+            DefaultExt = "json",
+            CheckFileExists = true,
+            InitialDirectory = FilterDirectory(),
+        };
+        if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+        if (!LoadFilterFrom(dialog.FileName, out string error))
+        {
+            MessageBox.Show(FindForm(), "Load failed: " + error,
+                "Filter", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private static string FilterDirectory()
+    {
+        string directory = Path.Combine(
+            Environment.GetFolderPath(
+                Environment.SpecialFolder.ApplicationData),
+            "ZTraceStudio", "Filters");
+        try
+        {
+            Directory.CreateDirectory(directory);
+        }
+        catch
+        {
+            // Fall back to the dialog's default directory.
+        }
+        return directory;
     }
 
     /// <summary>
