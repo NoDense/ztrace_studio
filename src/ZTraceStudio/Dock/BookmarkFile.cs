@@ -133,7 +133,14 @@ public static class BookmarkFile
         var document = new XmlDocument();
         try
         {
-            document.LoadXml(text);
+            var settings = new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+            };
+            using var reader = XmlReader.Create(
+                new StringReader(text), settings);
+            document.Load(reader);
         }
         catch (XmlException ex)
         {
