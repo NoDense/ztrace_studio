@@ -34,6 +34,7 @@ public sealed class MainForm : Form
     private readonly DockedLegendPanel _dockedLegend = new();
     private FinderForm _finder;
     private TraceOverviewForm _overviewForm;
+    private StatisticsReportForm _statisticsReport;
     private readonly List<TraceBookmark> _bookmarks = new();
     private string _bookmarkKey;
     private BookmarkOrganizerForm _bookmarkOrganizer;
@@ -579,6 +580,10 @@ public sealed class MainForm : Form
         menu.Items.Add(views);
         menu.Items.Add(trace);
         var tools = new ToolStripMenuItem("Tools");
+        tools.DropDownItems.Add(new ToolStripMenuItem(
+            "Statistics Report...", null,
+            (_, _) => ShowStatisticsReport()));
+        tools.DropDownItems.Add(new ToolStripSeparator());
         tools.DropDownItems.Add(new ToolStripMenuItem(
             "Export Actor Data...", null,
             (_, _) => ExportActorData()));
@@ -1444,6 +1449,11 @@ public sealed class MainForm : Form
         if (_overviewForm != null && !_overviewForm.IsDisposed)
         {
             _overviewForm.SetTrace(_trace, _bookmarks);
+        }
+        if (!live && _statisticsReport != null &&
+            !_statisticsReport.IsDisposed)
+        {
+            _statisticsReport.SetTrace(_trace, _bookmarks);
         }
         if (_finder != null && !_finder.IsDisposed)
         {
@@ -2548,6 +2558,23 @@ public sealed class MainForm : Form
         if (_overviewForm != null && !_overviewForm.IsDisposed)
         {
             _overviewForm.SetTrace(_trace, _bookmarks);
+        }
+    }
+
+    private void ShowStatisticsReport()
+    {
+        if (_statisticsReport == null || _statisticsReport.IsDisposed)
+        {
+            _statisticsReport = new StatisticsReportForm(_trace,
+                _bookmarks);
+            _statisticsReport.FormClosed += (_, _) =>
+                _statisticsReport = null;
+            _statisticsReport.Show(this);
+        }
+        else
+        {
+            _statisticsReport.SetTrace(_trace, _bookmarks);
+            _statisticsReport.Activate();
         }
     }
 
