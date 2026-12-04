@@ -20,7 +20,8 @@ internal static class MenuAccelProbe
             string[] expected =
             {
                 "&File", "&View", "&Events", "F&ind", "&Bookmarks",
-                "&Layout", "Vie&ws", "&Trace", "T&ools", "&Help",
+                "&Layout", "Vie&ws", "&Trace", "T&ools", "Wi&ndow",
+                "&Help",
             };
             foreach (string text in expected)
             {

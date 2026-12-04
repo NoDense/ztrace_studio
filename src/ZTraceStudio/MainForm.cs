@@ -601,6 +601,16 @@ public sealed class MainForm : Form
             "Export Actor Data...", null,
             (_, _) => ExportActorData()));
         menu.Items.Add(tools);
+        var windowMenu = new ToolStripMenuItem("Wi&ndow");
+        windowMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "New Window", null, (_, _) => NewWindow()));
+        windowMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Close Window", null, (_, _) => Close(),
+            Keys.Control | Keys.Shift | Keys.W));
+        windowMenu.DropDownItems.Add(new ToolStripSeparator());
+        windowMenu.DropDownOpening += (_, _) =>
+            RebuildWindowList(windowMenu);
+        menu.Items.Add(windowMenu);
         menu.Items.Add(help);
         return menu;
     }
@@ -1392,6 +1402,39 @@ public sealed class MainForm : Form
     /// process-wide (documented simplification of multi-document support).
     /// </summary>
     public MainForm CreateNewWindow() => new MainForm();
+
+    /// <summary>Title used by the Window menu (trace name when loaded).</summary>
+    public string WindowTitle => Text;
+
+    private void RebuildWindowList(ToolStripMenuItem windowMenu)
+    {
+        while (windowMenu.DropDownItems.Count > 3)
+        {
+            windowMenu.DropDownItems.RemoveAt(3);
+        }
+        List<MainForm> forms = Application.OpenForms
+            .OfType<MainForm>().ToList();
+        if (forms.Count == 0)
+        {
+            windowMenu.DropDownItems.Add(new ToolStripMenuItem(
+                "(no windows)") { Enabled = false });
+            return;
+        }
+        foreach (MainForm form in forms)
+        {
+            var item = new ToolStripMenuItem(form.WindowTitle)
+            {
+                Checked = ReferenceEquals(form, ActiveForm),
+            };
+            item.Click += (_, _) =>
+            {
+                if (form.WindowState == FormWindowState.Minimized)
+                    form.WindowState = FormWindowState.Normal;
+                form.Activate();
+            };
+            windowMenu.DropDownItems.Add(item);
+        }
+    }
 
     private void LoadTrace()
     {
