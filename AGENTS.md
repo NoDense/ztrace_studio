@@ -61,6 +61,7 @@
 ### 数据层
 
 - PSF flat v10–v14 reader（大小端、32/64 位字宽路径、entry table、timestamp block、事件记录）。
+- 64-bit fixture：合成 `psf64_min.psf`（v14、options 0x8、wordWidth 8、句柄 `0x1_0000_0000`/`0x2_0000_0000`、2 actors、13 records）reader+projector 通过；main stack 1024、0–0.25 s、3 fragments、3 switches。
 - Timestamp converter 支持官方 type 1–6：free-running 32 位递增/递减、OS timer 递增/递减（24 位硬件计数 + 8 位 OS tick 复合值、period 回绕）、custom periodic 递增/递减；OS timer 缺 frequency 时回退 `period × osTickHz`，`DemoTrace.TickSeconds` 改用有效频率。合成数据回归 type 1–6 全部通过，demo type 1 时间戳/记录数不变。mid-stream `TimestampConfig`（0x002）仍未应用（当前 TraceRecorder 无 emitter，也无 fixture）。
 - User-event printf：`UserEventPrintf` 解析 flags/宽度/精度/长度，支持 `%d/i/u/o/x/X/c/s/p/f/F/e/E/g/G/%%`；`%s` 解析对象表、`%p` 按字宽、`%f` 按 float32；未知格式保留原文并继续；`PsfEventFormatter.FormatUserEvent` 已接入。
 - 官方 `demo_zephyr.psf`：196,812 条记录、10 actors、2,851 labels、1,648 context switches、0 warnings。
@@ -98,6 +99,7 @@
 - `tools/NewWindowProbe.cs`：验证 `CreateNewWindow` 返回独立 MainForm 与 File > New Window 的 Ctrl+N 绑定。
 - `tools/ShiftMeasureProbe.cs`：验证 Shift+点击测量的锚点（事件选择/playhead/ViewStart）与区间结果。
 - `tools/ActorManageProbe.cs`：验证 Docked Legend 的 actor 重排、颜色编辑与 settings.json 颜色持久化。
+- `tools/Psf64FixtureProbe.cs`：合成最小 64 位 PSF，验证 reader 的 8 字节字宽/句柄与 projector 输出。
 - `tools/TimeFormatProbe.cs`：验证 Human Readable/Native Ticks、三种内置 offset、自定义 zero、时间解析 roundtrip，并通过 MainForm 调用 SetTimeFormat/SetTimeOffset 导出 tick 轴 PNG。
 - `tools/CpuLoadProbe.cs`：加载 demo，导出 Histogram/Polygon/Polygon (Per Channel)/手动 Y 轴截图，并模拟空白拖拽验证 Trace View 时间区间与单击清除。
 - `tools/ActorGraphProbe.cs`：加载 demo，导出 Execution/Response/Fragmentation/Separation/Period 图，验证点选实例、图例开关、Zoom/Fit、MainForm 标题/显示/范围同步。
@@ -187,7 +189,7 @@
 - View presets 的官方每 trace 作用域与布局绑定（当前为全局 JSON 简化）。
 - Session description / trace metadata 编辑（Trace Overview 已展示元数据）。
 - `.psf/.psfs` 文件关联（双击/Open With）。
-- 64 位目标字宽 fixture 验证与指针格式化（reader 有路径，未验证）。
+- 真实 64 位目标文件与指针格式化（合成 64-bit fixture 已验证 reader/projector）。
 - StringHandle/channel 名称解析（未追踪 channel 会显示成句柄/错误对象名）。
 - Navigation Bar、View Port Overview、Trace Details 工具窗（Trace Overview 已实现）。
 - 横向视图的官方顶部 actor 名带/右侧时间轴/图例完全对齐（当前为简化布局）。
@@ -225,6 +227,7 @@
 - New Window：`tools/NewWindowProbe.exe` 2 项全过——`CreateNewWindow` 返回独立 MainForm；File > New Window 绑定 Ctrl+N。
 - Shift+点击测量：`tools/ShiftMeasureProbe.exe` 4 项全过——事件选择锚点 2.507904→3.507904、playhead 5.501373→6.001373、视图起点 2.501373→3.501373、无锚点用 ViewStart 1.501373→2.501373；区间右键菜单新增 Measure.../Clear Selected Interval。
 - Actor 管理：`tools/ActorManageProbe.exe` 6 项全过——idle 00 下移后顺序 `TzCtrl,idle 00,Philosopher 0`、grid 行 1 同步、上移恢复；颜色 `0xFF123456`；MainForm 写入 `ActorColors[idle 00]=0xFFFF0000` 并重新读取 settings.json 验证持久化。
+- 64-bit PSF：`tools/Psf64FixtureProbe.exe` 13 项全过——合成 428 B v14 options 0x8 fixture，wordWidth 8、句柄 `0x1_0000_0000`/`0x2_0000_0000`、2 entries、13 records；`PsfTraceLoader` 得到 main/idle 2 actors、main stack 1024、0–0.25 s、3 fragments、3 switches。
 - Event Log 列/导出：`include thread` 855 行导出 CSV 共 856 行（含 header），首行 `"Timestamp","Actor","CPU","Event Text"`；过滤时首条数据为 `=== Trace Start ===`（边界行不参与过滤，时间 `0:00.000.000`），`thread "main"` 引号正确转义；隐藏 Timestamp/Actor 后 TEXT 首行为 `CPU<TAB>Event Text`；CPU 列已截图验证。
 - 时间格式：TimeFormatProbe 验证 demo（start `0.501373291`、tick `30.517578 us`）Human Readable 起点 `0:00.000.000`、+1 ms `0:00.001.000`；Native Ticks 起点 `0`、end `457386`；Relative Last Event 最后事件 `1`、首事件 `-457385`；Absolute 起点 `16429`；自定义 zero 后 `-0:01.000.000`/`0:00.000.000`；解析 "0:00.000.000"/"0"/"1,000" 均回到绝对秒。MainForm 的 SetTimeFormat/SetTimeOffset 调用后无异常，Trace View 导出显示整数 tick 轴标签；默认相对时间截图已验证。
 - CPU Load 高级项：CpuLoadProbe 导出 900×420 的 Histogram、Polygon、Polygon (Per Channel)、手动 Y=50% 截图（Per Channel 自动轴 8.02%）；模拟在空白处拖拽 120 px 得到 Trace View 区间 `14.409686..14.425991`，单击空白后区间清除；Configure Y-Axis 窗体 Auto=false/75% 读回正确。
