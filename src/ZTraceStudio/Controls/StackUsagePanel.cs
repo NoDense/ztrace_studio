@@ -10,7 +10,8 @@ namespace ZTraceStudio.Controls;
 
 /// <summary>
 /// Official "Stack Usage - Unused Stack" view. 0x0EA samples are drawn as
-/// per-actor step lines (unused bytes) with sample markers and a legend.
+/// per-actor step lines (unused bytes) with sample markers and a per-actor
+/// stack statistics table (size / minimum free / high-water used).
 /// The time range follows the Trace View when Sync is enabled.
 /// </summary>
 public sealed class StackUsagePanel : Control
@@ -141,9 +142,10 @@ public sealed class StackUsagePanel : Control
 
         const int left = 48;
         const int top = 26;
-        const int rightLegend = 150;
         const int bottom = 34;
-        int right = Math.Max(left + 100, ClientSize.Width - rightLegend);
+        int legendWidth = Math.Min(250,
+            Math.Max(150, ClientSize.Width / 2));
+        int right = Math.Max(left + 100, ClientSize.Width - legendWidth);
         int plotBottom = Math.Max(top + 80, ClientSize.Height - bottom);
         var plot = new Rectangle(left, top, right - left, plotBottom - top);
 
@@ -184,7 +186,9 @@ public sealed class StackUsagePanel : Control
 
         g.DrawRectangle(axis, plot);
         DrawSeries(g, actors, start, end, plot, yMax);
-        DrawLegend(g, actors, right + 10, plot.Top);
+        g.DrawLine(axis, right + 4, plot.Top, right + 4, plot.Bottom);
+        DrawStatsTable(g, actors, right + 10, plot.Top,
+            Math.Max(110, ClientSize.Width - (right + 14)));
     }
 
     private void DrawSeries(Graphics g, List<TraceActor> actors,
@@ -250,21 +254,75 @@ public sealed class StackUsagePanel : Control
         }
     }
 
-    private void DrawLegend(Graphics g, List<TraceActor> actors,
-        int x, int top)
+    private void DrawStatsTable(Graphics g, List<TraceActor> actors,
+        int x, int top, int width)
     {
+        width = Math.Max(110, width);
+        float nameX = x + 15;
+        float stackRight = x + width - 74;
+        float freeRight = x + width - 40;
+        float usedRight = x + width - 4;
+        float nameWidth = Math.Max(36, stackRight - nameX - 8);
+        const float rowHeight = 18f;
+
+        using var header = new SolidBrush(MutedColor);
         using var text = new SolidBrush(TextColor);
-        float y = top;
+        using var line = new Pen(GridColor);
+        using var format = new StringFormat
+        {
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap,
+        };
+
+        g.DrawString("Actor", _fontTiny, header, nameX, top);
+        DrawRight(g, "Stack", _fontTiny, header, stackRight, top);
+        DrawRight(g, "Free", _fontTiny, header, freeRight, top);
+        DrawRight(g, "Used", _fontTiny, header, usedRight, top);
+        g.DrawLine(line, x, top + 15, x + width, top + 15);
+
+        float y = top + 18;
+        int drawn = 0;
         foreach (TraceActor actor in actors)
         {
-            if (y + 16 > ClientSize.Height) break;
+            if (y + rowHeight > ClientSize.Height - 4) break;
             using (var chip = new SolidBrush(actor.Color))
             {
-                g.FillRectangle(chip, x, y + 2, 10, 10);
+                g.FillRectangle(chip, x, y + 3, 9, 9);
             }
-            g.DrawString(actor.Name, _fontTiny, text, x + 15, y);
-            y += 16;
+            g.DrawString(actor.Name, _fontTiny, text,
+                new RectangleF(nameX, y, nameWidth, rowHeight), format);
+
+            int? free = actor.MinUnusedStack;
+            if (!free.HasValue && actor.StackSamples.Count > 0)
+            {
+                free = actor.StackSamples.Min(s => s.Unused);
+            }
+            int? stack = actor.StackSize;
+            int? used = stack.HasValue && free.HasValue
+                ? Math.Max(0, stack.Value - free.Value)
+                : (int?)null;
+
+            DrawRight(g, stack.HasValue ? stack.Value.ToString() : "-",
+                _fontTiny, text, stackRight, y);
+            DrawRight(g, free.HasValue ? free.Value.ToString() : "-",
+                _fontTiny, text, freeRight, y);
+            DrawRight(g, used.HasValue ? used.Value.ToString() : "-",
+                _fontTiny, text, usedRight, y);
+            y += rowHeight;
+            drawn++;
         }
+        if (drawn < actors.Count)
+        {
+            g.DrawString("+" + (actors.Count - drawn) + " more",
+                _fontTiny, header, nameX, y);
+        }
+    }
+
+    private static void DrawRight(Graphics g, string text, Font font,
+        Brush brush, float right, float y)
+    {
+        SizeF size = g.MeasureString(text, font);
+        g.DrawString(text, font, brush, right - size.Width, y);
     }
 
     private static float MapX(double time, double start, double end,
