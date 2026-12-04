@@ -30,6 +30,7 @@ public sealed class ZTraceLayoutSettings
     public TraceFieldDisplayMode DisplayMode { get; set; } =
         TraceFieldDisplayMode.Gantt;
     public bool ShowEventHotspots { get; set; } = true;
+    public bool ShowInstanceLines { get; set; }
     public bool ShowSmallFragmentMarkers { get; set; }
     public bool ShowDynamicLegend { get; set; } = true;
     public bool ShowNavigationBar { get; set; } = true;

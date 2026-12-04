@@ -282,6 +282,17 @@ public sealed class MainForm : Form
             SyncDisplayMenus();
         };
         view.DropDownItems.Add(_smallMarkersItem);
+        var instanceLines = new ToolStripMenuItem("Instance Lines")
+        {
+            Checked = _traceDoc.Viewer.ShowInstanceLines,
+            CheckOnClick = true,
+        };
+        instanceLines.Click += (_, _) =>
+        {
+            _traceDoc.Viewer.ShowInstanceLines = instanceLines.Checked;
+            SaveUserSettings();
+        };
+        view.DropDownItems.Add(instanceLines);
         view.DropDownItems.Add(new ToolStripSeparator());
         // Official View > Measure opens the modeless "Set Selected Interval".
         view.DropDownItems.Add(new ToolStripMenuItem("Measure", null,
@@ -1040,6 +1051,7 @@ public sealed class MainForm : Form
                 ? TraceFieldDisplayMode.Gantt
                 : settings.DisplayMode;
         viewer.ShowEventHotspots = settings.ShowEventHotspots;
+        viewer.ShowInstanceLines = settings.ShowInstanceLines;
         viewer.ShowSmallFragmentMarkers = settings.ShowSmallFragmentMarkers;
         viewer.ShowDynamicLegend = settings.ShowDynamicLegend;
         _traceDoc.NavigationBar.Visible = settings.ShowNavigationBar;
@@ -1060,6 +1072,7 @@ public sealed class MainForm : Form
         _layoutSettings.DisplaySize = viewer.DisplaySize;
         _layoutSettings.DisplayMode = viewer.FieldDisplayMode;
         _layoutSettings.ShowEventHotspots = viewer.ShowEventHotspots;
+        _layoutSettings.ShowInstanceLines = viewer.ShowInstanceLines;
         _layoutSettings.ShowSmallFragmentMarkers =
             viewer.ShowSmallFragmentMarkers;
         _layoutSettings.ShowDynamicLegend = viewer.ShowDynamicLegend;

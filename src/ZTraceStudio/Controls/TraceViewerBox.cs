@@ -122,6 +122,7 @@ public sealed class TraceViewerBox : Control
         TraceFieldDisplayMode.Gantt;
     private bool _showSmallFragmentMarkers;
     private bool _showEventHotspots = true;
+    private bool _showInstanceLines;
     private bool _showDynamicLegend = true;
     private readonly VScrollBar _vScroll = new();
     private readonly HScrollBar _hScroll = new();
@@ -251,6 +252,19 @@ public sealed class TraceViewerBox : Control
         {
             if (_showEventHotspots == value) return;
             _showEventHotspots = value;
+            Invalidate();
+            ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Faint dashed boundaries at each actor instance start.</summary>
+    public bool ShowInstanceLines
+    {
+        get => _showInstanceLines;
+        set
+        {
+            if (_showInstanceLines == value) return;
+            _showInstanceLines = value;
             Invalidate();
             ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -1504,6 +1518,27 @@ public sealed class TraceViewerBox : Control
             return;
         }
 
+        if (_showInstanceLines)
+        {
+            using var line = new Pen(Color.FromArgb(70, Color.Black), 1f)
+            {
+                DashStyle = DashStyle.Dot,
+            };
+            foreach (var column in columns)
+            {
+                var instances = TraceInstanceQueries.ForActor(
+                    column.Actor);
+                foreach (var instance in instances)
+                {
+                    if (instance.Start < start || instance.Start > end)
+                        continue;
+                    float y = (float)MapY(instance.Start, start, end);
+                    g.DrawLine(line, (float)(column.X + 2), y,
+                        (float)(column.X + column.Width - 2), y);
+                }
+            }
+        }
+
         for (int i = 0; i < columns.Count; i++)
         {
             var column = columns[i];
@@ -2174,6 +2209,28 @@ public sealed class TraceViewerBox : Control
     private void DrawHorizontalFragments(Graphics g, List<TraceActor> actors,
         int laneHeight, double start, double end, int nameWidth)
     {
+        if (_showInstanceLines)
+        {
+            using var line = new Pen(Color.FromArgb(70, Color.Black), 1f)
+            {
+                DashStyle = DashStyle.Dot,
+            };
+            for (int i = 0; i < actors.Count; i++)
+            {
+                int top = (int)_dataTop + i * laneHeight + 4;
+                int height = Math.Max(4, laneHeight - 8);
+                var instances = TraceInstanceQueries.ForActor(actors[i]);
+                foreach (var instance in instances)
+                {
+                    if (instance.Start < start || instance.Start > end)
+                        continue;
+                    float x = (float)MapX(instance.Start, start, end,
+                        nameWidth, SurfaceWidth - 12);
+                    g.DrawLine(line, x, top, x, top + height);
+                }
+            }
+        }
+
         for (int i = 0; i < actors.Count; i++)
         {
             var actor = actors[i];
