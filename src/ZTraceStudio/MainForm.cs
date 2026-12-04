@@ -58,6 +58,7 @@ public sealed class MainForm : Form
     private bool _liveViewInitialized;
     private LiveTraceUpdate _pendingLiveUpdate;
     private bool _liveUpdateQueued;
+    private LiveSettings _liveSettings = LiveSettingsStore.Load();
     private readonly System.Windows.Forms.Timer _openOcdWatchdog = new()
     {
         Interval = 5000,
@@ -607,6 +608,9 @@ public sealed class MainForm : Form
             (_, _) => ConnectLiveAsync()));
         trace.DropDownItems.Add(new ToolStripMenuItem("Disconnect Live", null,
             (_, _) => DisconnectLive()));
+        trace.DropDownItems.Add(new ToolStripMenuItem(
+            "Live Configuration...", null,
+            (_, _) => ShowLiveConfiguration()));
         trace.DropDownItems.Add(new ToolStripMenuItem("Start/Stop Recording", null,
             (_, _) => ToggleRecording()));
 
@@ -1684,6 +1688,26 @@ public sealed class MainForm : Form
 
     public void StartLive() => ConnectLiveAsync();
 
+    private void ShowLiveConfiguration()
+    {
+        using var dialog = new LiveConfigurationForm(_liveSettings);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        ApplyLiveSettings(dialog.Settings);
+    }
+
+    /// <summary>
+    /// Stores the Live Configuration dialog result. An active connection
+    /// keeps its current host/port until the next Connect Live.
+    /// </summary>
+    private void ApplyLiveSettings(LiveSettings settings)
+    {
+        if (settings == null) return;
+        _liveSettings = settings.Clone();
+        LiveSettingsStore.Save(_liveSettings);
+        _status.Text = "Live configuration saved" +
+            (_live != null ? " (takes effect on next connection)" : "");
+    }
+
     private async void ConnectLiveAsync()
     {
         if (_live != null) return;
@@ -1692,16 +1716,19 @@ public sealed class MainForm : Form
         _status.Text = "Starting OpenOCD RTT server...";
         try
         {
-            var start = await Task.Run(() => OpenOcdRunner.EnsureRunning());
+            LiveSettings settings = _liveSettings ?? new LiveSettings();
+            var start = await Task.Run(() =>
+                OpenOcdRunner.EnsureRunning(settings));
             _openOcd = start.Process;
             _live = new RttLiveSession();
             _live.Updated += Live_Updated;
             _live.Status += Live_Status;
-            _live.Connect("127.0.0.1", 9090);
+            _live.Connect(settings.Host, settings.Port);
             _disconnectButton.Enabled = true;
             // Only supervise an OpenOCD instance this app started.
             if (_openOcd != null) _openOcdWatchdog.Start();
-            _status.Text = "Live RTT 127.0.0.1:9090 · waiting for PSF data";
+            _status.Text = $"Live RTT {settings.Host}:{settings.Port} · " +
+                           "waiting for PSF data";
         }
         catch (Exception ex)
         {
@@ -1725,7 +1752,8 @@ public sealed class MainForm : Form
         _status.Text = "OpenOCD exited · restarting...";
         try
         {
-            var start = await Task.Run(() => OpenOcdRunner.EnsureRunning());
+            var start = await Task.Run(() =>
+                OpenOcdRunner.EnsureRunning(_liveSettings));
             if (_live == null)
             {
                 try { start.Process?.Kill(); } catch { }
