@@ -421,6 +421,16 @@ public sealed class MainForm : Form
 
         // Official Finder commands: Ctrl+F opens the Finder, F3 / Shift+F3
         // cycle results and Ctrl+G goes to a timestamp.
+        // Official Events menu location for the Event Log filter/export;
+        // File > Export Event Log is kept as a compatibility duplicate.
+        var events = new ToolStripMenuItem("&Events");
+        events.DropDownItems.Add(new ToolStripMenuItem(
+            "&Advanced Filter...", null,
+            (_, _) => _eventLog.OpenAdvancedFilter()));
+        events.DropDownItems.Add(new ToolStripMenuItem(
+            "&Export Event Log...", null,
+            (_, _) => ExportEventLog()));
+
         var find = new ToolStripMenuItem("F&ind");
         find.DropDownItems.Add(new ToolStripMenuItem("Find...", null,
             (_, _) => ShowFinder(), Keys.Control | Keys.F));
@@ -576,6 +586,7 @@ public sealed class MainForm : Form
 
         menu.Items.Add(file);
         menu.Items.Add(view);
+        menu.Items.Add(events);
         menu.Items.Add(find);
         menu.Items.Add(bookmarks);
         menu.Items.Add(layout);

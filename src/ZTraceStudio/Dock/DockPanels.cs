@@ -570,6 +570,9 @@ public sealed class EventLogPanel : DockContent
         _categoryTip.SetToolTip(button, tooltip);
     }
 
+    /// <summary>Opens the modeless Event Log Filter window (Events menu).</summary>
+    public void OpenAdvancedFilter() => ShowAdvancedFilter();
+
     private void ShowAdvancedFilter()
     {
         if (_advancedForm == null || _advancedForm.IsDisposed)
