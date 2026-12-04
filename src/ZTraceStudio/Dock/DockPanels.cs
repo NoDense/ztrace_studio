@@ -2606,7 +2606,9 @@ public sealed class FilterPanel : DockContent
                 Checked = actor.Visible,
             });
         }
-        group.Checked = matching.All(a => a.Visible);
+        // TreeView has no tri-state checkbox. A checked group means at
+        // least one child is selected; clicking it toggles all children.
+        group.Checked = matching.Any(a => a.Visible);
         _actorsTree.Nodes.Add(group);
     }
 
@@ -2623,7 +2625,7 @@ public sealed class FilterPanel : DockContent
                 try
                 {
                     node.Parent.Checked = node.Parent.Nodes
-                        .Cast<TreeNode>().All(n => n.Checked);
+                        .Cast<TreeNode>().Any(n => n.Checked);
                 }
                 finally
                 {
@@ -2877,7 +2879,7 @@ public sealed class FilterPanel : DockContent
         {
             foreach (TreeNode group in _actorsTree.Nodes)
             {
-                bool all = true;
+                bool any = false;
                 foreach (TreeNode node in group.Nodes)
                 {
                     if (node.Tag is not TraceActor actor) continue;
@@ -2885,9 +2887,9 @@ public sealed class FilterPanel : DockContent
                     {
                         node.Checked = actor.Visible;
                     }
-                    if (!actor.Visible) all = false;
+                    if (actor.Visible) any = true;
                 }
-                group.Checked = all;
+                group.Checked = any;
             }
             _filter.CaptureActorVisibility(_trace);
         }

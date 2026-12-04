@@ -74,7 +74,7 @@ internal static class FilterPanelProbe
         TraceActor philosopher0 = trace.Actors.First(
             a => a.Name == "Philosopher 0");
         Check("child check updates actor and group",
-            !philosopher0.Visible && !tasks.Checked &&
+            !philosopher0.Visible && tasks.Checked &&
             isrs.Checked,
             "actor=" + philosopher0.Visible +
             " group=" + tasks.Checked);
@@ -138,7 +138,7 @@ internal static class FilterPanelProbe
             .FirstOrDefault(n => n.Text == "Philosopher 0");
         Check("apply state updates tree checks",
             hiddenNode != null && !hiddenNode.Checked &&
-            tasks != null && !tasks.Checked,
+            tasks != null && tasks.Checked,
             "node=" + (hiddenNode?.Checked) +
             " group=" + (tasks?.Checked));
 
