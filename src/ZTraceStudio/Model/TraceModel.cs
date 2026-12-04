@@ -397,6 +397,21 @@ public static class TraceFormat
         return $"{minutes}:{whole:00}.{millis:000}.{micros:000}";
     }
 
+    /// <summary>
+    /// Absolute trace-time clock (HumanReadable, no offset) used by the
+    /// official bookmark fmt-abs XML format.
+    /// </summary>
+    public static string AbsoluteClock(double seconds) =>
+        HumanClock(seconds);
+
+    public static bool TryParseAbsoluteClock(string text,
+        out double seconds)
+    {
+        seconds = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        return TryParseHumanClock(text.Trim(), out seconds);
+    }
+
     public static string Span(double seconds)
     {
         if (seconds >= 1) return $"{seconds:0.###} s";

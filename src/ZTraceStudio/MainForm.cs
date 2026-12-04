@@ -2974,6 +2974,7 @@ public sealed class MainForm : Form
         {
             Title = "Export Bookmarks",
             Filter = "Bookmark files (*.bookmarks.json)|*.bookmarks.json|" +
+                     "Tracealyzer bookmark XML (*.bmkxml)|*.bmkxml|" +
                      "JSON files (*.json)|*.json|All files (*.*)|*.*",
             FileName = Path.GetFileNameWithoutExtension(_trace.Name) +
                        ".bookmarks.json",
@@ -3005,8 +3006,8 @@ public sealed class MainForm : Form
         using var dialog = new OpenFileDialog
         {
             Title = "Import Bookmarks",
-            Filter = "Bookmark files (*.bookmarks.json;*.bmk;*.bmkxml)|" +
-                     "*.bookmarks.json;*.bmk;*.bmkxml|" +
+            Filter = "Bookmark files (*.bookmarks.json;*.bmkxml)|" +
+                     "*.bookmarks.json;*.bmkxml|" +
                      "JSON files (*.json)|*.json|All files (*.*)|*.*",
             Multiselect = false,
         };

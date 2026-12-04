@@ -49,8 +49,10 @@ internal static class BookmarkProbe
             "ztrace_bookmark_probe");
         Directory.CreateDirectory(probeDir);
         string exportPath = Path.Combine(probeDir, "export.bookmarks.json");
+        string xmlPath = Path.Combine(probeDir, "export.bmkxml");
         string clampPath = Path.Combine(probeDir, "clamp.bookmarks.json");
         string badPath = Path.Combine(probeDir, "bad.json");
+        string badXmlPath = Path.Combine(probeDir, "bad.bmkxml");
         string bookmarksStore = Path.Combine(
             Environment.GetFolderPath(
                 Environment.SpecialFolder.ApplicationData),
@@ -84,6 +86,38 @@ internal static class BookmarkProbe
                 loaded[1].Name == "Beta",
                 string.Join("; ", loaded.Select(b => b.Name + "@" +
                     b.Time.ToString("0.###") + "(" + b.Comment + ")")));
+
+            BookmarkFile.Save(xmlPath, source);
+            string xml = File.ReadAllText(xmlPath);
+            Check("official xml format",
+                xml.Contains("<Bookmarks mode=\"fmt-abs\">") &&
+                xml.Contains("<Timestamp>0:05.250.000</Timestamp>") &&
+                xml.Contains("<Name>Alpha</Name>") &&
+                xml.Contains("<Comment>first note</Comment>"),
+                xml.Replace("\r", "").Replace("\n", ""));
+            List<TraceBookmark> xmlLoaded = BookmarkFile.Load(xmlPath);
+            Check("official xml roundtrip",
+                xmlLoaded.Count == 2 &&
+                Math.Abs(xmlLoaded[0].Time - 5.25) < 1e-9 &&
+                xmlLoaded[0].Name == "Alpha" &&
+                xmlLoaded[1].Comment == "second note",
+                string.Join("; ", xmlLoaded.Select(b => b.Name + "@" +
+                    b.Time.ToString("0.######"))));
+
+            File.WriteAllText(badXmlPath,
+                "<Bookmarks mode=\"nt-abs\"><Bookmark>" +
+                "<Timestamp>1</Timestamp><Name>x</Name>" +
+                "<Comment/></Bookmark></Bookmarks>");
+            bool badXml = false;
+            try
+            {
+                BookmarkFile.Load(badXmlPath);
+            }
+            catch (InvalidDataException ex)
+            {
+                badXml = ex.Message.Contains("fmt-abs");
+            }
+            Check("unsupported xml mode rejected", badXml, badXmlPath);
 
             File.WriteAllText(badPath, "{ not json");
             bool rejected = false;
@@ -245,6 +279,15 @@ internal static class BookmarkProbe
                 Check("duplicate import skipped", again == 0 &&
                     bookmarks.Count == 1, "added=" + again +
                     " count=" + bookmarks.Count);
+
+                bookmarks.Clear();
+                int xmlImported = form.ImportBookmarksFrom(xmlPath);
+                Check("import official xml",
+                    xmlImported == 2 && bookmarks.Count == 2 &&
+                    bookmarks[0].Name == "Alpha" &&
+                    Math.Abs(bookmarks[0].Time - 5.25) < 1e-9,
+                    "imported=" + xmlImported + " count=" +
+                    bookmarks.Count);
 
                 BookmarkFile.Save(clampPath, new[]
                 {
