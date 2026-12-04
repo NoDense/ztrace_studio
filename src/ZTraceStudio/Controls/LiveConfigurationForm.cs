@@ -51,8 +51,11 @@ public sealed class LiveConfigurationForm : Form
         layout.ColumnStyles.Add(
             new ColumnStyle(SizeType.Percent, 100f));
 
+        var tips = new ToolTip();
         AddRow(layout, "Host", _host);
         _host.Text = settings.Host;
+        tips.SetToolTip(_host,
+            "Non-local hosts require OpenOCD to be started manually.");
         AddRow(layout, "Port", _port);
         _port.Minimum = 1;
         _port.Maximum = 65535;
@@ -105,6 +108,9 @@ public sealed class LiveConfigurationForm : Form
         _bufferMb.Maximum = 16;
         _bufferMb.Value = Math.Max(_bufferMb.Minimum,
             Math.Min(_bufferMb.Maximum, settings.BufferMb));
+        tips.SetToolTip(_bufferMb,
+            "Larger buffers keep more live history but increase " +
+            "per-refresh parse time.");
         AddRow(layout, "OpenOCD interface config", _interface);
         _interface.Text = settings.InterfaceConfig;
         AddRow(layout, "OpenOCD target config", _target);
