@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
+using System.Text;
 using System.Windows.Forms;
+using Newtonsoft.Json;
 using ZTraceStudio.Model;
 
 namespace ZTraceStudio.Dock;
@@ -51,9 +54,25 @@ public sealed class EventLogFilterState
 }
 
 /// <summary>
+/// On-disk representation of an Event Log filter. Lists are used instead of
+/// HashSet so a hand-edited JSON file stays readable and order-stable.
+/// </summary>
+public sealed class EventLogFilterFile
+{
+    public string IncludePatterns { get; set; } = "";
+    public string ExcludePatterns { get; set; } = "";
+    public string ExcludeBefore { get; set; } = "";
+    public string ExcludeAfter { get; set; } = "";
+    public List<string> HiddenCategories { get; set; } = new();
+    public List<string> HiddenActors { get; set; } = new();
+}
+
+/// <summary>
 /// Official Event Log Advanced panel approximation: regex include/exclude,
 /// timestamp exclusion and a Sources tree (event classes + actors).
 /// The dialog is modeless; Apply updates the Event Log immediately.
+/// Save/Load use a plain JSON file (official format unknown, recorded
+/// simplification).
 /// </summary>
 public sealed class EventLogFilterForm : Form
 {
@@ -78,6 +97,8 @@ public sealed class EventLogFilterForm : Form
     private readonly Button _apply = new();
     private readonly Button _clear = new();
     private readonly Button _close = new();
+    private readonly Button _save = new();
+    private readonly Button _load = new();
     private readonly Font _mono = new("Consolas", 8.5f);
     private bool _updatingTree;
 
@@ -198,9 +219,17 @@ public sealed class EventLogFilterForm : Form
         _close.Text = "Close";
         _close.Size = new Size(78, 26);
         _close.Click += (_, _) => Close();
+        _save.Text = "&Save...";
+        _save.Size = new Size(78, 26);
+        _save.Click += (_, _) => SaveWithDialog();
+        _load.Text = "&Load...";
+        _load.Size = new Size(78, 26);
+        _load.Click += (_, _) => LoadWithDialog();
         buttons.Controls.Add(_close);
         buttons.Controls.Add(_clear);
         buttons.Controls.Add(_apply);
+        buttons.Controls.Add(_load);
+        buttons.Controls.Add(_save);
         footer.Controls.Add(_status, 0, 0);
         footer.Controls.Add(buttons, 1, 0);
         root.Controls.Add(footer, 0, 3);
@@ -440,15 +469,16 @@ public sealed class EventLogFilterForm : Form
         return state;
     }
 
-    private void ApplyState()
+    private bool ApplyState()
     {
         EventLogFilterState state = ReadState();
         if (!_panel.ApplyAdvancedFilter(state, out string error))
         {
             SetStatus(error, true);
-            return;
+            return false;
         }
         SetStatus("Filter applied.", false);
+        return true;
     }
 
     private void ClearState()
@@ -471,6 +501,131 @@ public sealed class EventLogFilterForm : Form
             _updatingTree = false;
         }
         ApplyState();
+    }
+
+    /// <summary>Current dialog state, regardless of whether Apply was used.</summary>
+    public EventLogFilterState CurrentState => ReadState();
+
+    public void SaveStateTo(string path)
+    {
+        EventLogFilterState state = ReadState();
+        var file = new EventLogFilterFile
+        {
+            IncludePatterns = state.IncludePatterns,
+            ExcludePatterns = state.ExcludePatterns,
+            ExcludeBefore = state.ExcludeBefore,
+            ExcludeAfter = state.ExcludeAfter,
+            HiddenCategories = state.HiddenCategories
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+            HiddenActors = state.HiddenActors
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+        };
+        string json = JsonConvert.SerializeObject(file,
+            Formatting.Indented);
+        File.WriteAllText(path, json, new UTF8Encoding(false));
+    }
+
+    public bool LoadStateFrom(string path, out string error)
+    {
+        error = null;
+        try
+        {
+            string json = File.ReadAllText(path, Encoding.UTF8);
+            EventLogFilterFile file =
+                JsonConvert.DeserializeObject<EventLogFilterFile>(json);
+            if (file == null)
+            {
+                error = "Filter file is empty or invalid.";
+                return false;
+            }
+            var state = new EventLogFilterState
+            {
+                IncludePatterns = file.IncludePatterns ?? "",
+                ExcludePatterns = file.ExcludePatterns ?? "",
+                ExcludeBefore = file.ExcludeBefore ?? "",
+                ExcludeAfter = file.ExcludeAfter ?? "",
+            };
+            if (file.HiddenCategories != null)
+                state.HiddenCategories.UnionWith(file.HiddenCategories);
+            if (file.HiddenActors != null)
+                state.HiddenActors.UnionWith(file.HiddenActors);
+
+            SetState(state);
+            if (!ApplyState())
+            {
+                error = "Filter loaded but could not be applied.";
+                return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    private void SaveWithDialog()
+    {
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Save Event Log Filter",
+            Filter = "Event Log Filter (*.json)|*.json|All files (*.*)|*.*",
+            DefaultExt = "json",
+            AddExtension = true,
+            FileName = "event-log-filter.json",
+            InitialDirectory = FilterDirectory(),
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            SaveStateTo(dialog.FileName);
+            SetStatus("Filter saved.", false);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Save failed: " + ex.Message, true);
+        }
+    }
+
+    private void LoadWithDialog()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Load Event Log Filter",
+            Filter = "Event Log Filter (*.json)|*.json|All files (*.*)|*.*",
+            DefaultExt = "json",
+            CheckFileExists = true,
+            InitialDirectory = FilterDirectory(),
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (LoadStateFrom(dialog.FileName, out string error))
+        {
+            SetStatus("Filter loaded.", false);
+        }
+        else
+        {
+            SetStatus("Load failed: " + error, true);
+        }
+    }
+
+    private static string FilterDirectory()
+    {
+        string dir = Path.Combine(
+            Environment.GetFolderPath(
+                Environment.SpecialFolder.ApplicationData),
+            "ZTraceStudio", "Filters");
+        try
+        {
+            Directory.CreateDirectory(dir);
+        }
+        catch
+        {
+            // Fall back to the dialog's default directory.
+        }
+        return dir;
     }
 
     private void SetStatus(string text, bool error)

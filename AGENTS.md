@@ -34,7 +34,7 @@
 - Actors 菜单显隐；隐藏 actor 完全移除泳道，时间带背景保留，不出现收窄列。
 - Filter 面板按官方 4.12 事件类别接线（User / Scheduling / Notice / Service；Raw 事件当前模型不产生，故不显示）：Actor 与 Event Types 勾选实时作用于 Trace View 标签和 Event Log；Context switch 行归 Scheduling，Call/Block/Return/Timeout/Delay 归 Service；隐藏 actor 与类别状态在实时刷新后保持，Event Log 过滤后保持滚动位置。
 - Event Log ↔ Trace View 联动：点击日志行选中事件并按官方 5% 边距规则保持缩放居中；View 菜单新增 Sync on Click、Set View Area to Current、Get View Area from Current（官方位于 Event Log 自身菜单，属位置简化）；Sync off 时双击行激活；画布事件选中回写并滚动日志行（SourceId 关联，过滤掉的行不改动选择）；context-switch 行使用官方 “Context switch on CPU n to X” 文本与 to-actor 归属，点击选中切换入 actor 的片段；日志选择跨过滤与实时刷新保持。
-- Event Log 高级过滤：Advanced 按钮打开无模式 “Event Log Filter” 窗口——Include/Exclude 每行一条正则（IgnoreCase，匹配 actor + 事件文本）、Exclude Events Before/After Timestamp（m:ss.fff.uuu 或秒）、Sources 复选树（Context switches / User events / Service / Info / notice + actors）；Apply 即时过滤，Clear 重置，非法正则/时间在状态栏报错并保留旧过滤；与快速文本过滤、类型下拉、共享 Filter 面板为 AND 关系，状态跨实时刷新保持。
+- Event Log 高级过滤：Advanced 按钮打开无模式 “Event Log Filter” 窗口——Include/Exclude 每行一条正则（IgnoreCase，匹配 actor + 事件文本）、Exclude Events Before/After Timestamp（m:ss.fff.uuu 或秒）、Sources 复选树（Context switches / User events / Service / Info / notice + actors）；Apply 即时过滤，Clear 重置，非法正则/时间在状态栏报错并保留旧过滤；Save.../Load... 将当前 Include/Exclude/时间/来源勾选写入或读入 JSON（默认目录 `%APPDATA%\ZTraceStudio\Filters`，官方格式未知，属已记录简化），Load 立即 Apply，非法文件报错且不改当前状态；与快速文本过滤、类型下拉、共享 Filter 面板为 AND 关系，状态跨实时刷新保持。
 - Event Log 列/导出/标记：CPU 列（`LogRow.Cpu`，事件取 `TraceLogEntry.Cpu = record.Core`，context-switch 取 `ContextSwitchRow.Cpu`）、View > Event Log 子菜单 Show Timestamps / Show Actor / Show CPU / Show Start and End / Show Event Type Marker / Show Actor Marker；Trace Start/End 为合成边界行（文本 `=== Trace Start ===` / `=== Trace End ===`，默认显示，绕过快速/高级过滤，点击定位该时间）；Event Text 左侧 6×10 色条按事件类型着色（沿用画布 EventKind 近似色），Actor 列隐藏且关闭事件类型标记时改用 actor 颜色；File > Export Event Log 导出当前过滤后的可见行，CSV 对全部字段做引号转义、Text 为 TAB 分隔，并遵守列显隐。
 - 文件工作流：File > Recent Traces 保存最近 10 条（最近打开置顶、缺失文件提示并从列表移除、Clear Recent Traces）；拖放 `.psf/.psfs/.bin` 到窗口任意非文本面板打开；File > Export Trace View Image... 将当前 Trace View 客户区渲染为 PNG。
 - Tools > Export Actor Data...：官方对话框（actor 多选列表、Name filter Starts with/Contains、Select all in view / Invert selection / Clear、TAB/SPACE 列、Include Statistics Summary）；输出每 actor 的 `Task/Interrupt <name>`、Instance/Fragment count、Execution/Response/Periodicity/Separation/Fragmentation 统计，以及 `Start time / Execution time / Response time / Fragments` 实例行；时间使用当前 Time Format/Offset。
@@ -54,7 +54,7 @@
 - 显示设置：View > Display Size（Minimum/Small/Medium/Large；官方条厚 3/7/17/25，gap 2/2/4/4，Medium 保持已记录的 24 px 泳道间距）、Display Mode（Gantt/Compact；单 actor 字段 Compact 等同 Gantt 并抑制 hotspots，Merged 禁用）、Event Hotspots（Ctrl+D，默认开，官方不透明灰阶）、Small Fragment Markers（Ctrl+L，默认关，≤3 px 片段画官方三笔十字标记，Minimum 尺寸抑制）；上述显示设置与竖向/横向、Gantt/Flat、Hide Inactive 模式、Event Log 列显隐/Sync on Click 均写入 `settings.json`，重启恢复。
 - 时间显示：View > Time Format（Trace Time / Native Ticks；Event Index 与 Wall Clock 禁用）和 View > Time Offset（Relative Earliest Event 默认 / Relative Last Event / Absolute）；画布右键 Time > Set as Relative Time Zero 设置自定义 Offset。格式统一作用于画布轴、Event Log、CPU/Stack、Selection/Actor Overview、Bookmark Organizer、Finder/Measure/Goto Timestamp 及过滤时间解析；Native Ticks 输出整数 tick，Relative Last Event 把最后事件显示为 1 tick，自定义 zero 后更早事件显示负时钟。
 - Dynamic / Background Legend：View > Show Dynamic Legend、工具栏 Legend 按钮和 L 键共用 `TraceViewerBox.ShowDynamicLegend`，默认 Dynamic。竖向 Dynamic 保留 132 px 顶部图例（旋转 actor 名、色块、显隐勾选），Background 隐藏表头、把半透明旋转 actor/state 名和 3 px actor 色条画进泳道背景；横向 Dynamic 保留 168 px 左侧名字列（名字/prio/色块），Background 去掉名字列、把名字和 prio 半透明画在泳道内，并把 “CPU 0” 标签右移避免与标题重叠。Background 下泳道顶部名字区域仍可点击；动态图例/名字列左键选择该 actor 的上一个实例、右键选择下一个实例（无当前实例时以可见窗口中心或 playhead 为参考，到端点时钳到首/末实例）。
-- 缩放/导航：窗口模型按官方 nb.e（最小 10 tick、两侧 20% 边距、最大 5/3 trace span）；Zoom In/Out 为 x2 并保持锚点；Ctrl+滚轮 x2 按光标锚点、普通滚轮 7.5% 平移；中键拖拽平移、中键双击居中、XButton1/2 缩放；Add/Subtract、PageUp/PageDown、Home/End、Esc；时间轴标签用官方 26 档 tick 阶梯（按 2–20 标签选取）；Zoom Preset 为可编辑下拉，官方默认 tick 数（100 / 1.000 / …）并支持 “100 us” / “10 s” 输入；Fit/Follow、竖/横切换、Gantt/Flat 切换（Flat 仍是简化实现）；playhead 当前时间光标（点击/选中更新，官方 ARGB 带 + 时钟标签）与可见窗口起止标签（Esc 清除）。demo tick=30.5 µs（32.768 kHz），10 tick 下限=305 µs，官方 100 tick 预设≈3.05 ms；100 µs 窗口低于下限会被钳到 305 µs。
+- 缩放/导航：窗口模型按官方 nb.e（最小 10 tick、两侧 20% 边距、最大 5/3 trace span）；Zoom In/Out 为 x2 并保持锚点；Ctrl+滚轮 x2 按光标锚点、普通滚轮 7.5% 平移；中键拖拽平移、中键双击居中、XButton1/2 缩放；Add/Subtract、PageUp/PageDown、Home/End、Esc、方向键（竖向 Up/Down 选上/下一可见事件、Left/Right 缩放；横向按官方 90° 旋转映射）；时间轴标签用官方 26 档 tick 阶梯（按 2–20 标签选取）；Zoom Preset 为可编辑下拉，官方默认 tick 数（100 / 1.000 / …）并支持 “100 us” / “10 s” 输入；Fit/Follow、竖/横切换、Gantt/Flat 切换（Flat 仍是简化实现）；playhead 当前时间光标（点击/选中更新，官方 ARGB 带 + 时钟标签）与可见窗口起止标签（Esc 清除）。demo tick=30.5 µs（32.768 kHz），10 tick 下限=305 µs，官方 100 tick 预设≈3.05 ms；100 µs 窗口低于下限会被钳到 305 µs。
 - 标签点击/悬停、片段/actor 选择、Selection Details 与状态栏联动；`--horizontal` 已实机截图验证。
 
 ### 数据层
@@ -84,6 +84,7 @@
 - `tools/capture_window.ps1`：启动/附加 ZTraceStudio 并用 PrintWindow 截图（支持 `-Arguments`、`-Attach`）。
 - `tools/WorkspaceProbe.cs`：in-process 检查显示设置/Event Log 列恢复、Recent Traces 菜单、Trace View PNG 导出、布局加载/Reset/Manage Layouts（会读写 `%APPDATA%\ZTraceStudio` 的 settings/autosave，运行前先备份）。
 - `tools/EventLogProbe.cs`：加载 demo PSF，验证 Event Log 基线/过滤计数、Start/End 边界行、Show Start and End 开关、CSV 导出首末行。
+- `tools/EventLogFilterIoProbe.cs`：验证 Event Log 高级过滤的 JSON 保存/加载 roundtrip（Include/Exclude/时间/来源勾选）、立即 Apply 和非法文件拒绝。
 - `tools/TimeFormatProbe.cs`：验证 Human Readable/Native Ticks、三种内置 offset、自定义 zero、时间解析 roundtrip，并通过 MainForm 调用 SetTimeFormat/SetTimeOffset 导出 tick 轴 PNG。
 - `tools/CpuLoadProbe.cs`：加载 demo，导出 Histogram/Polygon/Polygon (Per Channel)/手动 Y 轴截图，并模拟空白拖拽验证 Trace View 时间区间与单击清除。
 - `tools/ActorGraphProbe.cs`：加载 demo，导出 Execution/Response/Fragmentation/Separation/Period 图，验证点选实例、图例开关、Zoom/Fit、MainForm 标题/显示/范围同步。
@@ -94,6 +95,7 @@
 - `tools/FinderUiProbe.cs`：通过 `FinderForm.SetQuery` 验证 where 查询的 UI 结果计数与 `event thread` 基线。
 - `tools/SelectionIntervalProbe.cs`：验证 Selection Details 的 Selected Interval / Selected Time 节点、对象+区间并存、清除区间和双击 Tag。
 - `tools/LegendNavProbe.cs`：验证动态图例左/右键的上/下一实例导航、端点钳位和以可见窗口中心为参考。
+- `tools/KeyboardNavProbe.cs`：验证竖向/横向方向键的选事件与缩放映射。
 - `tools/watchdog_test.ps1`：kill OpenOCD 验证自动重启与重连。
 - 探针用 .NET Framework `csc.exe`（C# 5）或 dotnet SDK 的 Roslyn `csc.dll`（`/nostdlib+` + Framework 程序集引用）编译，引用 `src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe` + System.Drawing/System.Windows.Forms；`tools/*.exe` 已被 .gitignore 忽略。
 
@@ -140,7 +142,7 @@
 - Statistics 报告与 Report Viewer。
 - User Event Log + User Event Signal Plot（当前用户事件只是日志文本）。
 - Application Warnings（缺少数据源）；Trace Warnings 目前只包含 counter gap。
-- Event Log 列/源分类剩余：官方 User/Service/Info/Raw/Log 分类与 Raw events；导出目前是 File 菜单（官方为 Events 菜单）、CSV/TAB 文本无官方格式对齐。高级过滤剩余：官方头部 User Events / Service / Info Events 快捷按钮、quick filter 的 Apply 语义、Sources 的 user-event channel 层级、每视图/同步组过滤状态、保存/加载过滤。
+- Event Log 列/源分类剩余：官方 User/Service/Info/Raw/Log 分类与 Raw events；导出目前是 File 菜单（官方为 Events 菜单）、CSV/TAB 文本无官方格式对齐。高级过滤剩余：官方头部 User Events / Service / Info Events 快捷按钮、quick filter 的 Apply 语义、Sources 的 user-event channel 层级、每视图/同步组过滤状态。
 - Filter 对象层级（Tasks/ISRs/Queues/Mutexes/Heaps…）、搜索、Enable All、保存/加载、按视图生效。
 - Layout 高级项：随安装命名布局、官方 .layout ZIP。
 - 多 trace 文档 / New Window / 并排比较（当前单文档，打开新文件替换）。
@@ -162,7 +164,7 @@
 ### P3
 
 - 事件标签 750 ms ease-out-sine 位移动画。
-- 键盘导航/快捷键：方向键选事件、左右键缩放、菜单加速键仍未实现（Add/Subtract、PageUp/PageDown、Home/End、Esc 已实现）。
+- 菜单加速键仍未实现。方向键已实现：竖向 Up/Down 选上/下一可见事件、Left/Right 缩放；横向按官方 90° 旋转映射（Left/Right 选事件、Up/Down 缩放）。
 - Shift+点击测量、区间右键菜单、Measure 250 ms 防抖与 Ready Time（需 ready/activation 数据）。
 - Hide Inactive 精确判定：官方 `jn.b` 的时间比较在反编译中不完全明确（完全包含 vs 相交），当前按实例区间相交；Auto 溢出阈值为近似（竖向宽度 / 横向高度）。
 - 事件类别/颜色完整性：Error/Async/Raw 目前并入 Return/Notice；blocked sleep 未用官方样式。
@@ -192,7 +194,9 @@
 - Bookmarks：JSON 持久化 roundtrip 通过（乱序 1.25/2.5 s 保存后按时间加载，空列表可清空）；in-process 截图验证竖向/横向绿色虚线与旗标（4.2/4.7 s）、Add Bookmark 窗口、Bookmark Organizer（名称/时间/注释/Remove/Close）。
 - Legend：in-process 截图验证 vertical/horizontal × dynamic/background 四种组合；viewer / 工具栏 Legend / View 菜单三处状态同步（均为 true 或 false）；横向 Background 的 “CPU 0” 标签已避开 “Trace View - Horizontal” 标题。
 - Legend 导航：`tools/LegendNavProbe.exe` 6 项全过——Philosopher 0 共 15 实例；从第 3 实例左键回第 2、右键回第 3；首实例左键钳位、末实例右键钳位；清空对象选择后以可见窗口中心为参考，左键选中心前实例、右键再进下一实例。
+- 键盘导航：`tools/KeyboardNavProbe.exe` 8 项全过——竖向 Up 选中上一可见事件、Down 下一事件，Left 缩放 0.1→0.2 s、Right 回 0.1 s；横向 Left 选中上一事件、Up 0.1→0.2 s、Down 回 0.1 s。
 - Event Log 高级过滤：demo fixture 基线 197,206 行（195,556 事件 + 1,648 context + 2 Start/End）；`include thread` 855、`exclude ^main` 192,289、时间 1.0–1.5 s（相对最早事件）4,916、隐藏 idle 00 196,457、隐藏 Context switches 195,558；Start/End 行始终保留，故所有过滤结果相对旧基线 +2。非法正则/时间返回错误且保持上一次结果。窗体 Apply 实测 85 行、hiddenCategories=1、hiddenActors=1；对话框与 Event Log 头部 Advanced 按钮已截图验证。
+- Event Log 过滤器保存/加载：`tools/EventLogFilterIoProbe.exe` 6 项全过——Include `thread\\nqueue`、Exclude `^idle`、Before `0:01.000.000`、After `0:02.000.000`、HiddenCategories `User events`、HiddenActors `Philosopher 0` 保存为 242 B JSON 后，新窗加载的对话框状态与 panel 已应用状态均一致；非法 JSON 被拒绝且不改变当前状态。
 - Event Log 列/导出：`include thread` 855 行导出 CSV 共 856 行（含 header），首行 `"Timestamp","Actor","CPU","Event Text"`；过滤时首条数据为 `=== Trace Start ===`（边界行不参与过滤，时间 `0:00.000.000`），`thread "main"` 引号正确转义；隐藏 Timestamp/Actor 后 TEXT 首行为 `CPU<TAB>Event Text`；CPU 列已截图验证。
 - 时间格式：TimeFormatProbe 验证 demo（start `0.501373291`、tick `30.517578 us`）Human Readable 起点 `0:00.000.000`、+1 ms `0:00.001.000`；Native Ticks 起点 `0`、end `457386`；Relative Last Event 最后事件 `1`、首事件 `-457385`；Absolute 起点 `16429`；自定义 zero 后 `-0:01.000.000`/`0:00.000.000`；解析 "0:00.000.000"/"0"/"1,000" 均回到绝对秒。MainForm 的 SetTimeFormat/SetTimeOffset 调用后无异常，Trace View 导出显示整数 tick 轴标签；默认相对时间截图已验证。
 - CPU Load 高级项：CpuLoadProbe 导出 900×420 的 Histogram、Polygon、Polygon (Per Channel)、手动 Y=50% 截图（Per Channel 自动轴 8.02%）；模拟在空白处拖拽 120 px 得到 Trace View 区间 `14.409686..14.425991`，单击空白后区间清除；Configure Y-Axis 窗体 Auto=false/75% 读回正确。

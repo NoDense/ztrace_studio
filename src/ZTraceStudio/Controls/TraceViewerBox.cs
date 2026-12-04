@@ -2798,6 +2798,25 @@ public sealed class TraceViewerBox : Control
                 case Keys.PageDown:
                     ZoomIn();
                     return true;
+                // Official arrow rotation (i6.a): in the vertical view
+                // Up/Down walk events and Left/Right zoom; the horizontal
+                // view rotates those roles by 90 degrees.
+                case Keys.Up:
+                    if (_vertical) SelectAdjacentEvent(previous: true);
+                    else ZoomOut();
+                    return true;
+                case Keys.Down:
+                    if (_vertical) SelectAdjacentEvent(previous: false);
+                    else ZoomIn();
+                    return true;
+                case Keys.Left:
+                    if (_vertical) ZoomOut();
+                    else SelectAdjacentEvent(previous: true);
+                    return true;
+                case Keys.Right:
+                    if (_vertical) ZoomIn();
+                    else SelectAdjacentEvent(previous: false);
+                    return true;
                 case Keys.Home:
                     _viewEnd = _trace.Start + _windowSeconds;
                     _follow = false;
@@ -2893,6 +2912,40 @@ public sealed class TraceViewerBox : Control
             Source = source,
         }, additive);
         if (ensureVisible) EnsureTimeVisible(ev.Time);
+    }
+
+    /// <summary>
+    /// Arrow-key event walk: the previous/next visible event relative to the
+    /// playhead, or the current selection when no playhead exists.
+    /// </summary>
+    private void SelectAdjacentEvent(bool previous)
+    {
+        if (_trace == null || _trace.Events.Count == 0) return;
+        double reference = _hasCurrentTime
+            ? _currentTime
+            : (_selection?.Time ?? ViewStart + WindowSeconds / 2.0);
+        TraceEventLabel target = null;
+        foreach (TraceEventLabel ev in _trace.Events)
+        {
+            if (!IsEventVisible(ev)) continue;
+            if (previous)
+            {
+                if (ev.Time < reference - 1e-12 &&
+                    (target == null || ev.Time > target.Time))
+                {
+                    target = ev;
+                }
+            }
+            else
+            {
+                if (ev.Time > reference + 1e-12 &&
+                    (target == null || ev.Time < target.Time))
+                {
+                    target = ev;
+                }
+            }
+        }
+        if (target != null) Select(target);
     }
 
     private TraceEventLabel NearestEvent(TraceActor actor, double time)
