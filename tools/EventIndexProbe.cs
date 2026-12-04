@@ -154,6 +154,20 @@ internal static class EventIndexProbe
                 Check("Event Log shows event index",
                     firstCell == first,
                     "cell='" + firstCell + "' expected='" + first + "'");
+                var offsetMenu = form.MainMenuStrip.Items
+                    .OfType<ToolStripMenuItem>()
+                    .SelectMany(i => i.DropDownItems
+                        .OfType<ToolStripMenuItem>())
+                    .FirstOrDefault(i => i.Text == "Time Offset");
+                var offsetItems = offsetMenu?.DropDownItems
+                    .OfType<ToolStripMenuItem>().ToList();
+                Check("Time Offset disabled in Event Index",
+                    offsetItems != null && offsetItems.Count == 3 &&
+                    offsetItems.All(i => !i.Enabled),
+                    "items=" + (offsetItems == null ? 0 :
+                        offsetItems.Count) + " enabled=" +
+                    (offsetItems == null ? 0 :
+                        offsetItems.Count(i => i.Enabled)));
 
                 var viewer = ((TraceViewDocument)Field(form,
                     "_traceDoc")).Viewer;
@@ -172,6 +186,15 @@ internal static class EventIndexProbe
                 }
                 Check("screenshot written", File.Exists(png) &&
                     new FileInfo(png).Length > 0, png);
+
+                Call(form, "SetTimeFormat",
+                    TimeFormatMode.HumanReadable);
+                Application.DoEvents();
+                Check("Time Offset re-enabled after Event Index",
+                    offsetItems != null &&
+                    offsetItems.All(i => i.Enabled),
+                    "enabled=" + (offsetItems == null ? 0 :
+                        offsetItems.Count(i => i.Enabled)));
             }
             TraceFormat.Mode = TimeFormatMode.HumanReadable;
         }

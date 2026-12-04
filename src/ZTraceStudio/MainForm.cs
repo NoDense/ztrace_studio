@@ -2537,10 +2537,15 @@ public sealed class MainForm : Form
         }
         if (_timeOffsetItems != null)
         {
+            bool offsetsAvailable =
+                TraceFormat.Mode != TimeFormatMode.Order;
             for (int i = 0; i < _timeOffsetItems.Length; i++)
             {
                 _timeOffsetItems[i].Checked =
                     (TimestampOffsetMode)i == TraceFormat.OffsetMode;
+                // Official Event Index has no offset; the offset choices
+                // are unavailable while it is selected.
+                _timeOffsetItems[i].Enabled = offsetsAvailable;
             }
         }
     }
