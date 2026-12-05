@@ -31,6 +31,21 @@ public sealed class TraceActor
     public int? StackSize;
     /// <summary>Lowest unused-stack value from 0x0EA; for the Stack Usage view.</summary>
     public int? MinUnusedStack;
+    /// <summary>PriorityChange / priority_set history for Selection Details.</summary>
+    public List<TraceActorPriorityChange> PriorityHistory = new();
+}
+
+public sealed class TraceActorPriorityChange
+{
+    public double Time;
+    public int Priority;
+}
+
+/// <summary>One object event/state entry for Object History.</summary>
+public sealed class TraceObjectEvent
+{
+    public double Time;
+    public string Text = "";
 }
 
 public sealed class TraceStackSample
@@ -140,6 +155,8 @@ public sealed class TraceObject
     public ulong Handle;
     public int? Priority;
     public int? StackSize;
+    /// <summary>Chronological object/priority events for Object History.</summary>
+    public List<TraceObjectEvent> History = new();
 }
 
 public sealed class DemoTrace

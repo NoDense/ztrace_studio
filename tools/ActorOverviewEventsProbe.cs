@@ -94,6 +94,29 @@ internal static class ActorOverviewEventsProbe
                 " size=" + list.VirtualListSize + " count='" +
                 count.Text + "'");
 
+            var details = (TreeView)Field(panel, "_details");
+            TreeNode priorityNode = null;
+            foreach (TreeNode rootNode in details.Nodes)
+            {
+                foreach (TreeNode node in rootNode.Nodes)
+                {
+                    if (node.Text.StartsWith("Priority Changes"))
+                    {
+                        priorityNode = node;
+                        break;
+                    }
+                }
+                if (priorityNode != null) break;
+            }
+            Check("priority change history node",
+                priorityNode != null &&
+                priorityNode.Text == "Priority Changes: 16" &&
+                priorityNode.Nodes.Count == 16,
+                "node='" + (priorityNode != null
+                    ? priorityNode.Text : "-") + "' children=" +
+                (priorityNode != null
+                    ? priorityNode.Nodes.Count : -1));
+
             var texts = new List<string>();
             foreach (ToolStripItem item in tools.Items)
             {

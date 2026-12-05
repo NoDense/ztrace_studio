@@ -2266,11 +2266,33 @@ public sealed class ActorInformationPanel : DockContent
                 " (" + percent.ToString("0.0") + " %)");
             root.Nodes.Add("Total Wait time: " +
                 TraceFormat.Duration(wait));
+            AddPriorityHistory(root);
             root.ExpandAll();
         }
         finally
         {
             _details.EndUpdate();
+        }
+    }
+
+    /// <summary>
+    /// PriorityChange/priority_set history from the projector; each entry
+    /// navigates to its timestamp on click.
+    /// </summary>
+    private void AddPriorityHistory(TreeNode root)
+    {
+        TraceActor actor = _actor ?? root?.Tag as TraceActor;
+        if (actor == null) return;
+        if (actor.PriorityHistory.Count == 0) return;
+        var node = root.Nodes.Add("Priority Changes: " +
+            actor.PriorityHistory.Count);
+        int start = Math.Max(0, actor.PriorityHistory.Count - 50);
+        for (int i = start; i < actor.PriorityHistory.Count; i++)
+        {
+            TraceActorPriorityChange change = actor.PriorityHistory[i];
+            var child = node.Nodes.Add(TraceFormat.Clock(change.Time) +
+                ": " + change.Priority);
+            child.Tag = change.Time;
         }
     }
 
@@ -2348,6 +2370,7 @@ public sealed class ActorInformationPanel : DockContent
             double cpu = span > 0 ? 100.0 * executionTotal / span : 0;
             root.Nodes.Add("CPU Usage: " + cpu.ToString("0.0") + " %");
             root.Nodes.Add("Priority: " + instance.Actor.Priority);
+            AddPriorityHistory(root);
 
             if (instance.Incomplete)
             {
@@ -2518,7 +2541,15 @@ public sealed class ActorInformationPanel : DockContent
     private void EventList_RetrieveVirtualItem(object sender,
         RetrieveVirtualItemEventArgs e)
     {
-        if (e.ItemIndex < 0 || e.ItemIndex >= _eventRows.Count) return;
+        // Virtual ListView notifications can arrive for a stale index while
+        // VirtualListSize is being changed (actor/filter switch). Always
+        // supply an item: returning without e.Item leaves a null entry that
+        // WinForms' native item collection dereferences in WmReflectNotify.
+        if (e.ItemIndex < 0 || e.ItemIndex >= _eventRows.Count)
+        {
+            e.Item = new ListViewItem("");
+            return;
+        }
         var entry = _eventRows[e.ItemIndex];
         var item = new ListViewItem(TraceFormat.Clock(entry.Time));
         item.SubItems.Add(entry.Text);

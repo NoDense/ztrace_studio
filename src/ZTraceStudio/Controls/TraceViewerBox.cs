@@ -195,6 +195,9 @@ public sealed class TraceViewerBox : Control
     /// <summary>View > Add Field... / Setup Fields... requested.</summary>
     public event EventHandler AddFieldRequested;
     public event EventHandler FieldsSetupRequested;
+
+    /// <summary>Canvas object menu > Object History for this actor.</summary>
+    public event EventHandler<TraceActor> ObjectHistoryRequested;
     public event EventHandler ViewOptionsChanged;
 
     /// <summary>Add Bookmark from the canvas context menu (time).</summary>
@@ -3655,8 +3658,18 @@ public sealed class TraceViewerBox : Control
                 "Object History", "Object Statistics",
             })
             {
-                objectMenu.DropDownItems.Add(
-                    new ToolStripMenuItem(label) { Enabled = false });
+                var item = new ToolStripMenuItem(label);
+                TraceActor menuActor = context.Actor;
+                if (label == "Object History")
+                {
+                    item.Click += (_, _) =>
+                        ObjectHistoryRequested?.Invoke(this, menuActor);
+                }
+                else
+                {
+                    item.Enabled = false;
+                }
+                objectMenu.DropDownItems.Add(item);
             }
             menu.Items.Add(objectMenu);
         }

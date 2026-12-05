@@ -150,6 +150,7 @@ public sealed class PsfDemoTraceProjector
             }
             HandleSwitch(record, t, ref current, isrStack, fragmentStart,
                 actorsByHandle, trace, tracker);
+            RecordHistory(record, t, objects, formatter, actorsByHandle);
 
             // Thread switches are already represented by the synthesized
             // Context switch rows; every other record goes to the Event Log.
@@ -189,12 +190,93 @@ public sealed class PsfDemoTraceProjector
                 Handle = obj.Handle,
                 Priority = obj.Priority,
                 StackSize = obj.StackSize,
+                History = obj.History.OrderBy(e => e.Time).ToList(),
             });
         }
         result.Trace = trace;
         result.RecordCount = recordCount;
         result.LabelCount = trace.Events.Count;
         return result;
+    }
+
+    /// <summary>
+    /// Lightweight object history for Object History / Priority Changes:
+    /// priority_set/PriorityChange updates the actor history, while service
+    /// events whose first handle parameter resolves to a kernel object are
+    /// recorded on that object with their formatted text.
+    /// </summary>
+    private static void RecordHistory(PsfRecord record, double t,
+        PsfObjectTable objects, PsfEventFormatter formatter,
+        Dictionary<ulong, TraceActor> actors)
+    {
+        if (!ZephyrEventTable.Events.TryGetValue(record.Code, out Ev ev))
+            return;
+        int words = Math.Min(record.ParamWordCount, ev.Params.Length);
+        bool priorityEvent = ev.Kind == EvKind.PriorityChange ||
+            (ev.Service != null &&
+             ev.Service.IndexOf("priority_set",
+                 StringComparison.Ordinal) >= 0);
+        if (priorityEvent && words >= 2)
+        {
+            ulong handle = record.Params[0];
+            int priority = (int)(uint)record.Params[1];
+            if (actors.TryGetValue(handle, out TraceActor actor))
+            {
+                if (actor.PriorityHistory.Count < 5000)
+                {
+                    actor.PriorityHistory.Add(new TraceActorPriorityChange
+                    {
+                        Time = t,
+                        Priority = priority,
+                    });
+                }
+                actor.Priority = priority;
+            }
+            if (objects.TryGet(handle, out PsfObject actorObject))
+            {
+                if (actorObject.History.Count < 5000)
+                {
+                    actorObject.History.Add(new TraceObjectEvent
+                    {
+                        Time = t,
+                        Text = "priority -> " + priority,
+                    });
+                }
+            }
+        }
+
+        for (int i = 0; i < words; i++)
+        {
+            ParamSpec spec = ev.Params[i];
+            if (spec.Virtual) continue;
+            if (spec.Type != PsfParamDataType.Handle &&
+                spec.Type != PsfParamDataType.SpecialHandle &&
+                spec.Type != PsfParamDataType.KnownObjectId)
+            {
+                continue;
+            }
+            ulong handle = record.Params[i];
+            if (!objects.TryGet(handle, out PsfObject obj) || obj.IsActor)
+                continue;
+            string text;
+            try
+            {
+                text = formatter.Format(record);
+            }
+            catch
+            {
+                text = ev.Text;
+            }
+            if (obj.History.Count < 5000)
+            {
+                obj.History.Add(new TraceObjectEvent
+                {
+                    Time = t,
+                    Text = text,
+                });
+            }
+            break;
+        }
     }
 
     private static void SeedActorCache(PsfObjectTable objects,

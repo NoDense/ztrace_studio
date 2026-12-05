@@ -16,6 +16,8 @@ public sealed class PsfObject
     public string Group = "";
     public ulong[] EntryStates = Array.Empty<ulong>();
     public uint EntryOptions;
+    /// <summary>Object/priority events for Object History.</summary>
+    public List<ZTraceStudio.Model.TraceObjectEvent> History = new();
 
     public bool IsActor =>
         Kind == PsfObjectKind.Thread || Kind == PsfObjectKind.Isr;

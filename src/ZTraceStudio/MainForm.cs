@@ -29,6 +29,7 @@ public sealed class MainForm : Form
     private readonly TraceWarningsDocument _warningsDoc = new();
     private readonly UserEventLogDocument _userEventLog = new();
     private readonly ObjectListDocument _objectListDoc = new();
+    private readonly ObjectHistoryDocument _objectHistoryDoc = new();
     private readonly PerformedEventsDocument _performedEvents = new();
     private readonly EventLogPanel _eventLog = new();
     private readonly SelectionDetailsPanel _selection = new();
@@ -592,6 +593,8 @@ public sealed class MainForm : Form
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Object List", null, (_, _) => ShowPanel(_objectListDoc)));
         views.DropDownItems.Add(new ToolStripMenuItem(
+            "Object History", null, (_, _) => ShowPanel(_objectHistoryDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
             "Trace Overview", null, (_, _) => ShowTraceOverview()));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Finder", null, (_, _) => ShowFinder()));
@@ -960,8 +963,9 @@ public sealed class MainForm : Form
     private DockContent[] AllPanels() => new DockContent[]
     {
         _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _warningsDoc,
-        _userEventLog, _objectListDoc, _performedEvents, _eventLog,
-        _selection, _actorInfo, _filter, _dockedLegend,
+        _userEventLog, _objectListDoc, _objectHistoryDoc,
+        _performedEvents, _eventLog, _selection, _actorInfo, _filter,
+        _dockedLegend,
     };
 
     private void ShowPanel(DockContent panel)
@@ -978,7 +982,8 @@ public sealed class MainForm : Form
         DockState state = panel == _traceDoc || panel == _graphsDoc
             ? DockState.Document
             : panel == _eventLog ? DockState.DockBottom
-            : panel == _userEventLog || panel == _objectListDoc
+            : panel == _userEventLog || panel == _objectListDoc ||
+              panel == _objectHistoryDoc
                 ? DockState.Float
             : DockState.DockRight;
         panel.Show(_dock, state);
@@ -996,6 +1001,7 @@ public sealed class MainForm : Form
             case "TraceWarnings": return _warningsDoc;
             case "UserEventLog": return _userEventLog;
             case "ObjectList": return _objectListDoc;
+            case "ObjectHistory": return _objectHistoryDoc;
             case "PerformedEvents": return _performedEvents;
             case "EventLog": return _eventLog;
             case "SelectionDetails": return _selection;
@@ -1343,6 +1349,11 @@ public sealed class MainForm : Form
             _traceDoc.Viewer.GoToTime(warning.Time);
             _traceDoc.Viewer.SetTimeSelection(warning.Time, warning.Time);
         };
+        _objectHistoryDoc.TimeActivated += (_, time) =>
+        {
+            _traceDoc.Viewer.GoToTime(time);
+            _traceDoc.Viewer.SetTimeSelection(time, time);
+        };
         _userEventLog.EventActivated += (_, entry) =>
         {
             TraceEventLabel label = entry.SourceId == 0 || _trace == null
@@ -1380,6 +1391,11 @@ public sealed class MainForm : Form
             ShowFieldSetup(addField: true);
         _traceDoc.Viewer.FieldsSetupRequested += (_, _) =>
             ShowFieldSetup(addField: false);
+        _traceDoc.Viewer.ObjectHistoryRequested += (_, actor) =>
+        {
+            ShowPanel(_objectHistoryDoc);
+            _objectHistoryDoc.SelectObject(actor.Name);
+        };
         _traceDoc.Viewer.SelectionChanged += (_, e) =>
         {
             _selection.UpdateSelections(
@@ -1663,6 +1679,7 @@ public sealed class MainForm : Form
         _warningsDoc.SetTrace(_trace);
         _userEventLog.SetTrace(_trace);
         _objectListDoc.SetTrace(_trace);
+        _objectHistoryDoc.SetTrace(_trace);
         _performedEvents.SetTrace(_trace);
         _eventLog.SetTrace(_trace, live);
         if (_overviewForm != null && !_overviewForm.IsDisposed)
@@ -2584,6 +2601,7 @@ public sealed class MainForm : Form
         _stackDoc.Panel.Invalidate();
         _graphsDoc.RefreshTimeFormat();
         _warningsDoc.RefreshTimeFormat();
+        _objectHistoryDoc.RefreshTimeFormat();
         _userEventLog.RefreshTimeFormat();
         _performedEvents.RefreshTimeFormat();
         _overviewForm?.RefreshTimeFormat();
