@@ -60,7 +60,9 @@ small, probe-verified increments; update this file after every increment.
 - [x] Event Log Sources user-event channel hierarchy (`HiddenChannels`).
 - [ ] Filter: official Heap/EventGroup/MessageBuffer/StreamBuffer/Task
       groups, Filter for View/sync groups, per-view state.
-- [ ] Layouts installed with the app, official .layout ZIP.
+- [ ] Layouts installed with the app.
+- [x] Official `.layout` ZIP container (WindowLayout.layout + metadata;
+      XML is our DockPanelSuite format, official XML unverified).
 - [ ] Multiple trace documents / side-by-side comparison.
 - [x] Legend layout dialog (Select Legend Layout form, top View and
       canvas View menus; previews drawn internally).
@@ -88,3 +90,5 @@ small, probe-verified increments; update this file after every increment.
       `CommunicationFlowProbe` 43/43.
 - [x] Batch 4: Event Log advanced Sources "User event channels" root,
       `HiddenChannels` JSON roundtrip, EventLog + channel filter tests.
+- [x] Batch 5: Layout `.layout` ZIP export/import (official entry name),
+      `LayoutArchiveProbe` 5/5, `System.IO.Compression` reference.

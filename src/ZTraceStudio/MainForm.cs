@@ -642,6 +642,11 @@ public sealed class MainForm : Form
             "Save New Layout...", null, (_, _) => SaveNewLayout()));
         layout.DropDownItems.Add(new ToolStripMenuItem(
             "Manage Layout...", null, (_, _) => ShowManageLayouts()));
+        layout.DropDownItems.Add(new ToolStripSeparator());
+        layout.DropDownItems.Add(new ToolStripMenuItem(
+            "Export Layout...", null, (_, _) => ExportLayoutArchive()));
+        layout.DropDownItems.Add(new ToolStripMenuItem(
+            "Import Layout...", null, (_, _) => ImportLayoutArchive()));
 
         var views = new ToolStripMenuItem("Vie&ws");
         views.DropDownItems.Add(new ToolStripMenuItem(
@@ -2769,6 +2774,56 @@ public sealed class MainForm : Form
         RebuildLayoutsMenu();
         _manageLayoutsForm?.RefreshList();
         _status.Text = "Layout Saved";
+    }
+
+    private void ExportLayoutArchive()
+    {
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Export Layout",
+            Filter = "Tracealyzer layout (*.layout)|*.layout|" +
+                     "ZIP archive (*.zip)|*.zip",
+            DefaultExt = "layout",
+            AddExtension = true,
+            FileName = "layout.layout",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (!LayoutStore.SaveLayoutArchive(_dock, dialog.FileName))
+        {
+            MessageBox.Show(this, "Unable to export layout",
+                "Layout Error", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return;
+        }
+        _status.Text = "Layout exported: " +
+            Path.GetFileName(dialog.FileName);
+    }
+
+    private void ImportLayoutArchive()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Import Layout",
+            Filter = "Tracealyzer layout (*.layout;*.zip)|" +
+                     "*.layout;*.zip|All files (*.*)|*.*",
+            DefaultExt = "layout",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        string path = dialog.FileName;
+        if (!LoadDockLayout(d => LayoutStore.LoadLayoutArchive(path, d,
+                ResolveContent)))
+        {
+            MessageBox.Show(this, "Unable to import layout",
+                "Layout Error", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return;
+        }
+        if (_layoutSettings.RememberLayout)
+        {
+            LayoutStore.SaveAutosave(_dock);
+        }
+        _status.Text = "Layout imported: " + Path.GetFileName(path);
     }
 
     private void ShowMeasureTool()

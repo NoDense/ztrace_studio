@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Text;
 using System.Windows.Forms;
 using Newtonsoft.Json;
 using WeifenLuo.WinFormsUI.Docking;
@@ -210,6 +212,108 @@ public static class LayoutStore
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>Official layout ZIP entry name (Tracealyzer uses .layout).</summary>
+    public const string LayoutArchiveEntry = "WindowLayout.layout";
+
+    /// <summary>
+    /// Saves the current DockPanel as an official-shaped .layout ZIP. The
+    /// container matches Tracealyzer's entry name; the XML is our
+    /// DockPanelSuite layout, so only archives produced by this viewer are
+    /// guaranteed to round-trip.
+    /// </summary>
+    public static bool SaveLayoutArchive(DockPanel dock, string path)
+    {
+        if (dock == null || string.IsNullOrWhiteSpace(path)) return false;
+        string temp = null;
+        string zipTemp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            temp = Path.GetTempFileName();
+            dock.SaveAsXml(temp);
+            using (ZipArchive archive = ZipFile.Open(zipTemp,
+                       ZipArchiveMode.Create))
+            {
+                archive.CreateEntryFromFile(temp, LayoutArchiveEntry,
+                    CompressionLevel.Optimal);
+                ZipArchiveEntry info = archive.CreateEntry(
+                    "ZTraceStudio.layout.json");
+                using var writer = new StreamWriter(info.Open(),
+                    new UTF8Encoding(false));
+                writer.Write(JsonConvert.SerializeObject(new
+                {
+                    format = "ztrace-layout",
+                    version = 1,
+                    savedUtc = DateTime.UtcNow.ToString("o"),
+                }, Formatting.Indented));
+            }
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(zipTemp, path);
+            return true;
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(zipTemp)) File.Delete(zipTemp);
+            }
+            catch
+            {
+            }
+            return false;
+        }
+        finally
+        {
+            try
+            {
+                if (temp != null && File.Exists(temp)) File.Delete(temp);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    /// <summary>
+    /// Loads a .layout ZIP. Official archives expose their DockPanelSuite
+    /// XML as WindowLayout.layout; unknown entries are ignored. Entries
+    /// larger than 16 MB are rejected to avoid a decompression bomb.
+    /// </summary>
+    public static bool LoadLayoutArchive(string path, DockPanel dock,
+        DeserializeDockContent resolver)
+    {
+        if (dock == null || string.IsNullOrWhiteSpace(path) ||
+            !File.Exists(path))
+        {
+            return false;
+        }
+        string temp = null;
+        try
+        {
+            using ZipArchive archive = ZipFile.OpenRead(path);
+            ZipArchiveEntry entry = archive.GetEntry(LayoutArchiveEntry);
+            if (entry == null || entry.Length > 16 * 1024 * 1024)
+                return false;
+            temp = Path.GetTempFileName();
+            entry.ExtractToFile(temp, true);
+            dock.LoadFromXml(temp, resolver);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            try
+            {
+                if (temp != null && File.Exists(temp)) File.Delete(temp);
+            }
+            catch
+            {
+            }
         }
     }
 
