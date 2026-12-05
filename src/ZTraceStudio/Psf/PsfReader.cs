@@ -23,12 +23,25 @@ public sealed class PsfDocument
     public IReadOnlyList<PsfEntry> Entries { get; }
     public int EventDataOffset { get; }
     public PsfSnapshotInfo Snapshot { get; }
+    public byte[] Data => _data;
 
-    public IEnumerable<PsfRecord> ReadRecords()
+    public IEnumerable<PsfRecord> ReadRecords() =>
+        ReadRecordsFrom(EventDataOffset, out _);
+
+    /// <summary>
+    /// Parses complete records starting at <paramref name="position"/> and
+    /// returns the byte offset after the last complete record. The live
+    /// session uses this to append only newly arrived records when the
+    /// retained prefix is unchanged.
+    /// </summary>
+    public List<PsfRecord> ReadRecordsFrom(int position,
+        out int endPosition)
     {
+        var records = new List<PsfRecord>();
+        endPosition = position;
         var r = new PsfBinaryReader(_data)
         {
-            Position = EventDataOffset,
+            Position = position,
             Swap = Header.Swap,
         };
         int wordWidth = Header.WordWidth;
@@ -46,7 +59,7 @@ public sealed class PsfDocument
                 {
                     r.Position++;
                 }
-                if (r.Position + 8 > r.Length) yield break;
+                if (r.Position + 8 > r.Length) return records;
                 offset = r.Position;
                 eventId = r.U16();
             }
@@ -54,7 +67,7 @@ public sealed class PsfDocument
             int code = eventId & 0x0FFF;
             int paramCount = eventId >> 12;
             int recordEnd = r.Position + 2 + 4 + paramCount * wordWidth;
-            if (recordEnd > r.Length) yield break;
+            if (recordEnd > r.Length) return records;
 
             ushort count = r.U16();
             uint rawTimestamp = r.U32();
@@ -72,7 +85,7 @@ public sealed class PsfDocument
                 sequence = count & 0x0FFF;
             }
 
-            yield return new PsfRecord
+            records.Add(new PsfRecord
             {
                 Offset = offset,
                 Code = code,
@@ -82,8 +95,10 @@ public sealed class PsfDocument
                 Sequence = sequence,
                 RawTimestamp = rawTimestamp,
                 Params = parameters,
-            };
+            });
+            endPosition = r.Position;
         }
+        return records;
     }
 }
 
@@ -173,6 +188,14 @@ public static class PsfReader
             throw new InvalidDataException("Invalid PSF symbol size");
         if (stateCount < 0 || stateCount > 64)
             throw new InvalidDataException("Invalid PSF state count");
+        long minEntryBytes = (long)wordWidth * (1 + stateCount) + 4;
+        if (count > 0 && minEntryBytes * count > r.Remaining)
+        {
+            // The announced entry count must fit the remaining bytes;
+            // otherwise a malformed header can force a huge allocation.
+            throw new InvalidDataException(
+                "PSF entry table exceeds the file size");
+        }
 
         var entries = new List<PsfEntry>(count);
         for (int i = 0; i < count; i++)

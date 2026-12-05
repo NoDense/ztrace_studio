@@ -13,6 +13,7 @@ public enum EventKind
     UserEvent,
     Notice,
     Delay,
+    Error,
 }
 
 public sealed class TraceActor
@@ -30,6 +31,21 @@ public sealed class TraceActor
     public int? StackSize;
     /// <summary>Lowest unused-stack value from 0x0EA; for the Stack Usage view.</summary>
     public int? MinUnusedStack;
+    /// <summary>PriorityChange / priority_set history for Selection Details.</summary>
+    public List<TraceActorPriorityChange> PriorityHistory = new();
+}
+
+public sealed class TraceActorPriorityChange
+{
+    public double Time;
+    public int Priority;
+}
+
+/// <summary>One object event/state entry for Object History.</summary>
+public sealed class TraceObjectEvent
+{
+    public double Time;
+    public string Text = "";
 }
 
 public sealed class TraceStackSample
@@ -118,6 +134,31 @@ public sealed class TraceWarning
     public string Text = "";
 }
 
+/// <summary>
+/// One PSF record timestamp/index pair used by the Event Index time format.
+/// Index is the 0-based record ordinal in the trace stream.
+/// </summary>
+public sealed class TraceRecordStamp
+{
+    public double Time;
+    public int Index;
+}
+
+/// <summary>
+/// One kernel object from the PSF object table (Object List view).
+/// Type comes from the Zephyr event-table class when available.
+/// </summary>
+public sealed class TraceObject
+{
+    public string Type = "";
+    public string Name = "";
+    public ulong Handle;
+    public int? Priority;
+    public int? StackSize;
+    /// <summary>Chronological object/priority events for Object History.</summary>
+    public List<TraceObjectEvent> History = new();
+}
+
 public sealed class DemoTrace
 {
     public double Start;
@@ -135,6 +176,10 @@ public sealed class DemoTrace
     /// <summary>Seconds per timestamp tick (1 / header frequency).</summary>
     public double TickSeconds = 1e-6;
     public List<TraceActor> Actors = new();
+    /// <summary>PSF kernel objects for the Object List view.</summary>
+    public List<TraceObject> Objects = new();
+    /// <summary>Record time/index pairs for the Event Index time format.</summary>
+    public List<TraceRecordStamp> RecordStamps = new();
     public List<TraceEventLabel> Events = new();
     public List<TraceLogEntry> Log = new();
     public List<StateTrack> States = new();
@@ -154,6 +199,7 @@ public enum TraceSelectionSource
     Fragment,
     Actor,
     ContextSwitch,
+    Bookmark,
 }
 
 public sealed class TraceSelectionEventArgs : EventArgs
@@ -162,6 +208,8 @@ public sealed class TraceSelectionEventArgs : EventArgs
     public double Time;
     public TraceFragment Fragment;
     public TraceEventLabel Label;
+    /// <summary>Selected bookmark (Source = Bookmark).</summary>
+    public TraceBookmark Bookmark;
     public TraceSelectionSource Source = TraceSelectionSource.None;
     /// <summary>CPU Load Graph slice range when the selection is a slice.</summary>
     public double? SliceStart;
@@ -193,6 +241,8 @@ public static class TraceFormat
     private static double _traceEnd;
     private static double _tickSeconds = 1e-6;
     private static double _customOffset;
+    private static List<TraceRecordStamp> _stamps = new();
+    private static double[] _indexTimes = Array.Empty<double>();
 
     /// <summary>Human Readable / Native Ticks; Order/WallTime are reserved.</summary>
     public static TimeFormatMode Mode { get; set; } =
@@ -218,10 +268,53 @@ public static class TraceFormat
     public static void Configure(double traceStart, double traceEnd,
         double tickSeconds)
     {
+        Configure(traceStart, traceEnd, tickSeconds, null);
+    }
+
+    public static void Configure(double traceStart, double traceEnd,
+        double tickSeconds, IReadOnlyList<TraceRecordStamp> stamps)
+    {
         _traceStart = traceStart;
         _traceEnd = traceEnd;
         TickSeconds = tickSeconds;
+        SetIndexSource(stamps);
     }
+
+    /// <summary>
+    /// Sets the record time/index source used by TimeFormatMode.Order.
+    /// Stamps are sorted by time (ties by record index); the reverse array
+    /// maps a record index back to its timestamp for TryParseClock.
+    /// </summary>
+    public static void SetIndexSource(
+        IReadOnlyList<TraceRecordStamp> stamps)
+    {
+        _stamps = new List<TraceRecordStamp>();
+        _indexTimes = Array.Empty<double>();
+        if (stamps == null || stamps.Count == 0) return;
+        int maxIndex = -1;
+        foreach (TraceRecordStamp stamp in stamps)
+        {
+            if (stamp == null || stamp.Index < 0) continue;
+            if (stamp.Index > maxIndex) maxIndex = stamp.Index;
+        }
+        if (maxIndex < 0) return;
+        var times = new double[maxIndex + 1];
+        for (int i = 0; i < times.Length; i++) times[i] = double.NaN;
+        foreach (TraceRecordStamp stamp in stamps)
+        {
+            if (stamp == null || stamp.Index < 0) continue;
+            times[stamp.Index] = stamp.Time;
+            _stamps.Add(stamp);
+        }
+        _stamps.Sort((a, b) =>
+        {
+            int byTime = a.Time.CompareTo(b.Time);
+            return byTime != 0 ? byTime : a.Index.CompareTo(b.Index);
+        });
+        _indexTimes = times;
+    }
+
+    public static bool HasEventIndex => _stamps.Count > 0;
 
     public static double TraceStart => _traceStart;
 
@@ -250,6 +343,15 @@ public static class TraceFormat
 
     public static string Clock(double seconds)
     {
+        if (Mode == TimeFormatMode.Order)
+        {
+            int index = IndexAtTime(seconds);
+            if (index >= 0)
+            {
+                return index.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
         double value = seconds - OffsetSeconds;
         if (Mode == TimeFormatMode.Ticks)
         {
@@ -258,6 +360,34 @@ public static class TraceFormat
                 System.Globalization.CultureInfo.InvariantCulture);
         }
         return HumanClock(value);
+    }
+
+    /// <summary>
+    /// Record index whose timestamp is the last one at or before the given
+    /// time (Event Index mode); -1 when no record stamps are loaded.
+    /// </summary>
+    private static int IndexAtTime(double seconds)
+    {
+        if (_stamps.Count == 0) return -1;
+        if (seconds >= _stamps[_stamps.Count - 1].Time)
+        {
+            return _stamps[_stamps.Count - 1].Index;
+        }
+        // Upper bound of times <= seconds, then walk back to the first
+        // record with that exact timestamp (several records can share one
+        // timestamp; the trace-start boundary should show index 0).
+        int lo = 0;
+        int hi = _stamps.Count;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            if (_stamps[mid].Time <= seconds) lo = mid + 1;
+            else hi = mid;
+        }
+        int pos = Math.Max(0, lo - 1);
+        double time = _stamps[pos].Time;
+        while (pos > 0 && _stamps[pos - 1].Time == time) pos--;
+        return _stamps[pos].Index;
     }
 
     private static string HumanClock(double total)
@@ -282,6 +412,21 @@ public static class TraceFormat
             whole++;
         }
         return $"{minutes}:{whole:00}.{millis:000}.{micros:000}";
+    }
+
+    /// <summary>
+    /// Absolute trace-time clock (HumanReadable, no offset) used by the
+    /// official bookmark fmt-abs XML format.
+    /// </summary>
+    public static string AbsoluteClock(double seconds) =>
+        HumanClock(seconds);
+
+    public static bool TryParseAbsoluteClock(string text,
+        out double seconds)
+    {
+        seconds = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        return TryParseHumanClock(text.Trim(), out seconds);
     }
 
     public static string Span(double seconds)
@@ -342,23 +487,44 @@ public static class TraceFormat
         seconds = 0;
         if (string.IsNullOrWhiteSpace(text)) return false;
         text = text.Trim();
+        if (Mode == TimeFormatMode.Order)
+        {
+            text = text.Replace(",", "").Replace(" ", "");
+            if (!long.TryParse(text,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out long index))
+            {
+                return false;
+            }
+            if (index < 0 || index >= _indexTimes.Length ||
+                !IsFinite(_indexTimes[index]))
+            {
+                return false;
+            }
+            seconds = _indexTimes[index];
+            return true;
+        }
         if (Mode == TimeFormatMode.Ticks)
         {
             text = text.Replace(",", "").Replace(" ", "");
             if (!double.TryParse(text,
                 System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture,
-                out double ticks))
+                out double ticks) || !IsFinite(ticks))
             {
                 return false;
             }
             seconds = ticks * TickSeconds + OffsetSeconds;
-            return true;
+            return IsFinite(seconds);
         }
         if (!TryParseHumanClock(text, out double value)) return false;
         seconds = value + OffsetSeconds;
-        return true;
+        return IsFinite(seconds);
     }
+
+    private static bool IsFinite(double value) =>
+        !double.IsNaN(value) && !double.IsInfinity(value);
 
     private static bool TryParseHumanClock(string text, out double seconds)
     {
@@ -414,18 +580,18 @@ public static class TraceFormat
         {
             // Plain seconds already parsed; dots absent.
             seconds = sign * (minutes * 60 + whole);
-            return true;
+            return IsFinite(seconds);
         }
         if (parts.Length == 2)
         {
             // "4.042" is a decimal fraction of a second.
             seconds = sign * (minutes * 60 + whole + millis / Math.Pow(10,
                 parts[1].Trim().Length));
-            return true;
+            return IsFinite(seconds);
         }
         // "4.042.816" = seconds + milliseconds + microseconds.
         seconds = sign * (minutes * 60 + whole + millis / 1000.0 +
             micros / 1_000_000.0);
-        return true;
+        return IsFinite(seconds);
     }
 }

@@ -114,6 +114,28 @@ public sealed class PsfActorInfo
     public int? StackSize;
 }
 
+/// <summary>
+/// Parsed-record cache for live incremental parsing. When the retained byte
+/// prefix is unchanged (same header/entry table and records), a refresh only
+/// parses records after <see cref="ParsedLength"/>; a session restart or
+/// history trim changes the prefix and invalidates the cache.
+/// </summary>
+public sealed class PsfRecordCache
+{
+    public List<PsfRecord> Records = new();
+    public int ParsedLength;
+    public ulong PrefixHash;
+    public int EventDataOffset;
+
+    public void Clear()
+    {
+        Records = new List<PsfRecord>();
+        ParsedLength = 0;
+        PrefixHash = 0;
+        EventDataOffset = 0;
+    }
+}
+
 public sealed class PsfLoadOptions
 {
     public bool IncludeBusyWaitEvents;
@@ -136,6 +158,9 @@ public sealed class PsfLoadOptions
     public int MaxLogEntries = 500000;
     public bool KeepLatestLogEntries;
     public bool Strict;
+
+    // Optional live record cache; file loads leave this null.
+    public PsfRecordCache RecordCache;
 }
 
 public sealed class PsfLoadResult

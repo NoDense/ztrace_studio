@@ -30,8 +30,13 @@ public sealed class ZTraceLayoutSettings
     public TraceFieldDisplayMode DisplayMode { get; set; } =
         TraceFieldDisplayMode.Gantt;
     public bool ShowEventHotspots { get; set; } = true;
+    public bool ShowInstanceLines { get; set; }
     public bool ShowSmallFragmentMarkers { get; set; }
     public bool ShowDynamicLegend { get; set; } = true;
+    public bool ShowBookmarks { get; set; } = true;
+    public bool ShowEvents { get; set; } = true;
+    public bool ShowActorNames { get; set; } = true;
+    public bool ShowNavigationBar { get; set; } = true;
     public HideInactiveMode HideInactiveActors { get; set; } =
         HideInactiveMode.Never;
     public bool VerticalView { get; set; } = true;
@@ -45,6 +50,12 @@ public sealed class ZTraceLayoutSettings
     public bool EventLogShowEventTypeMarker { get; set; } = true;
     public bool EventLogShowActorMarker { get; set; } = true;
     public bool EventLogSyncOnClick { get; set; } = true;
+    public bool UserEventLogTimestamp { get; set; } = true;
+    public bool UserEventLogActor { get; set; }
+    public bool UserEventLogTab { get; set; }
+
+    /// <summary>Official Quick Finder "Check to keep open" pin state.</summary>
+    public bool FinderPinnedByDefault { get; set; }
 
     public bool Maximized { get; set; }
 
@@ -53,6 +64,15 @@ public sealed class ZTraceLayoutSettings
 
     /// <summary>Most recently opened traces, newest first.</summary>
     public List<string> RecentTraces { get; set; } = new();
+
+    /// <summary>User-entered Zoom Preset texts (defaults are fixed).</summary>
+    public List<string> ZoomPresets { get; set; } = new();
+
+    /// <summary>Custom actor colors by actor name (ARGB).</summary>
+    public Dictionary<string, int> ActorColors { get; set; } = new();
+
+    /// <summary>Trace View field groups (actor names), empty = one field.</summary>
+    public List<TraceFieldConfig> Fields { get; set; } = new();
 }
 
 /// <summary>
@@ -81,6 +101,9 @@ public static class LayoutStore
             var settings = JsonConvert.DeserializeObject<ZTraceLayoutSettings>(
                 File.ReadAllText(SettingsPath)) ?? new ZTraceLayoutSettings();
             settings.RecentTraces ??= new List<string>();
+            settings.ZoomPresets ??= new List<string>();
+            settings.ActorColors ??= new Dictionary<string, int>();
+            settings.Fields ??= new List<TraceFieldConfig>();
             return settings;
         }
         catch
@@ -141,11 +164,17 @@ public static class LayoutStore
         return name.Length == 0 ? "layout" : name;
     }
 
+    /// <summary>"autosave" is the automatic layout's file, not a user layout.</summary>
+    public static bool IsReservedName(string name) =>
+        string.Equals(Sanitize(name), "autosave",
+            StringComparison.OrdinalIgnoreCase);
+
     private static string PathFor(string name) =>
         Path.Combine(LayoutDir, Sanitize(name) + ".layout.xml");
 
     public static bool SaveLayout(string name, DockPanel dock)
     {
+        if (IsReservedName(name)) return false;
         try
         {
             Directory.CreateDirectory(LayoutDir);
@@ -161,6 +190,7 @@ public static class LayoutStore
     public static bool LoadLayout(string name, DockPanel dock,
         DeserializeDockContent resolver)
     {
+        if (IsReservedName(name)) return false;
         try
         {
             string path = PathFor(name);
@@ -205,6 +235,7 @@ public static class LayoutStore
 
     public static bool DeleteLayout(string name)
     {
+        if (IsReservedName(name)) return false;
         try
         {
             File.Delete(PathFor(name));
@@ -218,6 +249,8 @@ public static class LayoutStore
 
     public static bool RenameLayout(string oldName, string newName)
     {
+        if (IsReservedName(oldName) || IsReservedName(newName))
+            return false;
         try
         {
             File.Move(PathFor(oldName), PathFor(newName));

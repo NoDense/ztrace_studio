@@ -71,6 +71,7 @@ public sealed class TraceOverviewForm : Form
         _tree.ShowLines = true;
         _tree.ShowRootLines = true;
         _tree.ItemHeight = 20;
+        _tree.ShowNodeToolTips = true;
         _tree.AfterSelect += (_, e) => ShowNode(e.Node);
         split.Panel1.Controls.Add(_tree);
 
@@ -95,7 +96,8 @@ public sealed class TraceOverviewForm : Form
         _list.DoubleClick += (_, _) =>
         {
             if (_list.SelectedItems.Count == 0) return;
-            if (_list.SelectedItems[0].Tag is double time)
+            if (_list.SelectedItems[0].Tag is double time &&
+                !double.IsNaN(time))
             {
                 TimeActivated?.Invoke(this, time);
             }
@@ -126,6 +128,18 @@ public sealed class TraceOverviewForm : Form
                 ? _trace.Name
                 : _trace.SourcePath;
             _tree.Nodes.Add("File: " + file);
+            string description = SessionDescriptionStore.Load(
+                SessionDescriptionStore.KeyFor(_trace));
+            string preview = string.IsNullOrWhiteSpace(description)
+                ? "(none)"
+                : description.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (preview.Length > 80)
+                preview = preview.Substring(0, 80) + "...";
+            var descriptionNode = _tree.Nodes.Add(
+                "Session Description: " + preview);
+            descriptionNode.Tag = DetailKind.Description;
+            if (!string.IsNullOrWhiteSpace(description))
+                descriptionNode.ToolTipText = description;
             _tree.Nodes.Add("Platform: " +
                 (string.IsNullOrEmpty(_trace.PlatformVersion)
                     ? _trace.Name
@@ -221,6 +235,29 @@ public sealed class TraceOverviewForm : Form
                             warning.Time), warning.Text, warning.Time));
                     }
                     break;
+                case DetailKind.Description:
+                {
+                    title = "Session Description";
+                    string description = SessionDescriptionStore.Load(
+                        SessionDescriptionStore.KeyFor(_trace));
+                    if (string.IsNullOrWhiteSpace(description))
+                    {
+                        items.Add(new DetailRow("", "(none)",
+                            double.NaN));
+                    }
+                    else
+                    {
+                        foreach (string line in description
+                                     .Replace("\r\n", "\n")
+                                     .Replace('\r', '\n')
+                                     .Split('\n'))
+                        {
+                            items.Add(new DetailRow("", line,
+                                double.NaN));
+                        }
+                    }
+                    break;
+                }
                 case DetailKind.Bookmarks:
                     title = "Bookmarks: " + _bookmarks.Count;
                     foreach (TraceBookmark bookmark in _bookmarks)
@@ -330,6 +367,7 @@ public sealed class TraceOverviewForm : Form
         Timeline,
         Warnings,
         Bookmarks,
+        Description,
     }
 
     private sealed class DetailRow

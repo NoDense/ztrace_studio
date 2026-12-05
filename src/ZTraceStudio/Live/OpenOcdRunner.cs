@@ -8,33 +8,50 @@ using System.Threading;
 namespace ZTraceStudio.Live;
 
 /// <summary>
-/// Starts the OpenOCD RTT server used by the F411RE TraceRecorder demo.
-/// The control-block address and target config are fixed for that demo;
-/// a later Settings page will make this configurable.
+/// Starts the OpenOCD RTT server used by the TraceRecorder demo. Defaults
+/// match the F411RE setup; LiveConfigurationForm supplies an override.
 /// </summary>
 public static class OpenOcdRunner
 {
+    public static (bool Started, Process Process) EnsureRunning() =>
+        EnsureRunning((LiveSettings)null);
+
     public static (bool Started, Process Process) EnsureRunning(
-        string host = "127.0.0.1", int port = 9090)
+        string host, int port) =>
+        EnsureRunning(new LiveSettings { Host = host, Port = port });
+
+    public static (bool Started, Process Process) EnsureRunning(
+        LiveSettings settings)
     {
+        settings ??= new LiveSettings();
+        string host = settings.Host;
+        int port = settings.Port;
+        if (LiveSettings.IsAutoAddress(settings.RttAddress) &&
+            !settings.TryResolveAddress(out _, out string addressError))
+        {
+            throw new InvalidOperationException(addressError);
+        }
         if (IsPortOpen(host, port)) return (false, null);
 
-        string openocd = FindOpenOcd();
+        bool localHost = string.Equals(host, "127.0.0.1",
+                                StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(host, "localhost",
+                                StringComparison.OrdinalIgnoreCase) ||
+                         host == "::1";
+        if (!localHost)
+        {
+            throw new InvalidOperationException(
+                $"RTT server {host}:{port} is not reachable. " +
+                "A non-local host requires OpenOCD to be started manually.");
+        }
+
+        string openocd = FindOpenOcd(settings.OpenOcdPath);
         if (openocd == null)
             throw new FileNotFoundException(
                 "openocd.exe not found. Install the Zephyr SDK or add OpenOCD to PATH.");
 
         string config = Path.Combine(Path.GetTempPath(), "ztrace_rtt_demo.cfg");
-        File.WriteAllText(config,
-            "adapter speed 4000\n" +
-            "init\n" +
-            "rtt setup 0x20000110 0x1000 \"SEGGER RTT\"\n" +
-            "rtt start\n" +
-            // OpenOCD's 100 ms default drains only ~10 KB/s, while the
-            // recorder writes ~100 KB/s, so most events are lost in the
-            // 8 KB up buffer. 5 ms keeps this capture lossless.
-            "rtt polling_interval 5\n" +
-            $"rtt server start {port} 1\n");
+        File.WriteAllText(config, BuildConfig(settings));
 
         var stderr = new StringBuilder();
         var psi = new ProcessStartInfo
@@ -47,8 +64,7 @@ public static class OpenOcdRunner
             // stlink-dap (DAP-direct) is the reliable path on the Nucleo
             // ST-Link/V2-1; the legacy hla stlink driver can fail with
             // "read version failed" after a probe was killed mid-transfer.
-            Arguments = "-f interface/stlink-dap.cfg -f target/stm32f4x.cfg " +
-                        $"-f \"{config}\"",
+            Arguments = BuildArguments(settings, config),
         };
         var process = new Process { StartInfo = psi };
         process.ErrorDataReceived += (_, e) =>
@@ -72,6 +88,32 @@ public static class OpenOcdRunner
             "OpenOCD RTT server did not start.\n" + stderr);
     }
 
+    /// <summary>OpenOCD RTT config text (exposed for the probe/tests).</summary>
+    public static string BuildConfig(LiveSettings settings)
+    {
+        settings ??= new LiveSettings();
+        return
+            $"adapter speed {settings.AdapterKhz}\n" +
+            "init\n" +
+            $"rtt setup {settings.GetRttAddress()} " +
+            $"0x{settings.RttSize:X} \"SEGGER RTT\"\n" +
+            "rtt start\n" +
+            // OpenOCD's 100 ms default drains only ~10 KB/s, while the
+            // recorder writes ~100 KB/s, so most events are lost in the
+            // 8 KB up buffer. 5 ms keeps this capture lossless.
+            $"rtt polling_interval {settings.PollingIntervalMs}\n" +
+            $"rtt server start {settings.Port} {settings.Channel}\n";
+    }
+
+    public static string BuildArguments(LiveSettings settings,
+        string configPath)
+    {
+        settings ??= new LiveSettings();
+        return $"-f {settings.InterfaceConfig} " +
+               $"-f {settings.TargetConfig} " +
+               $"-f \"{configPath}\"";
+    }
+
     private static bool IsPortOpen(string host, int port)
     {
         try
@@ -87,8 +129,12 @@ public static class OpenOcdRunner
         }
     }
 
-    private static string FindOpenOcd()
+    private static string FindOpenOcd(string configuredPath = null)
     {
+        if (!string.IsNullOrWhiteSpace(configuredPath))
+        {
+            return File.Exists(configuredPath) ? configuredPath : null;
+        }
         string env = Environment.GetEnvironmentVariable("OPENOCD");
         if (!string.IsNullOrWhiteSpace(env) && File.Exists(env)) return env;
 

@@ -173,28 +173,14 @@ public sealed class PsfEventFormatter
 
         string format = ReadString(record, formatWord);
         string channel = _objects.Resolve(record.Params[0]);
-        string text = format;
+        var args = new List<ulong>(printfArgs);
         for (int i = 0; i < printfArgs && i + 1 < formatWord; i++)
         {
-            string value = unchecked((int)(uint)record.Params[i + 1])
-                .ToString(CultureInfo.InvariantCulture);
-            text = ReplaceNext(text, value);
+            args.Add(record.Params[i + 1]);
         }
+        string text = UserEventPrintf.Format(format, args,
+            handle => _objects.Resolve(handle), _wordWidth);
         return text.Length == 0 ? $"[{channel}]" : $"[{channel}] {text}";
-    }
-
-    private static string ReplaceNext(string format, string value)
-    {
-        int index = format.IndexOf('%');
-        if (index < 0 || index + 1 >= format.Length) return format;
-        char kind = format[index + 1];
-        if (kind == '%') return format.Remove(index, 2).Insert(index, "%");
-        if (kind == 'd' || kind == 'u' || kind == 'x' || kind == 'X' ||
-            kind == 's')
-        {
-            return format.Remove(index, 2).Insert(index, value);
-        }
-        return format;
     }
 
     private string ReadString(PsfRecord record, int startWord)

@@ -29,6 +29,14 @@ public sealed class MeasureToolForm : Form
     private readonly Button _okButton = new();
     private readonly Button _applyButton = new();
     private readonly Button _cancelButton = new();
+    private readonly System.Windows.Forms.Timer _startTimer = new()
+    {
+        Interval = 250,
+    };
+    private readonly System.Windows.Forms.Timer _endTimer = new()
+    {
+        Interval = 250,
+    };
 
     private double _start;
     private double _end;
@@ -117,14 +125,30 @@ public sealed class MeasureToolForm : Form
         AcceptButton = _okButton;
         CancelButton = _cancelButton;
 
+        _startTimer.Tick += (_, _) => ApplyStartText();
+        _endTimer.Tick += (_, _) => ApplyEndText();
         _view.SelectionChanged += View_Changed;
         _view.TimeSelectionChanged += View_Changed;
         FormClosed += (_, _) =>
         {
             _view.SelectionChanged -= View_Changed;
             _view.TimeSelectionChanged -= View_Changed;
+            _startTimer.Stop();
+            _endTimer.Stop();
         };
         RefreshFromView();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _startTimer.Stop();
+            _startTimer.Dispose();
+            _endTimer.Stop();
+            _endTimer.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     private void View_Changed(object sender, EventArgs e) => RefreshFromView();
@@ -135,6 +159,8 @@ public sealed class MeasureToolForm : Form
     private void RefreshFromView()
     {
         if (_updating) return;
+        _startTimer.Stop();
+        _endTimer.Stop();
         _updating = true;
         try
         {
@@ -205,6 +231,8 @@ public sealed class MeasureToolForm : Form
 
     private void SyncBoxes()
     {
+        _startTimer.Stop();
+        _endTimer.Stop();
         _updating = true;
         try
         {
@@ -224,6 +252,21 @@ public sealed class MeasureToolForm : Form
     private void StartBox_TextChanged(object sender, EventArgs e)
     {
         if (_updating) return;
+        // Official Measure Tool debounces both clock boxes by 250 ms.
+        _startTimer.Stop();
+        _startTimer.Start();
+    }
+
+    private void EndBox_TextChanged(object sender, EventArgs e)
+    {
+        if (_updating) return;
+        _endTimer.Stop();
+        _endTimer.Start();
+    }
+
+    private void ApplyStartText()
+    {
+        _startTimer.Stop();
         if (!TraceFormat.TryParseClock(_startBox.Text, out double value))
         {
             _startBox.BackColor = Color.Salmon;
@@ -235,9 +278,9 @@ public sealed class MeasureToolForm : Form
         _lengthBox.Text = TraceFormat.MeasureDuration(_end - _start);
     }
 
-    private void EndBox_TextChanged(object sender, EventArgs e)
+    private void ApplyEndText()
     {
-        if (_updating) return;
+        _endTimer.Stop();
         if (!TraceFormat.TryParseClock(_endBox.Text, out double value))
         {
             _endBox.BackColor = Color.Salmon;
@@ -247,6 +290,24 @@ public sealed class MeasureToolForm : Form
         _end = value;
         if (_end < _start) _end = _start;
         _lengthBox.Text = TraceFormat.MeasureDuration(_end - _start);
+    }
+
+    /// <summary>
+    /// Applies pending debounced edits before OK/Apply so a click right after
+    /// typing uses the numbers on screen.
+    /// </summary>
+    private void FlushPendingText()
+    {
+        if (_startTimer.Enabled)
+        {
+            _startTimer.Stop();
+            ApplyStartText();
+        }
+        if (_endTimer.Enabled)
+        {
+            _endTimer.Stop();
+            ApplyEndText();
+        }
     }
 
     private void UseEndpoint(bool start)
@@ -283,6 +344,12 @@ public sealed class MeasureToolForm : Form
 
     private void Apply()
     {
+        FlushPendingText();
+        if (_startBox.BackColor == Color.Salmon ||
+            _endBox.BackColor == Color.Salmon)
+        {
+            return;
+        }
         if (_end < _start) (_start, _end) = (_end, _start);
         _view.SetTimeSelection(_start, _end);
         _view.EnsureTimeRangeVisible(_start, _end);

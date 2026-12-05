@@ -18,6 +18,7 @@ public static class IconFactory
         Fit,
         Save,
         Find,
+        Pin,
     }
 
     public static Image Create(Kind kind)
@@ -97,6 +98,23 @@ public static class IconFactory
                 using var pen = new Pen(Color.FromArgb(0x44, 0x44, 0x44), 1.5f);
                 g.DrawEllipse(pen, 3, 3, 8, 8);
                 g.DrawLine(pen, 10, 10, 14, 14);
+                break;
+            }
+            case Kind.Pin:
+            {
+                // Official Quick Finder uses a paper push-pin image; this is
+                // the same symbol drawn with the theme's vector icons.
+                using var brush = new SolidBrush(
+                    Color.FromArgb(0x33, 0x33, 0x33));
+                using var pen = new Pen(
+                    Color.FromArgb(0x33, 0x33, 0x33), 1.3f);
+                g.FillEllipse(brush, 6, 1, 6, 5);
+                g.FillPolygon(brush, new[]
+                {
+                    new Point(6, 5), new Point(12, 5),
+                    new Point(10, 10), new Point(8, 10),
+                });
+                g.DrawLine(pen, 8.5f, 10, 6, 15);
                 break;
             }
         }

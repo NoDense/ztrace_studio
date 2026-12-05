@@ -26,13 +26,27 @@ public sealed class MainForm : Form
     private readonly CpuLoadDocument _cpuDoc = new();
     private readonly StackUsageDocument _stackDoc = new();
     private readonly ActorInstanceGraphDocument _graphsDoc = new();
+    private readonly BlockingTimeGraphDocument _blockingDoc = new();
+    private readonly ServiceCallIntensityDocument _serviceCallDoc = new();
+    private readonly ServiceCallIntensityDocument _serviceBlockDoc = new(
+        "Service Call Block Time", "ServiceCallBlockTime",
+        ServiceCallMetric.BlockTime);
+    private readonly ObjectUtilizationDocument _objectUtilizationDoc = new();
     private readonly TraceWarningsDocument _warningsDoc = new();
+    private readonly UserEventLogDocument _userEventLog = new();
+    private readonly ObjectListDocument _objectListDoc = new();
+    private readonly ObjectHistoryDocument _objectHistoryDoc = new();
+    private readonly PerformedEventsDocument _performedEvents = new();
     private readonly EventLogPanel _eventLog = new();
     private readonly SelectionDetailsPanel _selection = new();
     private readonly ActorInformationPanel _actorInfo = new();
     private readonly FilterPanel _filter = new();
+    private readonly DockedLegendPanel _dockedLegend = new();
     private FinderForm _finder;
+    private QuickFinderForm _quickFinder;
     private TraceOverviewForm _overviewForm;
+    private StatisticsReportForm _statisticsReport;
+    private HelpViewerForm _helpViewer;
     private readonly List<TraceBookmark> _bookmarks = new();
     private string _bookmarkKey;
     private BookmarkOrganizerForm _bookmarkOrganizer;
@@ -52,8 +66,13 @@ public sealed class MainForm : Form
     private byte[] _rawTraceBytes;
     private bool _traceIsLive;
     private bool _liveViewInitialized;
+    private bool _connecting;
+    private bool _cancelConnect;
+    private ToolStripMenuItem _connectMenuItem;
     private LiveTraceUpdate _pendingLiveUpdate;
     private bool _liveUpdateQueued;
+    private LiveSettings _liveSettings = LiveSettingsStore.Load();
+    private LiveSettings _activeLiveSettings;
     private readonly System.Windows.Forms.Timer _openOcdWatchdog = new()
     {
         Interval = 5000,
@@ -81,6 +100,9 @@ public sealed class MainForm : Form
     private ToolStripMenuItem _layoutsMenu;
     private ToolStripMenuItem _recentMenu;
     private ManageLayoutsForm _manageLayoutsForm;
+    private readonly List<ViewPreset> _viewPresets = ViewPresetStore.Load();
+    private ToolStripMenuItem _viewPresetsMenu;
+    private ViewPresetManagerForm _viewPresetManager;
     private readonly HashSet<Control> _dropTargets = new();
     private DemoTrace _trace;
     private bool _syncing;
@@ -128,9 +150,30 @@ public sealed class MainForm : Form
             SyncWindowCombo();
             ApplyRememberedLayout();
         };
-        _openOcdWatchdog.Tick += async (_, _) => await CheckOpenOcdAsync();
+        _openOcdWatchdog.Tick += async (_, _) =>
+        {
+            try
+            {
+                await CheckOpenOcdAsync();
+            }
+            catch
+            {
+                // The form can be disposed while the restart task is in
+                // flight; async void must not let that reach the UI thread.
+            }
+        };
         FormClosing += (_, _) => SaveLayoutState();
         FormClosed += (_, _) => DisconnectLive();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _openOcdWatchdog.Stop();
+            _openOcdWatchdog.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     private MenuStrip BuildMenu()
@@ -141,12 +184,17 @@ public sealed class MainForm : Form
             Padding = new Padding(4, 2, 0, 2),
         };
 
-        var file = new ToolStripMenuItem("File");
+        var file = new ToolStripMenuItem("&File");
+        file.DropDownItems.Add(new ToolStripMenuItem("New &Window", null,
+            (_, _) => NewWindow(), Keys.Control | Keys.N));
         file.DropDownItems.Add(new ToolStripMenuItem("Open Trace...", null,
             (_, _) => OpenTraceDialog(), Keys.Control | Keys.O));
         _recentMenu = new ToolStripMenuItem("Recent Traces");
         _recentMenu.DropDownOpening += (_, _) => RebuildRecentMenu();
         file.DropDownItems.Add(_recentMenu);
+        file.DropDownItems.Add(new ToolStripMenuItem(
+            "Session &Description...", null,
+            (_, _) => ShowSessionDescription()));
         file.DropDownItems.Add(new ToolStripSeparator());
         file.DropDownItems.Add(new ToolStripMenuItem("Save Trace As...", null,
             (_, _) => SaveTraceAs()));
@@ -159,7 +207,7 @@ public sealed class MainForm : Form
         file.DropDownItems.Add(new ToolStripMenuItem("Exit", null,
             (_, _) => Close()));
 
-        var view = new ToolStripMenuItem("View");
+        var view = new ToolStripMenuItem("&View");
         _verticalItem = new ToolStripMenuItem("Vertical View", null,
             (_, _) => SetOrientation(true));
         _horizontalItem = new ToolStripMenuItem("Horizontal View", null,
@@ -205,10 +253,15 @@ public sealed class MainForm : Form
         displayMode.DropDownItems.Add(_compactDisplayItem);
         displayMode.DropDownItems.Add(_mergedDisplayItem);
         view.DropDownItems.Add(displayMode);
+        view.DropDownItems.Add(new ToolStripSeparator());
+        view.DropDownItems.Add(new ToolStripMenuItem(
+            "Add Field...", null, (_, _) => ShowFieldSetup(true)));
+        view.DropDownItems.Add(new ToolStripMenuItem(
+            "Setup Fields...", null, (_, _) => ShowFieldSetup(false)));
 
-        // Official View > Time Format / Time Offset. Event Index and Wall
-        // Clock need an event-order index or a wall-clock anchor that the
-        // PSF model does not expose yet; they stay disabled.
+        // Official View > Time Format / Time Offset. Event Index maps a
+        // timestamp to the last PSF record index at or before it; Wall Clock
+        // needs a wall-clock anchor the PSF header does not expose.
         var timeFormat = new ToolStripMenuItem("Time Format");
         _timeFormatItems = new ToolStripMenuItem[4];
         string[] formatNames =
@@ -220,8 +273,7 @@ public sealed class MainForm : Form
             var mode = (TimeFormatMode)i;
             var item = new ToolStripMenuItem(formatNames[i], null,
                 (_, _) => SetTimeFormat(mode));
-            if (mode == TimeFormatMode.Order ||
-                mode == TimeFormatMode.WallTime)
+            if (mode == TimeFormatMode.WallTime)
             {
                 item.Enabled = false;
                 item.ToolTipText = "Not available for this trace data";
@@ -272,6 +324,17 @@ public sealed class MainForm : Form
             SyncDisplayMenus();
         };
         view.DropDownItems.Add(_smallMarkersItem);
+        var instanceLines = new ToolStripMenuItem("Instance Lines")
+        {
+            Checked = _traceDoc.Viewer.ShowInstanceLines,
+            CheckOnClick = true,
+        };
+        instanceLines.Click += (_, _) =>
+        {
+            _traceDoc.Viewer.ShowInstanceLines = instanceLines.Checked;
+            SaveUserSettings();
+        };
+        view.DropDownItems.Add(instanceLines);
         view.DropDownItems.Add(new ToolStripSeparator());
         // Official View > Measure opens the modeless "Set Selected Interval".
         view.DropDownItems.Add(new ToolStripMenuItem("Measure", null,
@@ -291,6 +354,14 @@ public sealed class MainForm : Form
         _dynamicLegendItem.Click += (_, _) =>
             SetDynamicLegend(_dynamicLegendItem.Checked);
         view.DropDownItems.Add(_dynamicLegendItem);
+        var navigationBar = new ToolStripMenuItem("Navigation Bar")
+        {
+            Checked = _traceDoc.NavigationBar.Visible,
+            CheckOnClick = true,
+        };
+        navigationBar.Click += (_, _) =>
+            SetNavigationBarVisible(navigationBar.Checked);
+        view.DropDownItems.Add(navigationBar);
         // Official View menu group "Empty Columns" (jb), order
         // Always / Never / Auto. Default Never (jf.r).
         var emptyColumns = new ToolStripMenuItem("Empty Columns");
@@ -383,6 +454,11 @@ public sealed class MainForm : Form
         eventLogView.DropDownItems.Add(showActorMarker);
         view.DropDownItems.Add(new ToolStripSeparator());
         view.DropDownItems.Add(eventLogView);
+        view.DropDownItems.Add(new ToolStripSeparator());
+        _viewPresetsMenu = new ToolStripMenuItem("View Presets");
+        _viewPresetsMenu.DropDownOpening += (_, _) =>
+            RebuildViewPresetsMenu();
+        view.DropDownItems.Add(_viewPresetsMenu);
 
         // Official View > Tool Windows (first group).
         var toolWindows = new ToolStripMenuItem("Tool Windows");
@@ -407,11 +483,22 @@ public sealed class MainForm : Form
         };
         view.DropDownItems.Insert(0, toolWindows);
 
-        // Official Finder commands: Ctrl+F opens the Finder, F3 / Shift+F3
-        // cycle results and Ctrl+G goes to a timestamp.
-        var find = new ToolStripMenuItem("Find");
+        // Official Finder commands: Ctrl+F opens the Quick Finder over the
+        // trace view, F3 / Shift+F3 cycle results and Ctrl+G goes to a
+        // timestamp. Views > Finder / Show Finder keep the full Finder.
+        // Official Events menu location for the Event Log filter/export;
+        // File > Export Event Log is kept as a compatibility duplicate.
+        var events = new ToolStripMenuItem("&Events");
+        events.DropDownItems.Add(new ToolStripMenuItem(
+            "&Advanced Filter...", null,
+            (_, _) => _eventLog.OpenAdvancedFilter()));
+        events.DropDownItems.Add(new ToolStripMenuItem(
+            "&Export Event Log...", null,
+            (_, _) => ExportEventLog()));
+
+        var find = new ToolStripMenuItem("F&ind");
         find.DropDownItems.Add(new ToolStripMenuItem("Find...", null,
-            (_, _) => ShowFinder(), Keys.Control | Keys.F));
+            (_, _) => ShowQuickFinder(), Keys.Control | Keys.F));
         find.DropDownItems.Add(new ToolStripMenuItem("Find Next", null,
             (_, _) => FindNext(), Keys.F3));
         find.DropDownItems.Add(new ToolStripMenuItem("Find Previous", null,
@@ -421,15 +508,20 @@ public sealed class MainForm : Form
             "Go to Timestamp...", null, (_, _) => ShowGotoTimestamp(),
             Keys.Control | Keys.G));
 
-        var bookmarks = new ToolStripMenuItem("Bookmarks");
+        var bookmarks = new ToolStripMenuItem("&Bookmarks");
         bookmarks.DropDownItems.Add(new ToolStripMenuItem(
             "Add Bookmark", null, (_, _) => AddBookmark(),
             Keys.Control | Keys.B));
         bookmarks.DropDownItems.Add(new ToolStripMenuItem(
             "Bookmark Organizer...", null,
             (_, _) => ShowBookmarkOrganizer()));
+        bookmarks.DropDownItems.Add(new ToolStripSeparator());
+        bookmarks.DropDownItems.Add(new ToolStripMenuItem(
+            "Export Bookmarks...", null, (_, _) => ExportBookmarks()));
+        bookmarks.DropDownItems.Add(new ToolStripMenuItem(
+            "Import Bookmarks...", null, (_, _) => ImportBookmarks()));
 
-        var layout = new ToolStripMenuItem("Layout");
+        var layout = new ToolStripMenuItem("&Layout");
         layout.DropDownItems.Add(new ToolStripMenuItem(
             "Reset to Default Layout", null, (_, _) =>
                 ResetToDefaultLayout()));
@@ -498,7 +590,7 @@ public sealed class MainForm : Form
         layout.DropDownItems.Add(new ToolStripMenuItem(
             "Manage Layout...", null, (_, _) => ShowManageLayouts()));
 
-        var views = new ToolStripMenuItem("Views");
+        var views = new ToolStripMenuItem("Vie&ws");
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Trace View, Vertical", null, (_, _) =>
             {
@@ -520,11 +612,30 @@ public sealed class MainForm : Form
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Actor Instance Graphs", null,
             (_, _) => ShowPanel(_graphsDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Blocking Time Graph", null,
+            (_, _) => ShowPanel(_blockingDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Service Call Intensity", null,
+            (_, _) => ShowPanel(_serviceCallDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Service Call Block Time", null,
+            (_, _) => ShowPanel(_serviceBlockDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Object Utilization", null,
+            (_, _) => ShowPanel(_objectUtilizationDoc)));
         views.DropDownItems.Add(new ToolStripSeparator());
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Event Log", null, (_, _) => ShowPanel(_eventLog)));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Trace Warnings", null, (_, _) => ShowPanel(_warningsDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "User Events (custom)", null,
+            (_, _) => ShowPanel(_userEventLog)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Object List", null, (_, _) => ShowPanel(_objectListDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Object History", null, (_, _) => ShowPanel(_objectHistoryDoc)));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Trace Overview", null, (_, _) => ShowTraceOverview()));
         views.DropDownItems.Add(new ToolStripMenuItem(
@@ -536,8 +647,13 @@ public sealed class MainForm : Form
             "Filter", null, (_, _) => ShowPanel(_filter)));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Actor Overview", null, (_, _) => ShowPanel(_actorInfo)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Performed Events", null,
+            (_, _) => ShowPanel(_performedEvents)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Docked Legend", null, (_, _) => ShowPanel(_dockedLegend)));
 
-        var trace = new ToolStripMenuItem("Trace");
+        var trace = new ToolStripMenuItem("&Trace");
         trace.DropDownItems.Add(new ToolStripMenuItem("Zoom In", null,
             (_, _) => ZoomIn(), Keys.Control | Keys.Oemplus));
         trace.DropDownItems.Add(new ToolStripMenuItem("Zoom Out", null,
@@ -545,14 +661,18 @@ public sealed class MainForm : Form
         trace.DropDownItems.Add(new ToolStripMenuItem("Fit Trace", null,
             (_, _) => FitTrace()));
         trace.DropDownItems.Add(new ToolStripSeparator());
-        trace.DropDownItems.Add(new ToolStripMenuItem("Connect Live RTT...", null,
-            (_, _) => ConnectLiveAsync()));
+        _connectMenuItem = new ToolStripMenuItem("Connect Live RTT...",
+            null, (_, _) => ConnectLiveAsync());
+        trace.DropDownItems.Add(_connectMenuItem);
         trace.DropDownItems.Add(new ToolStripMenuItem("Disconnect Live", null,
             (_, _) => DisconnectLive()));
+        trace.DropDownItems.Add(new ToolStripMenuItem(
+            "Live Configuration...", null,
+            (_, _) => ShowLiveConfiguration()));
         trace.DropDownItems.Add(new ToolStripMenuItem("Start/Stop Recording", null,
             (_, _) => ToggleRecording()));
 
-        var help = new ToolStripMenuItem("Help");
+        var help = new ToolStripMenuItem("&Help");
         help.DropDownItems.Add(new ToolStripMenuItem("About ZTrace Studio", null,
             (_, _) => MessageBox.Show(this,
                 "ZTrace Studio " + Application.ProductVersion +
@@ -562,16 +682,31 @@ public sealed class MainForm : Form
 
         menu.Items.Add(file);
         menu.Items.Add(view);
+        menu.Items.Add(events);
         menu.Items.Add(find);
         menu.Items.Add(bookmarks);
         menu.Items.Add(layout);
         menu.Items.Add(views);
         menu.Items.Add(trace);
-        var tools = new ToolStripMenuItem("Tools");
+        var tools = new ToolStripMenuItem("T&ools");
+        tools.DropDownItems.Add(new ToolStripMenuItem(
+            "Statistics Report...", null,
+            (_, _) => ShowStatisticsReport()));
+        tools.DropDownItems.Add(new ToolStripSeparator());
         tools.DropDownItems.Add(new ToolStripMenuItem(
             "Export Actor Data...", null,
             (_, _) => ExportActorData()));
         menu.Items.Add(tools);
+        var windowMenu = new ToolStripMenuItem("Wi&ndow");
+        windowMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "New Window", null, (_, _) => NewWindow()));
+        windowMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Close Window", null, (_, _) => Close(),
+            Keys.Control | Keys.Shift | Keys.W));
+        windowMenu.DropDownItems.Add(new ToolStripSeparator());
+        windowMenu.DropDownOpening += (_, _) =>
+            RebuildWindowList(windowMenu);
+        menu.Items.Add(windowMenu);
         menu.Items.Add(help);
         return menu;
     }
@@ -646,12 +781,16 @@ public sealed class MainForm : Form
         {
             "100", "1.000", "10.000", "100.000", "1.000.000",
         });
+        foreach (string preset in _layoutSettings.ZoomPresets)
+        {
+            AddZoomPresetItem(preset);
+        }
         _windowCombo.SelectedIndex = 0;
         _windowCombo.SelectedIndexChanged += (_, _) => ApplyWindowPreset();
         _windowCombo.ComboBox.KeyDown += (_, e) =>
         {
             if (e.KeyCode != Keys.Enter) return;
-            ApplyWindowPreset();
+            ApplyWindowPreset(remember: true);
             e.SuppressKeyPress = true;
         };
 
@@ -725,7 +864,7 @@ public sealed class MainForm : Form
         {
             ToolTipText = "Find (Ctrl+F)",
         };
-        find.Click += (_, _) => ShowFinder();
+        find.Click += (_, _) => ShowQuickFinder();
         tools.Items.Add(find);
         return tools;
     }
@@ -866,8 +1005,11 @@ public sealed class MainForm : Form
 
     private DockContent[] AllPanels() => new DockContent[]
     {
-        _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _warningsDoc, _eventLog,
-        _selection, _actorInfo, _filter,
+        _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _blockingDoc,
+        _serviceCallDoc, _serviceBlockDoc, _objectUtilizationDoc,
+        _warningsDoc, _userEventLog, _objectListDoc, _objectHistoryDoc,
+        _performedEvents, _eventLog, _selection, _actorInfo, _filter,
+        _dockedLegend,
     };
 
     private void ShowPanel(DockContent panel)
@@ -884,6 +1026,9 @@ public sealed class MainForm : Form
         DockState state = panel == _traceDoc || panel == _graphsDoc
             ? DockState.Document
             : panel == _eventLog ? DockState.DockBottom
+            : panel == _userEventLog || panel == _objectListDoc ||
+              panel == _objectHistoryDoc
+                ? DockState.Float
             : DockState.DockRight;
         panel.Show(_dock, state);
         EnableTraceFileDrop(_dock);
@@ -897,11 +1042,20 @@ public sealed class MainForm : Form
             case "CPU": return _cpuDoc;
             case "StackUsage": return _stackDoc;
             case "ActorGraphs": return _graphsDoc;
+            case "BlockingTimeGraph": return _blockingDoc;
+            case "ServiceCallIntensity": return _serviceCallDoc;
+            case "ServiceCallBlockTime": return _serviceBlockDoc;
+            case "ObjectUtilization": return _objectUtilizationDoc;
             case "TraceWarnings": return _warningsDoc;
+            case "UserEventLog": return _userEventLog;
+            case "ObjectList": return _objectListDoc;
+            case "ObjectHistory": return _objectHistoryDoc;
+            case "PerformedEvents": return _performedEvents;
             case "EventLog": return _eventLog;
             case "SelectionDetails": return _selection;
             case "FilterTool": return _filter;
             case "ActorInformation": return _actorInfo;
+            case "DockedLegend": return _dockedLegend;
             default: return null;
         }
     }
@@ -985,8 +1139,13 @@ public sealed class MainForm : Form
                 ? TraceFieldDisplayMode.Gantt
                 : settings.DisplayMode;
         viewer.ShowEventHotspots = settings.ShowEventHotspots;
+        viewer.ShowInstanceLines = settings.ShowInstanceLines;
         viewer.ShowSmallFragmentMarkers = settings.ShowSmallFragmentMarkers;
         viewer.ShowDynamicLegend = settings.ShowDynamicLegend;
+        viewer.ShowBookmarks = settings.ShowBookmarks;
+        viewer.ShowEvents = settings.ShowEvents;
+        viewer.ShowActorNames = settings.ShowActorNames;
+        _traceDoc.NavigationBar.Visible = settings.ShowNavigationBar;
         viewer.HideInactiveActors = settings.HideInactiveActors;
         _eventLog.ShowTimestamps = settings.EventLogShowTimestamps;
         _eventLog.ShowActor = settings.EventLogShowActor;
@@ -996,6 +1155,9 @@ public sealed class MainForm : Form
             settings.EventLogShowEventTypeMarker;
         _eventLog.ShowActorMarker = settings.EventLogShowActorMarker;
         _eventLog.SyncOnClick = settings.EventLogSyncOnClick;
+        _userEventLog.ShowTimestamp = settings.UserEventLogTimestamp;
+        _userEventLog.ShowActor = settings.UserEventLogActor;
+        _userEventLog.UseTabs = settings.UserEventLogTab;
     }
 
     private void PersistPreferences()
@@ -1004,9 +1166,15 @@ public sealed class MainForm : Form
         _layoutSettings.DisplaySize = viewer.DisplaySize;
         _layoutSettings.DisplayMode = viewer.FieldDisplayMode;
         _layoutSettings.ShowEventHotspots = viewer.ShowEventHotspots;
+        _layoutSettings.ShowInstanceLines = viewer.ShowInstanceLines;
         _layoutSettings.ShowSmallFragmentMarkers =
             viewer.ShowSmallFragmentMarkers;
         _layoutSettings.ShowDynamicLegend = viewer.ShowDynamicLegend;
+        _layoutSettings.ShowBookmarks = viewer.ShowBookmarks;
+        _layoutSettings.ShowEvents = viewer.ShowEvents;
+        _layoutSettings.ShowActorNames = viewer.ShowActorNames;
+        _layoutSettings.ShowNavigationBar =
+            _traceDoc.NavigationBar.Visible;
         _layoutSettings.HideInactiveActors = viewer.HideInactiveActors;
         _layoutSettings.VerticalView = viewer.Vertical;
         _layoutSettings.ViewMode = viewer.Mode;
@@ -1019,6 +1187,9 @@ public sealed class MainForm : Form
         _layoutSettings.EventLogShowActorMarker =
             _eventLog.ShowActorMarker;
         _layoutSettings.EventLogSyncOnClick = _eventLog.SyncOnClick;
+        _layoutSettings.UserEventLogTimestamp = _userEventLog.ShowTimestamp;
+        _layoutSettings.UserEventLogActor = _userEventLog.ShowActor;
+        _layoutSettings.UserEventLogTab = _userEventLog.UseTabs;
     }
 
     private void SaveUserSettings()
@@ -1069,6 +1240,10 @@ public sealed class MainForm : Form
             root.AllowDrop = true;
             root.DragEnter += MainForm_DragEnter;
             root.DragDrop += MainForm_DragDrop;
+            // Layout reloads dispose the old DockPanel and rebuild the view
+            // tree; drop the disposed control so this set cannot grow for
+            // the lifetime of the process.
+            root.Disposed += (_, _) => _dropTargets.Remove(root);
         }
         foreach (Control child in root.Controls)
         {
@@ -1201,6 +1376,29 @@ public sealed class MainForm : Form
         _cpuDoc.Panel.SetViewer(_traceDoc.Viewer);
         _stackDoc.Panel.SetViewer(_traceDoc.Viewer);
         _graphsDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _blockingDoc.SetViewer(_traceDoc.Viewer);
+        _serviceCallDoc.SetViewer(_traceDoc.Viewer);
+        _serviceBlockDoc.SetViewer(_traceDoc.Viewer);
+        _dockedLegend.SetViewer(_traceDoc.Viewer);
+        _dockedLegend.ActorColorChanged += (_, actor) =>
+        {
+            _layoutSettings.ActorColors[actor.Name] = actor.Color.ToArgb();
+            SaveUserSettings();
+            _traceDoc.Viewer.Invalidate();
+            _cpuDoc.Panel.Invalidate();
+            _stackDoc.Panel.Invalidate();
+            _eventLog.RefreshView();
+            _actorInfo.SetTrace(_trace);
+        };
+        _dockedLegend.ActorOrderChanged += (_, _) =>
+        {
+            _traceDoc.Viewer.Invalidate();
+            _cpuDoc.Panel.Invalidate();
+            _stackDoc.Panel.Invalidate();
+            _actorInfo.SetTrace(_trace);
+        };
+        _blockingDoc.Panel.InstanceRequested += (_, instance) =>
+            _traceDoc.Viewer.SelectInstance(instance);
         _graphsDoc.Panel.InstanceRequested += (_, instance) =>
             _traceDoc.Viewer.SelectInstance(instance);
         _warningsDoc.WarningActivated += (_, warning) =>
@@ -1208,17 +1406,80 @@ public sealed class MainForm : Form
             _traceDoc.Viewer.GoToTime(warning.Time);
             _traceDoc.Viewer.SetTimeSelection(warning.Time, warning.Time);
         };
+        _objectHistoryDoc.TimeActivated += (_, time) =>
+        {
+            _traceDoc.Viewer.GoToTime(time);
+            _traceDoc.Viewer.SetTimeSelection(time, time);
+        };
+        _userEventLog.EventActivated += (_, entry) =>
+        {
+            TraceEventLabel label = entry.SourceId == 0 || _trace == null
+                ? null
+                : _trace.Events.FirstOrDefault(ev =>
+                    ev.SourceId == entry.SourceId);
+            if (label != null)
+            {
+                _traceDoc.Viewer.SelectEvent(label);
+            }
+            else
+            {
+                _traceDoc.Viewer.GoToTime(entry.Time);
+            }
+        };
+        _performedEvents.EventActivated += (_, entry) =>
+        {
+            TraceEventLabel label = entry.SourceId == 0 || _trace == null
+                ? null
+                : _trace.Events.FirstOrDefault(ev =>
+                    ev.SourceId == entry.SourceId);
+            if (label != null)
+            {
+                _traceDoc.Viewer.SelectEvent(label);
+            }
+            else
+            {
+                _traceDoc.Viewer.GoToTime(entry.Time);
+            }
+        };
         _cpuDoc.Panel.SelectionChanged += (_, e) =>
             _traceDoc.Viewer.SelectSelection(e);
+        _cpuDoc.ResetAllViewsRequested += (_, _) => ResetAllViewPorts();
+        _traceDoc.Viewer.AddFieldRequested += (_, _) =>
+            ShowFieldSetup(addField: true);
+        _traceDoc.Viewer.FieldsSetupRequested += (_, _) =>
+            ShowFieldSetup(addField: false);
+        _traceDoc.Viewer.ObjectHistoryRequested += (_, actor) =>
+        {
+            ShowPanel(_objectHistoryDoc);
+            _objectHistoryDoc.SelectObject(actor.Name);
+        };
+        _traceDoc.Viewer.BlockingTimeRequested += (_, actor) =>
+        {
+            ShowPanel(_blockingDoc);
+            _blockingDoc.SetActor(actor);
+        };
         _traceDoc.Viewer.SelectionChanged += (_, e) =>
         {
-            _selection.UpdateSelection(e, _trace);
+            _selection.UpdateSelections(
+                _traceDoc.Viewer.Selections, _trace);
             _actorInfo.UpdateSelection(e, _trace);
-            _status.Text = e == null
-                ? "Ready"
-                : $"{e.Actor.Name}  ·  {TraceFormat.Clock(e.Time)}" +
-                  (e.Fragment == null ? "" :
-                      $"  ·  {TraceFormat.Duration(e.Fragment.End - e.Fragment.Start)}");
+            _performedEvents.UpdateSelection(e, _trace);
+            if (e == null)
+            {
+                _status.Text = "Ready";
+            }
+            else if (e.Bookmark != null)
+            {
+                _status.Text = "Bookmark: " + e.Bookmark.Name + "  ·  " +
+                               TraceFormat.Clock(e.Time);
+            }
+            else if (e.Actor != null)
+            {
+                _status.Text = $"{e.Actor.Name}  ·  " +
+                    $"{TraceFormat.Clock(e.Time)}" +
+                    (e.Fragment == null ? "" :
+                        $"  ·  {TraceFormat.Duration(e.Fragment.End - e.Fragment.Start)}");
+            }
             // Official ct(m8<m7>) only syncs data-event selections
             // (Application.decompiled.cs:282021); fragment/actor/context
             // selections leave the Event Log row untouched.
@@ -1231,9 +1492,16 @@ public sealed class MainForm : Form
             {
                 _finder.SyncSelection(e);
             }
+            _userEventLog.SyncSelection(e);
         };
+        _traceDoc.Viewer.TimeSelectionChanged += (_, _) =>
+            _selection.UpdateTimeSelection(_traceDoc.Viewer.TimeSelection,
+                _trace);
         _traceDoc.Viewer.BookmarkRequested += (_, time) =>
             AddBookmarkAt(time);
+        _traceDoc.Viewer.BookmarkRemoveRequested += (_, bookmark) =>
+            RemoveBookmark(bookmark);
+        _traceDoc.Viewer.MeasureRequested += (_, _) => ShowMeasureTool();
         _traceDoc.Viewer.RelativeTimeZeroRequested += (_, time) =>
         {
             TraceFormat.CustomOffset = time;
@@ -1255,6 +1523,9 @@ public sealed class MainForm : Form
                     break;
                 case TraceEventLabel label:
                     _traceDoc.Viewer.SelectEvent(label);
+                    break;
+                case TraceBookmark bookmark:
+                    _traceDoc.Viewer.SelectBookmark(bookmark);
                     break;
             }
         };
@@ -1323,6 +1594,51 @@ public sealed class MainForm : Form
         SyncHideInactiveMenu();
         SyncDisplayMenus();
         SyncTimeMenus();
+    }
+
+    private void NewWindow()
+    {
+        CreateNewWindow().Show();
+    }
+
+    /// <summary>
+    /// Opens an independent viewer window. Each window owns its trace and
+    /// document panels; the time format and persisted layout settings are
+    /// process-wide (documented simplification of multi-document support).
+    /// </summary>
+    public MainForm CreateNewWindow() => new MainForm();
+
+    /// <summary>Title used by the Window menu (trace name when loaded).</summary>
+    public string WindowTitle => Text;
+
+    private void RebuildWindowList(ToolStripMenuItem windowMenu)
+    {
+        while (windowMenu.DropDownItems.Count > 3)
+        {
+            windowMenu.DropDownItems.RemoveAt(3);
+        }
+        List<MainForm> forms = Application.OpenForms
+            .OfType<MainForm>().ToList();
+        if (forms.Count == 0)
+        {
+            windowMenu.DropDownItems.Add(new ToolStripMenuItem(
+                "(no windows)") { Enabled = false });
+            return;
+        }
+        foreach (MainForm form in forms)
+        {
+            var item = new ToolStripMenuItem(form.WindowTitle)
+            {
+                Checked = ReferenceEquals(form, ActiveForm),
+            };
+            item.Click += (_, _) =>
+            {
+                if (form.WindowState == FormWindowState.Minimized)
+                    form.WindowState = FormWindowState.Normal;
+                form.Activate();
+            };
+            windowMenu.DropDownItems.Add(item);
+        }
     }
 
     private void LoadTrace()
@@ -1396,11 +1712,12 @@ public sealed class MainForm : Form
 
     private void ApplyTrace(DemoTrace trace, int warningCount, bool live = false)
     {
-        TraceSelectionEventArgs previousSelection =
-            _traceDoc.Viewer.Selection;
+        var previousSelections = _traceDoc.Viewer.Selections.ToList();
         _trace = trace;
         _traceIsLive = live;
-        TraceFormat.Configure(_trace.Start, _trace.End, _trace.TickSeconds);
+        ApplyActorColors();
+        TraceFormat.Configure(_trace.Start, _trace.End, _trace.TickSeconds,
+            _trace.RecordStamps);
         if (!live || !_liveViewInitialized)
         {
             // A custom relative-zero belongs to the previous trace/session;
@@ -1415,25 +1732,45 @@ public sealed class MainForm : Form
         // refresh; only the first live snapshot initializes the view.
         _traceDoc.Viewer.UpdateTrace(_trace,
             preserveView: live && _liveViewInitialized);
+        _traceDoc.Viewer.SetFieldConfig(_layoutSettings.Fields);
+        _traceDoc.NavigationBar.SetTrace(_trace);
         _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _stackDoc.Panel.UpdateTrace(_trace);
         _graphsDoc.Panel.UpdateTrace(_trace, preserveState: live);
+        _blockingDoc.UpdateTrace(_trace, preserveState: live);
+        _serviceCallDoc.UpdateTrace(_trace, preserveState: live);
+        _serviceBlockDoc.UpdateTrace(_trace, preserveState: live);
+        _objectUtilizationDoc.UpdateTrace(_trace, preserveState: live);
+        _dockedLegend.SetTrace(_trace);
         _warningsDoc.SetTrace(_trace);
+        _userEventLog.SetTrace(_trace);
+        _objectListDoc.SetTrace(_trace);
+        _objectHistoryDoc.SetTrace(_trace);
+        _performedEvents.SetTrace(_trace);
         _eventLog.SetTrace(_trace, live);
         if (_overviewForm != null && !_overviewForm.IsDisposed)
         {
             _overviewForm.SetTrace(_trace, _bookmarks);
         }
+        if (!live && _statisticsReport != null &&
+            !_statisticsReport.IsDisposed)
+        {
+            _statisticsReport.SetTrace(_trace, _bookmarks);
+        }
         if (_finder != null && !_finder.IsDisposed)
         {
             _finder.SetTrace(_trace);
         }
+        if (_quickFinder != null && !_quickFinder.IsDisposed)
+        {
+            _quickFinder.SetTrace(_trace);
+        }
         _actorInfo.SetTrace(_trace);
         _selection.UpdateSelection(null, _trace);
         _actorInfo.UpdateSelection(null, _trace);
-        if (live && previousSelection != null)
+        if (live && previousSelections.Count > 0)
         {
-            RestoreLiveSelection(previousSelection);
+            _traceDoc.Viewer.RestoreSelections(previousSelections);
         }
 
         if (live)
@@ -1474,34 +1811,86 @@ public sealed class MainForm : Form
 
     public void StartLive() => ConnectLiveAsync();
 
+    private void ShowLiveConfiguration()
+    {
+        using var dialog = new LiveConfigurationForm(_liveSettings);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        ApplyLiveSettings(dialog.Settings);
+    }
+
+    /// <summary>
+    /// Stores the Live Configuration dialog result. An active connection
+    /// keeps its current host/port until the next Connect Live.
+    /// </summary>
+    private void ApplyLiveSettings(LiveSettings settings)
+    {
+        if (settings == null) return;
+        _liveSettings = settings.Clone();
+        LiveSettingsStore.Save(_liveSettings);
+        _status.Text = "Live configuration saved" +
+            (_live != null ? " (takes effect on next connection)" : "");
+    }
+
     private async void ConnectLiveAsync()
     {
-        if (_live != null) return;
+        if (_live != null || _connecting) return;
+        _connecting = true;
+        _cancelConnect = false;
         LoadBookmarksFor(null);
         _connectButton.Enabled = false;
+        if (_connectMenuItem != null) _connectMenuItem.Enabled = false;
         _status.Text = "Starting OpenOCD RTT server...";
         try
         {
-            var start = await Task.Run(() => OpenOcdRunner.EnsureRunning());
+            LiveSettings settings = (_liveSettings ?? new LiveSettings())
+                .Clone();
+            _activeLiveSettings = settings;
+            var start = await Task.Run(() =>
+                OpenOcdRunner.EnsureRunning(settings));
+            if (_cancelConnect || IsDisposed)
+            {
+                // Disconnect/close won the race with the OpenOCD start; the
+                // session must not come up after the user cancelled it.
+                try { start.Process?.Kill(); } catch { }
+                return;
+            }
             _openOcd = start.Process;
-            _live = new RttLiveSession();
+            _live = new RttLiveSession(
+                Math.Max(2, settings.BufferMb) * 1024 * 1024);
             _live.Updated += Live_Updated;
             _live.Status += Live_Status;
-            _live.Connect("127.0.0.1", 9090);
+            _live.Connect(settings.Host, settings.Port);
             _disconnectButton.Enabled = true;
             // Only supervise an OpenOCD instance this app started.
             if (_openOcd != null) _openOcdWatchdog.Start();
-            _status.Text = "Live RTT 127.0.0.1:9090 · waiting for PSF data";
+            _status.Text = $"Live RTT {settings.Host}:{settings.Port} · " +
+                           "waiting for PSF data";
         }
         catch (Exception ex)
         {
             _live?.Dispose();
             _live = null;
-            _connectButton.Enabled = true;
+            _activeLiveSettings = null;
+            if (_cancelConnect || IsDisposed)
+            {
+                if (!IsDisposed) _status.Text = "Live connect cancelled";
+                return;
+            }
             _status.Text = "Live connect failed";
             MessageBox.Show(this,
                 "Could not start live RTT:\n" + ex.Message,
                 "ZTrace Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _connecting = false;
+            _cancelConnect = false;
+            if (!IsDisposed)
+            {
+                _connectButton.Enabled = _live == null;
+                if (_connectMenuItem != null)
+                    _connectMenuItem.Enabled = _live == null;
+            }
         }
     }
 
@@ -1515,7 +1904,9 @@ public sealed class MainForm : Form
         _status.Text = "OpenOCD exited · restarting...";
         try
         {
-            var start = await Task.Run(() => OpenOcdRunner.EnsureRunning());
+            LiveSettings active = _activeLiveSettings ?? _liveSettings;
+            var start = await Task.Run(() =>
+                OpenOcdRunner.EnsureRunning(active));
             if (_live == null)
             {
                 try { start.Process?.Kill(); } catch { }
@@ -1593,6 +1984,14 @@ public sealed class MainForm : Form
 
     private void DisconnectLive()
     {
+        if (_connecting)
+        {
+            // Cancel the pending OpenOCD/session start; ConnectLiveAsync
+            // kills the process it just started and resets the UI.
+            _cancelConnect = true;
+            _status.Text = "Cancelling live connection...";
+            return;
+        }
         _openOcdWatchdog.Stop();
         _restartingOpenOcd = false;
         if (_live != null)
@@ -1608,6 +2007,7 @@ public sealed class MainForm : Form
         }
         _live?.Dispose();
         _live = null;
+        _activeLiveSettings = null;
         if (_openOcd != null)
         {
             try
@@ -1621,6 +2021,7 @@ public sealed class MainForm : Form
         }
         _disconnectButton.Enabled = false;
         _connectButton.Enabled = true;
+        if (_connectMenuItem != null) _connectMenuItem.Enabled = true;
         _status.Text = "Live stopped (trace remains on screen)";
     }
 
@@ -1812,6 +2213,54 @@ public sealed class MainForm : Form
             _eventLog.RefreshView();
         };
         _actorsButton.DropDownItems.Add(showAll);
+        _actorsButton.DropDownItems.Add(new ToolStripMenuItem(
+            "Select Actors", null, (_, _) => ShowSelectActors()));
+    }
+
+    private void ShowSelectActors()
+    {
+        if (_trace == null) return;
+        using var dialog = new SelectActorsForm(_trace.Actors);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        ApplyActorSelection(dialog.SelectedActors);
+    }
+
+    /// <summary>
+    /// Applies the Select Actors dialog result to every actor's Visible flag
+    /// and mirrors it into the Filter panel, legend and menu count.
+    /// </summary>
+    private void ApplyActorSelection(IEnumerable<TraceActor> selected)
+    {
+        if (_trace == null) return;
+        // The modal dialog can sit open while a live refresh replaces every
+        // TraceActor object; match the saved selection by name, not by the
+        // stale references captured when the dialog opened.
+        var visible = new HashSet<string>(
+            (selected ?? Enumerable.Empty<TraceActor>())
+                .Where(a => a != null && a.Name != null)
+                .Select(a => a.Name),
+            StringComparer.Ordinal);
+        foreach (TraceActor actor in _trace.Actors)
+        {
+            actor.Visible = visible.Contains(actor.Name);
+        }
+        UpdateActorVisibility();
+        _eventLog.RefreshView();
+        _status.Text = _trace.Actors.Count(a => a.Visible) +
+                       " actor(s) selected";
+    }
+
+    private void ApplyActorColors()
+    {
+        if (_trace == null || _layoutSettings.ActorColors == null) return;
+        foreach (TraceActor actor in _trace.Actors)
+        {
+            if (_layoutSettings.ActorColors.TryGetValue(actor.Name,
+                    out int argb))
+            {
+                actor.Color = Color.FromArgb(argb);
+            }
+        }
     }
 
     private void UpdateActorVisibility()
@@ -1829,14 +2278,60 @@ public sealed class MainForm : Form
         }
         _traceDoc.Viewer.Invalidate();
         _cpuDoc.Panel.Invalidate();
+        _dockedLegend.RefreshActors();
     }
 
-    private void ApplyWindowPreset()
+    private void ApplyWindowPreset(bool remember = false)
     {
         if (_syncing) return;
-        if (!TryParseSpan(_windowCombo.Text, out double seconds)) return;
+        string text = _windowCombo.Text;
+        if (!TryParseSpan(text, out double seconds)) return;
+        if (remember) RememberZoomPreset(text);
         _traceDoc.Viewer.SetWindowLengthPreservingStart(seconds);
         SyncWindowCombo();
+    }
+
+    private void AddZoomPresetItem(string preset)
+    {
+        preset = (preset ?? "").Trim();
+        if (preset.Length == 0) return;
+        foreach (object item in _windowCombo.Items)
+        {
+            if (string.Equals(Convert.ToString(item), preset,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+        _windowCombo.Items.Add(preset);
+    }
+
+    /// <summary>
+    /// Remembers a user-typed Zoom Preset in settings.json. The five built-in
+    /// tick presets are not duplicated; at most 20 user entries are kept.
+    /// </summary>
+    private void RememberZoomPreset(string text)
+    {
+        text = (text ?? "").Trim();
+        if (text.Length == 0) return;
+        foreach (object item in _windowCombo.Items)
+        {
+            if (string.Equals(Convert.ToString(item), text,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+        _layoutSettings.ZoomPresets ??= new List<string>();
+        if (_layoutSettings.ZoomPresets.Count >= 20)
+        {
+            string oldest = _layoutSettings.ZoomPresets[0];
+            _layoutSettings.ZoomPresets.RemoveAt(0);
+            _windowCombo.Items.Remove(oldest);
+        }
+        _windowCombo.Items.Add(text);
+        _layoutSettings.ZoomPresets.Add(text);
+        SaveUserSettings();
     }
 
     private void SyncWindowCombo()
@@ -1950,8 +2445,8 @@ public sealed class MainForm : Form
         _flatItem.Checked = mode == TraceViewMode.Flat;
     }
 
-    private void ZoomIn() => _traceDoc.Viewer.ZoomIn();
-    private void ZoomOut() => _traceDoc.Viewer.ZoomOut();
+    private void ZoomIn() => _traceDoc.Viewer.ZoomIn(animate: true);
+    private void ZoomOut() => _traceDoc.Viewer.ZoomOut(animate: true);
 
     private void FitTrace()
     {
@@ -2106,6 +2601,13 @@ public sealed class MainForm : Form
         }
     }
 
+    private void SetNavigationBarVisible(bool visible)
+    {
+        _traceDoc.NavigationBar.Visible = visible;
+        _layoutSettings.ShowNavigationBar = visible;
+        SaveUserSettings();
+    }
+
     private void SetHideInactiveMode(HideInactiveMode mode)
     {
         _traceDoc.Viewer.HideInactiveActors = mode;
@@ -2183,10 +2685,15 @@ public sealed class MainForm : Form
         }
         if (_timeOffsetItems != null)
         {
+            bool offsetsAvailable =
+                TraceFormat.Mode != TimeFormatMode.Order;
             for (int i = 0; i < _timeOffsetItems.Length; i++)
             {
                 _timeOffsetItems[i].Checked =
                     (TimestampOffsetMode)i == TraceFormat.OffsetMode;
+                // Official Event Index has no offset; the offset choices
+                // are unavailable while it is selected.
+                _timeOffsetItems[i].Enabled = offsetsAvailable;
             }
         }
     }
@@ -2196,22 +2703,34 @@ public sealed class MainForm : Form
     {
         SyncTimeMenus();
         _traceDoc.Viewer.Invalidate();
+        _traceDoc.NavigationBar.Invalidate();
         _cpuDoc.Panel.Invalidate();
         _stackDoc.Panel.Invalidate();
         _graphsDoc.RefreshTimeFormat();
+        _blockingDoc.RefreshTimeFormat();
+        _serviceCallDoc.RefreshTimeFormat();
+        _serviceBlockDoc.RefreshTimeFormat();
+        _objectUtilizationDoc.RefreshTimeFormat();
         _warningsDoc.RefreshTimeFormat();
+        _objectHistoryDoc.RefreshTimeFormat();
+        _userEventLog.RefreshTimeFormat();
+        _performedEvents.RefreshTimeFormat();
         _overviewForm?.RefreshTimeFormat();
         _eventLog.RefreshView();
         TraceSelectionEventArgs selection = _traceDoc.Viewer.Selection;
-        _selection.UpdateSelection(selection, _trace);
+        _selection.UpdateSelections(_traceDoc.Viewer.Selections, _trace);
         _actorInfo.UpdateSelection(selection, _trace);
         if (_finder != null && !_finder.IsDisposed)
         {
             _finder.RefreshTimeFormat();
         }
+        if (_quickFinder != null && !_quickFinder.IsDisposed)
+        {
+            _quickFinder.RefreshTimeFormat();
+        }
         _measureTool?.RefreshTimeFormat();
         _bookmarkOrganizer?.RefreshList();
-        if (selection != null)
+        if (selection?.Actor != null)
         {
             _status.Text = $"{selection.Actor.Name}  ·  " +
                 TraceFormat.Clock(selection.Time) +
@@ -2219,6 +2738,25 @@ public sealed class MainForm : Form
                     $"  ·  {TraceFormat.Duration(
                         selection.Fragment.End - selection.Fragment.Start)}");
         }
+        else if (selection?.Bookmark != null)
+        {
+            _status.Text = "Bookmark: " + selection.Bookmark.Name + "  ·  " +
+                           TraceFormat.Clock(selection.Time);
+        }
+    }
+
+    /// <summary>
+    /// Official CPU Load Sync > Reset all views to default View Port:
+    /// every analysis view returns to the full trace.
+    /// </summary>
+    private void ResetAllViewPorts()
+    {
+        if (_trace == null) return;
+        _traceDoc.Viewer.Fit();
+        _cpuDoc.Panel.FitToFull();
+        _stackDoc.Panel.Invalidate();
+        _graphsDoc.Panel.FitToFull();
+        _status.Text = "All views reset to default View Port";
     }
 
     private void SetDynamicLegend(bool enabled)
@@ -2240,40 +2778,6 @@ public sealed class MainForm : Form
         }
     }
 
-    /// <summary>
-    /// Live snapshots rebuild every actor/fragment/event object. Re-resolve
-    /// the previous selection by actor name and source id so Selection
-    /// Details does not flicker empty once per second.
-    /// </summary>
-    private void RestoreLiveSelection(TraceSelectionEventArgs previous)
-    {
-        if (previous?.Actor == null || _trace == null) return;
-        var actor = _trace.Actors.FirstOrDefault(a =>
-            string.Equals(a.Name, previous.Actor.Name,
-                StringComparison.Ordinal));
-        if (actor == null) return;
-
-        if (previous.Source == TraceSelectionSource.Event &&
-            previous.Label != null && previous.Label.SourceId != 0)
-        {
-            var label = _trace.Events.FirstOrDefault(e =>
-                e.SourceId == previous.Label.SourceId);
-            if (label != null)
-            {
-                _traceDoc.Viewer.SelectEvent(label, ensureVisible: false);
-                return;
-            }
-        }
-
-        var fragment = actor.Fragments.FirstOrDefault(f =>
-            f.Start <= previous.Time && previous.Time <= f.End);
-        if (fragment != null)
-        {
-            _traceDoc.Viewer.SelectFragment(fragment, previous.Time,
-                ensureVisible: false);
-        }
-    }
-
     /// <summary>Official e5: view area starts at the top Event Log row.</summary>
     private void SetViewAreaToLogTop()
     {
@@ -2287,6 +2791,159 @@ public sealed class MainForm : Form
     private void GetViewAreaFromTrace()
     {
         _eventLog.SelectRowAtTime(_traceDoc.Viewer.ViewStart, true);
+    }
+
+    private void RebuildViewPresetsMenu()
+    {
+        _viewPresetsMenu.DropDownItems.Clear();
+        _viewPresetsMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Save Current View...", null,
+            (_, _) => SaveCurrentViewPreset()));
+        _viewPresetsMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Manage Presets...", null,
+            (_, _) => ShowViewPresetManager()));
+        if (_viewPresets.Count == 0) return;
+        _viewPresetsMenu.DropDownItems.Add(new ToolStripSeparator());
+        foreach (ViewPreset preset in _viewPresets
+                     .OrderBy(p => p.Name,
+                         StringComparer.OrdinalIgnoreCase))
+        {
+            var item = new ToolStripMenuItem(preset.Name);
+            item.ToolTipText = TraceFormat.Clock(preset.Start) + " - " +
+                               TraceFormat.Clock(preset.End);
+            item.Click += (_, _) => ApplyViewPreset(preset);
+            _viewPresetsMenu.DropDownItems.Add(item);
+        }
+    }
+
+    private void SaveCurrentViewPreset()
+    {
+        var (start, end) = _traceDoc.Viewer.ViewRange;
+        using var dialog = new ViewPresetNameForm(
+            "Preset " + (_viewPresets.Count + 1),
+            TraceFormat.Clock(start) + " - " + TraceFormat.Clock(end));
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        string name = dialog.PresetName;
+        if (name.Length == 0) return;
+        StoreViewPreset(new ViewPreset
+        {
+            Name = name,
+            Start = start,
+            End = end,
+            Vertical = _traceDoc.Viewer.Vertical,
+            Mode = _traceDoc.Viewer.Mode,
+            TimeFormat = TraceFormat.Mode,
+            TimeOffset = TraceFormat.OffsetMode,
+        });
+        _status.Text = "View preset saved: " + name;
+    }
+
+    private void StoreViewPreset(string name, double start, double end) =>
+        StoreViewPreset(new ViewPreset
+        {
+            Name = name,
+            Start = start,
+            End = end,
+        });
+
+    private void StoreViewPreset(ViewPreset preset)
+    {
+        if (preset == null || string.IsNullOrWhiteSpace(preset.Name))
+            return;
+        _viewPresets.RemoveAll(p => string.Equals(p.Name, preset.Name,
+            StringComparison.OrdinalIgnoreCase));
+        _viewPresets.Add(preset);
+        ViewPresetStore.Save(_viewPresets);
+        if (_viewPresetManager != null &&
+            !_viewPresetManager.IsDisposed)
+        {
+            _viewPresetManager.RefreshList();
+        }
+    }
+
+    private void ApplyViewPreset(ViewPreset preset)
+    {
+        if (preset == null) return;
+        if (preset.Vertical.HasValue)
+            SetOrientation(preset.Vertical.Value);
+        if (preset.Mode.HasValue) SetMode(preset.Mode.Value);
+        if (preset.TimeFormat.HasValue)
+            SetTimeFormat(preset.TimeFormat.Value);
+        if (preset.TimeOffset.HasValue)
+            SetTimeOffset(preset.TimeOffset.Value);
+        _traceDoc.Viewer.SetView(preset.Start, preset.End);
+        _status.Text = "View preset: " + preset.Name;
+    }
+
+    private void ShowViewPresetManager()
+    {
+        if (_viewPresetManager == null || _viewPresetManager.IsDisposed)
+        {
+            _viewPresetManager = new ViewPresetManagerForm(_viewPresets);
+            _viewPresetManager.FormClosed += (_, _) =>
+                _viewPresetManager = null;
+            _viewPresetManager.Show(this);
+        }
+        else
+        {
+            _viewPresetManager.Activate();
+            _viewPresetManager.RefreshList();
+        }
+    }
+
+    private QuickFinderForm EnsureQuickFinder()
+    {
+        if (_quickFinder == null || _quickFinder.IsDisposed)
+        {
+            _quickFinder = new QuickFinderForm();
+            _quickFinder.SetTrace(_trace);
+            // The pin is a saved preference like the official
+            // FinderPinnedByDefault; set it before listening so creation
+            // does not write settings back.
+            _quickFinder.Pinned = _layoutSettings.FinderPinnedByDefault;
+            _quickFinder.ResultActivated += (_, result) =>
+                ActivateFinderResult(result);
+            _quickFinder.PopOutRequested += (_, query) =>
+                PopOutQuickFinder(query);
+            _quickFinder.PinChanged += (_, pinned) =>
+            {
+                _layoutSettings.FinderPinnedByDefault = pinned;
+                SaveUserSettings();
+            };
+        }
+        return _quickFinder;
+    }
+
+    /// <summary>
+    /// Official Find... command: the Quick Finder floats 20 px below the top
+    /// edge of the active view, centered and 80% of its width.
+    /// </summary>
+    private void ShowQuickFinder()
+    {
+        QuickFinderForm quick = EnsureQuickFinder();
+        quick.ShowBar(this, QuickFinderAnchor());
+    }
+
+    private Rectangle QuickFinderAnchor()
+    {
+        Control viewer = _traceDoc.Viewer;
+        if (viewer.IsHandleCreated && viewer.Visible &&
+            viewer.Width > 0 && viewer.Height > 0)
+        {
+            return viewer.RectangleToScreen(viewer.ClientRectangle);
+        }
+        return RectangleToScreen(new Rectangle(0, 0, ClientSize.Width,
+            ClientSize.Height));
+    }
+
+    private void PopOutQuickFinder(string query)
+    {
+        _quickFinder?.HideBar();
+        FinderForm finder = EnsureFinder();
+        finder.SetQuery(query ?? "");
+        if (!finder.Visible) finder.Show(this);
+        else finder.Activate();
+        finder.FocusSearch();
     }
 
     private FinderForm EnsureFinder()
@@ -2314,6 +2971,7 @@ public sealed class MainForm : Form
 
     private void FindNext()
     {
+        if (FindInOpenQuickFinder(next: true)) return;
         FinderForm finder = EnsureFinder();
         if (!finder.Visible) finder.Show(this);
         if (!finder.FindNext()) finder.FocusSearch();
@@ -2321,9 +2979,33 @@ public sealed class MainForm : Form
 
     private void FindPrevious()
     {
+        if (FindInOpenQuickFinder(next: false)) return;
         FinderForm finder = EnsureFinder();
         if (!finder.Visible) finder.Show(this);
         if (!finder.FindPrevious()) finder.FocusSearch();
+    }
+
+    /// <summary>
+    /// Find Next/Previous from the menu or F3 while the workspace has focus
+    /// follows the Quick Finder once it is open; an open full Finder keeps
+    /// ownership so both windows can coexist.
+    /// </summary>
+    private bool FindInOpenQuickFinder(bool next)
+    {
+        if (_finder != null && !_finder.IsDisposed && _finder.Visible)
+        {
+            return false;
+        }
+        if (_quickFinder == null || _quickFinder.IsDisposed ||
+            !_quickFinder.Visible)
+        {
+            return false;
+        }
+        bool moved = next
+            ? _quickFinder.FindNext()
+            : _quickFinder.FindPrevious();
+        if (!moved) _quickFinder.FocusSearch();
+        return true;
     }
 
     private void AddBookmark()
@@ -2353,6 +3035,7 @@ public sealed class MainForm : Form
         _traceDoc.Viewer.Invalidate();
         _bookmarkOrganizer?.RefreshList();
         SaveBookmarks();
+        UpdateBookmarkConsumers();
         _status.Text = "Bookmark added at " + TraceFormat.Clock(time);
     }
 
@@ -2362,7 +3045,8 @@ public sealed class MainForm : Form
             _bookmarkOrganizer.IsDisposed)
         {
             _bookmarkOrganizer = new BookmarkOrganizerForm(
-                _bookmarks, BookmarksChanged);
+                _bookmarks, BookmarksChanged,
+                bookmark => _traceDoc.Viewer.SelectBookmark(bookmark));
             _bookmarkOrganizer.FormClosed += (_, _) =>
                 _bookmarkOrganizer = null;
             _bookmarkOrganizer.Show(this);
@@ -2373,13 +3057,174 @@ public sealed class MainForm : Form
         }
     }
 
+    /// <summary>
+    /// Official Time > Remove Bookmark: removes the bookmark hit on the
+    /// canvas and clears its selection when it was the selected object.
+    /// </summary>
+    private void RemoveBookmark(TraceBookmark bookmark)
+    {
+        if (bookmark == null || !_bookmarks.Remove(bookmark)) return;
+        if (ReferenceEquals(_traceDoc.Viewer.SelectedBookmark, bookmark))
+        {
+            _traceDoc.Viewer.ClearSelection();
+        }
+        _traceDoc.Viewer.Invalidate();
+        _bookmarkOrganizer?.RefreshList();
+        SaveBookmarks();
+        UpdateBookmarkConsumers();
+        _status.Text = "Bookmark removed";
+    }
+
     private void BookmarksChanged()
     {
         _traceDoc.Viewer.Invalidate();
         SaveBookmarks();
+        UpdateBookmarkConsumers();
+    }
+
+    private void UpdateBookmarkConsumers()
+    {
         if (_overviewForm != null && !_overviewForm.IsDisposed)
         {
             _overviewForm.SetTrace(_trace, _bookmarks);
+        }
+        if (_statisticsReport != null && !_statisticsReport.IsDisposed)
+        {
+            _statisticsReport.SetTrace(_trace, _bookmarks);
+        }
+    }
+
+    /// <summary>
+    /// Writes the current bookmarks to a standalone JSON file. Official
+    /// Tracealyzer exports .bmkxml/.bmk; this JSON format is a documented
+    /// simplification using absolute trace seconds.
+    /// </summary>
+    public int ExportBookmarksTo(string path)
+    {
+        if (_trace == null)
+        {
+            throw new InvalidOperationException("No trace loaded");
+        }
+        BookmarkFile.Save(path, _bookmarks);
+        return _bookmarks.Count;
+    }
+
+    /// <summary>
+    /// Imports bookmarks from a file, clamps them to the current trace and
+    /// skips exact duplicates. Returns the number of added bookmarks.
+    /// </summary>
+    public int ImportBookmarksFrom(string path)
+    {
+        if (_trace == null)
+        {
+            throw new InvalidOperationException("No trace loaded");
+        }
+        List<TraceBookmark> imported = BookmarkFile.Load(path);
+        int added = 0;
+        foreach (TraceBookmark source in imported)
+        {
+            if (source == null) continue;
+            double time = Math.Max(_trace.Start,
+                Math.Min(_trace.End, source.Time));
+            bool duplicate = _bookmarks.Any(existing =>
+                Math.Abs(existing.Time - time) <= _trace.TickSeconds * 0.5 &&
+                string.Equals(existing.Name, source.Name,
+                    StringComparison.Ordinal) &&
+                string.Equals(existing.Comment, source.Comment,
+                    StringComparison.Ordinal));
+            if (duplicate) continue;
+            _bookmarks.Add(new TraceBookmark
+            {
+                Time = time,
+                Name = string.IsNullOrWhiteSpace(source.Name)
+                    ? "Bookmark " + (_bookmarks.Count + 1)
+                    : source.Name,
+                Comment = source.Comment ?? "",
+            });
+            added++;
+        }
+        if (added > 0)
+        {
+            _bookmarks.Sort((a, b) => a.Time.CompareTo(b.Time));
+            _traceDoc.Viewer.Invalidate();
+            _bookmarkOrganizer?.RefreshList();
+            SaveBookmarks();
+            UpdateBookmarkConsumers();
+            _status.Text = $"Imported {added} bookmark(s)";
+        }
+        else
+        {
+            _status.Text = "No new bookmarks imported";
+        }
+        return added;
+    }
+
+    private void ExportBookmarks()
+    {
+        if (_trace == null)
+        {
+            _status.Text = "No trace loaded";
+            return;
+        }
+        if (_bookmarks.Count == 0)
+        {
+            MessageBox.Show(this, "Trace has no bookmarks.",
+                "Bookmark export", MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Export Bookmarks",
+            Filter = "Bookmark files (*.bookmarks.json)|*.bookmarks.json|" +
+                     "Tracealyzer bookmark XML (*.bmkxml)|*.bmkxml|" +
+                     "JSON files (*.json)|*.json|All files (*.*)|*.*",
+            FileName = Path.GetFileNameWithoutExtension(_trace.Name) +
+                       ".bookmarks.json",
+            AddExtension = true,
+            DefaultExt = "json",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            int count = ExportBookmarksTo(dialog.FileName);
+            _status.Text = $"Exported {count} bookmark(s)";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Unable to export bookmarks: " + ex.Message,
+                "Bookmark export", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
+
+    private void ImportBookmarks()
+    {
+        if (_trace == null)
+        {
+            _status.Text = "No trace loaded";
+            return;
+        }
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Import Bookmarks",
+            Filter = "Bookmark files (*.bookmarks.json;*.bmkxml)|" +
+                     "*.bookmarks.json;*.bmkxml|" +
+                     "JSON files (*.json)|*.json|All files (*.*)|*.*",
+            Multiselect = false,
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            ImportBookmarksFrom(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Failed to import bookmarks!\n\n" + ex.Message,
+                "Bookmark import", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
         }
     }
 
@@ -2405,6 +3250,53 @@ public sealed class MainForm : Form
         {
             _overviewForm.SetTrace(_trace, _bookmarks);
         }
+    }
+
+    private void ShowSessionDescription()
+    {
+        if (_trace == null) return;
+        string key = SessionDescriptionStore.KeyFor(_trace);
+        using var dialog = new SessionDescriptionForm(
+            SessionDescriptionStore.Load(key));
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        SessionDescriptionStore.Save(key, dialog.Description);
+        _overviewForm?.SetTrace(_trace, _bookmarks);
+        if (_statisticsReport != null && !_statisticsReport.IsDisposed)
+        {
+            _statisticsReport.SetTrace(_trace, _bookmarks);
+        }
+        _status.Text = "Session description saved";
+    }
+
+    private void ShowStatisticsReport()
+    {
+        if (_statisticsReport == null || _statisticsReport.IsDisposed)
+        {
+            _statisticsReport = new StatisticsReportForm(_trace,
+                _bookmarks);
+            _statisticsReport.FormClosed += (_, _) =>
+                _statisticsReport = null;
+            _statisticsReport.Show(this);
+        }
+        else
+        {
+            _statisticsReport.SetTrace(_trace, _bookmarks);
+            _statisticsReport.Activate();
+        }
+    }
+
+    private void ShowFieldSetup(bool addField)
+    {
+        if (_trace == null) return;
+        using var dialog = new FieldSetupForm(_layoutSettings.Fields,
+            _trace.Actors);
+        if (addField) dialog.AddField();
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        _layoutSettings.Fields = dialog.Result;
+        SaveUserSettings();
+        _traceDoc.Viewer.SetFieldConfig(_layoutSettings.Fields);
+        _traceDoc.Viewer.Invalidate();
+        _status.Text = "Trace View fields saved";
     }
 
     private void ShowTraceOverview()
@@ -2460,6 +3352,25 @@ public sealed class MainForm : Form
                 _traceDoc.Viewer.EnsureTimeRangeVisible(result.Time,
                     result.EndTime);
                 break;
+
+            case TraceSearchKind.Help:
+            {
+                string title = "Help - " + result.HelpTitle;
+                if (_helpViewer == null || _helpViewer.IsDisposed)
+                {
+                    _helpViewer = new HelpViewerForm(title,
+                        result.HelpBody);
+                    _helpViewer.FormClosed += (_, _) =>
+                        _helpViewer = null;
+                    _helpViewer.Show(this);
+                }
+                else
+                {
+                    _helpViewer.SetTopic(title, result.HelpBody);
+                    _helpViewer.Activate();
+                }
+                break;
+            }
 
             case TraceSearchKind.Instance:
                 if (result.Instance != null)

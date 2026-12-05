@@ -9,14 +9,18 @@ namespace ZTraceStudio.Dock;
 /// <summary>
 /// Full Finder window (official Finder tool). The official view floats by
 /// default and has a Quick Help side panel; this implementation keeps that
-/// shape, but searches the current trace's full event log and actor
-/// instances only (views/manual pages/TQL are outside the current model).
+/// shape. It searches the full event log and actor instances; views/manual
+/// pages remain outside the model. TQL where clauses support the fields
+/// documented in Quick Help. The result list is virtual and keeps every
+/// hit, matching the official Finder.
 /// F3 / Shift+F3 cycle results; Ctrl+G asks MainForm for Goto Timestamp.
 /// </summary>
 public sealed class FinderForm : Form
 {
     private const int EmSetCueBanner = 0x1501;
-    private const int MaxResults = TraceSearchEngine.DefaultMaxResults;
+    // The full Finder lists every match in a virtual ListView (the official
+    // behavior); Quick Finder keeps its own 5000-result drop-down budget.
+    private const int MaxResults = int.MaxValue;
 
     [System.Runtime.InteropServices.DllImport("user32.dll",
         CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -123,6 +127,17 @@ public sealed class FinderForm : Form
         {
             _textColumn, _typeColumn, _descColumn,
         });
+        // The official Finder shows every match in a virtual list; keep the
+        // items on demand so a query that hits most of the trace does not
+        // allocate one ListViewItem per record.
+        _results.RetrieveVirtualItem += (_, e) =>
+        {
+            e.Item = e.ItemIndex >= 0 &&
+                     e.ItemIndex < _response.Results.Count
+                ? BuildResultItem(_response.Results[e.ItemIndex])
+                : new ListViewItem("");
+        };
+        _results.VirtualMode = true;
         _results.Resize += (_, _) => ResizeTextColumn();
         _results.ItemSelectionChanged += (_, _) => OnResultSelectionChanged();
         _results.KeyDown += (_, e) =>
@@ -197,7 +212,7 @@ public sealed class FinderForm : Form
         set => _viewStart = value;
     }
 
-    public int ResultCount => _results.Items.Count;
+    public int ResultCount => _response.Results.Count;
 
     public int TotalMatches => _response.Total;
 
@@ -306,6 +321,15 @@ public sealed class FinderForm : Form
         ResizeTextColumn();
     }
 
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        // A search can run before the window (and its list handle) exists,
+        // e.g. the Quick Finder "D" detach passes the query first. Apply the
+        // anchored selection once the virtual list can show it.
+        if (_current >= 0) SelectResult(_current, activate: false);
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (e.CloseReason == CloseReason.UserClosing &&
@@ -356,9 +380,20 @@ public sealed class FinderForm : Form
         if (e.KeyCode != Keys.Enter) return;
         e.SuppressKeyPress = true;
         _debounce.Stop();
-        if (_results.Items.Count == 0) RunSearch(preserveSelection: false);
+        if (_response.Results.Count == 0)
+        {
+            RunSearch(preserveSelection: false);
+        }
         if (_current >= 0) ActivateCurrent();
         else FindNext();
+    }
+
+    private static ListViewItem BuildResultItem(TraceSearchResult result)
+    {
+        var item = new ListViewItem(FormatText(result)) { Tag = result };
+        item.SubItems.Add(TypeText(result));
+        item.SubItems.Add(DescriptionText(result));
+        return item;
     }
 
     private void RunSearch(bool preserveSelection)
@@ -380,18 +415,9 @@ public sealed class FinderForm : Form
         _results.BeginUpdate();
         try
         {
-            _results.Items.Clear();
             _current = -1;
-            foreach (TraceSearchResult result in _response.Results)
-            {
-                var item = new ListViewItem(FormatText(result))
-                {
-                    Tag = result,
-                };
-                item.SubItems.Add(TypeText(result));
-                item.SubItems.Add(DescriptionText(result));
-                _results.Items.Add(item);
-            }
+            if (_results.IsHandleCreated) _results.SelectedIndices.Clear();
+            _results.VirtualListSize = _response.Results.Count;
         }
         finally
         {
@@ -419,7 +445,8 @@ public sealed class FinderForm : Form
         {
             RunSearch(preserveSelection: true);
         }
-        if (_results.Items.Count == 0)
+        int count = _response.Results.Count;
+        if (count == 0)
         {
             FocusSearch();
             return false;
@@ -428,20 +455,17 @@ public sealed class FinderForm : Form
         int index;
         if (_current < 0)
         {
-            index = delta > 0
-                ? AnchorIndex()
-                : _results.Items.Count - 1;
+            index = delta > 0 ? AnchorIndex() : count - 1;
         }
         else if (rehydrated)
         {
             // The search just repopulated the list and selected the anchor;
             // F3 should use that first hit rather than skip it.
-            index = delta > 0 ? _current : _results.Items.Count - 1;
+            index = delta > 0 ? _current : count - 1;
         }
         else
         {
-            index = (_current + delta + _results.Items.Count) %
-                    _results.Items.Count;
+            index = (_current + delta + count) % count;
         }
         SelectResult(index, activate: true);
         return true;
@@ -449,13 +473,16 @@ public sealed class FinderForm : Form
 
     private void SelectResult(int index, bool activate)
     {
-        if (index < 0 || index >= _results.Items.Count) return;
+        if (index < 0 || index >= _response.Results.Count) return;
         _suppressSelection = true;
         try
         {
-            _results.Items[index].Selected = true;
-            _results.Items[index].Focused = true;
-            _results.EnsureVisible(index);
+            if (_results.IsHandleCreated)
+            {
+                _results.SelectedIndices.Clear();
+                _results.SelectedIndices.Add(index);
+                _results.EnsureVisible(index);
+            }
         }
         finally
         {
@@ -483,8 +510,8 @@ public sealed class FinderForm : Form
 
     private TraceSearchResult CurrentResult()
     {
-        if (_current < 0 || _current >= _results.Items.Count) return null;
-        return _results.Items[_current].Tag as TraceSearchResult;
+        if (_current < 0 || _current >= _response.Results.Count) return null;
+        return _response.Results[_current];
     }
 
     private int AnchorIndex()
@@ -509,10 +536,15 @@ public sealed class FinderForm : Form
         return -1;
     }
 
-    private static bool SameResult(TraceSearchResult a,
+    internal static bool SameResult(TraceSearchResult a,
         TraceSearchResult b)
     {
         if (a == null || b == null || a.Kind != b.Kind) return false;
+        if (a.Kind == TraceSearchKind.Help)
+        {
+            return string.Equals(a.HelpTitle, b.HelpTitle,
+                StringComparison.Ordinal);
+        }
         if (a.SourceId != 0 && b.SourceId != 0)
         {
             return a.SourceId == b.SourceId;
@@ -551,17 +583,18 @@ public sealed class FinderForm : Form
 
     private void ClearResults()
     {
+        _response = new TraceSearchResponse();
         _suppressSelection = true;
         try
         {
-            _results.Items.Clear();
+            _results.VirtualListSize = 0;
+            if (_results.IsHandleCreated) _results.SelectedIndices.Clear();
         }
         finally
         {
             _suppressSelection = false;
         }
         _current = -1;
-        _response = new TraceSearchResponse();
         _dirty = true;
         UpdateHelp(null);
     }
@@ -592,13 +625,21 @@ public sealed class FinderForm : Form
 
     private void UpdateHelp(TraceSearchResult result)
     {
-        string details = result == null ? "" : "\r\n\r\nSelected:\r\n" +
-            Describe(result);
-        _help.Text = HelpText + details;
+        if (result != null && result.Kind == TraceSearchKind.Help)
+        {
+            // A help hit shows its topic text instead of the query syntax.
+            _help.Text = Describe(result);
+        }
+        else
+        {
+            string details = result == null
+                ? "" : "\r\n\r\nSelected:\r\n" + Describe(result);
+            _help.Text = HelpText + details;
+        }
         _help.SelectionLength = 0;
     }
 
-    private string Describe(TraceSearchResult result)
+    internal static string Describe(TraceSearchResult result)
     {
         switch (result.Kind)
         {
@@ -664,12 +705,14 @@ public sealed class FinderForm : Form
                        $"{TraceFormat.Clock(result.EndTime)}\r\n" +
                        $"Length: {TraceFormat.Duration(
                            result.EndTime - result.Time)}";
+            case TraceSearchKind.Help:
+                return result.HelpBody;
             default:
                 return "";
         }
     }
 
-    private static string FormatText(TraceSearchResult result)
+    internal static string FormatText(TraceSearchResult result)
     {
         string clock = TraceFormat.Clock(result.Time);
         switch (result.Kind)
@@ -699,22 +742,25 @@ public sealed class FinderForm : Form
             case TraceSearchKind.Interval:
                 return $"[{clock}] - " +
                        $"[{TraceFormat.Clock(result.EndTime)}] Interval";
+            case TraceSearchKind.Help:
+                return result.HelpTitle;
             default:
                 return "";
         }
     }
 
-    private static string TypeText(TraceSearchResult result) =>
+    internal static string TypeText(TraceSearchResult result) =>
         result.Kind switch
         {
             TraceSearchKind.Event => "Event",
             TraceSearchKind.Instance => "Instance",
             TraceSearchKind.Timestamp => "Timestamp",
             TraceSearchKind.Interval => "Interval",
+            TraceSearchKind.Help => "Help",
             _ => "",
         };
 
-    private static string DescriptionText(TraceSearchResult result) =>
+    internal static string DescriptionText(TraceSearchResult result) =>
         result.Kind switch
         {
             TraceSearchKind.Event => result.IsContextSwitch
@@ -722,6 +768,8 @@ public sealed class FinderForm : Form
             TraceSearchKind.Instance => "(actor instance)",
             TraceSearchKind.Timestamp => "(time)",
             TraceSearchKind.Interval => "(interval)",
+            TraceSearchKind.Help => result.HelpIsView
+                ? "(view help)" : "(help page)",
             _ => "",
         };
 
@@ -735,24 +783,5 @@ public sealed class FinderForm : Form
         _textColumn.Width = Math.Max(200, width);
     }
 
-    private const string HelpText =
-        "Events:\r\n" +
-        "  event <text>  Find events containing <text> (at least 3 chars).\r\n" +
-        "  The whole displayed event text and actor name are searched.\r\n\r\n" +
-        "Actor instances:\r\n" +
-        "  actor <name>  Find instances of actors whose name matches.\r\n" +
-        "  instance <name>  Same as actor.\r\n" +
-        "  actor <name> <n>  Restrict to instance number n (1-based).\r\n\r\n" +
-        "Time:\r\n" +
-        "  time <timestamp>  Center the trace at a timestamp.\r\n" +
-        "  time <start> <end>  Select an interval.\r\n" +
-        "  time between <start> and <end>\r\n" +
-        "  Timestamps accept m:ss.fff.uuu, ss.fff.uuu or seconds;\r\n" +
-        "  us / ms / s suffixes are also accepted.\r\n\r\n" +
-        "Keys:\r\n" +
-        "  F3 / Shift+F3  Next / previous result\r\n" +
-        "  Enter  Go to result\r\n" +
-        "  Ctrl+G  Go to timestamp\r\n" +
-        "  Esc  Close Finder\r\n\r\n" +
-        "TQL where clauses are not supported in this build.";
+    internal const string HelpText = TraceHelpCatalog.FinderSyntax;
 }

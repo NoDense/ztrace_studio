@@ -33,21 +33,28 @@ public sealed class PsfDemoTraceProjector
             objects.ObserveEntry(entry);
         }
         SeedActorCache(objects, options.ActorCache);
+        List<PsfRecord> records = LoadRecords(doc, options.RecordCache);
 
         var firstConverter = new PsfTimestampConverter(doc.Header.Timestamp);
         double minTime = double.PositiveInfinity;
         double maxTime = double.NegativeInfinity;
         var counters = new Dictionary<int, int>();
         var warningRows = new List<TraceWarning>();
+        var stamps = new List<TraceRecordStamp>();
         int recordCount = 0;
 
-        foreach (var record in doc.ReadRecords())
+        foreach (var record in records)
         {
             recordCount++;
             objects.Observe(record);
             double t = firstConverter.ToSeconds(record.RawTimestamp);
             if (t < minTime) minTime = t;
             if (t > maxTime) maxTime = t;
+            stamps.Add(new TraceRecordStamp
+            {
+                Time = t,
+                Index = recordCount - 1,
+            });
 
             if (counters.TryGetValue(record.Core, out int last))
             {
@@ -92,6 +99,7 @@ public sealed class PsfDemoTraceProjector
             TickSeconds = firstConverter.Frequency > 0
                 ? 1.0 / firstConverter.Frequency
                 : 1e-6,
+            RecordStamps = stamps,
         };
         trace.Warnings.AddRange(warningRows);
         var actorsByHandle = CreateActors(trace, objects, options);
@@ -118,7 +126,7 @@ public sealed class PsfDemoTraceProjector
         var fragmentStart = new Dictionary<ulong, double>();
         var formatter = new PsfEventFormatter(objects, doc.Header.WordWidth);
 
-        foreach (var record in doc.ReadRecords())
+        foreach (var record in records)
         {
             double t = converter.ToSeconds(record.RawTimestamp);
             tracker.Observe(record, t, current);
@@ -143,6 +151,7 @@ public sealed class PsfDemoTraceProjector
             }
             HandleSwitch(record, t, ref current, isrStack, fragmentStart,
                 actorsByHandle, trace, tracker);
+            RecordHistory(record, t, objects, formatter, actorsByHandle);
 
             // Thread switches are already represented by the synthesized
             // Context switch rows; every other record goes to the Event Log.
@@ -171,10 +180,161 @@ public sealed class PsfDemoTraceProjector
         trace.Events.Sort((a, b) => a.Time.CompareTo(b.Time));
         trace.Log.Sort((a, b) => a.Time.CompareTo(b.Time));
         trace.ContextSwitches.Sort((a, b) => a.Time.CompareTo(b.Time));
+        foreach (PsfObject obj in objects.Objects
+                     .OrderBy(o => ObjectTypeLabel(o))
+                     .ThenBy(o => o.Name, StringComparer.Ordinal))
+        {
+            trace.Objects.Add(new TraceObject
+            {
+                Type = ObjectTypeLabel(obj),
+                Name = obj.Name,
+                Handle = obj.Handle,
+                Priority = obj.Priority,
+                StackSize = obj.StackSize,
+                History = obj.History.OrderBy(e => e.Time).ToList(),
+            });
+        }
         result.Trace = trace;
         result.RecordCount = recordCount;
         result.LabelCount = trace.Events.Count;
         return result;
+    }
+
+    /// <summary>
+    /// Lightweight object history for Object History / Priority Changes:
+    /// priority_set/PriorityChange updates the actor history, while service
+    /// events whose first handle parameter resolves to a kernel object are
+    /// recorded on that object with their formatted text.
+    /// </summary>
+    private static void RecordHistory(PsfRecord record, double t,
+        PsfObjectTable objects, PsfEventFormatter formatter,
+        Dictionary<ulong, TraceActor> actors)
+    {
+        if (!ZephyrEventTable.Events.TryGetValue(record.Code, out Ev ev))
+            return;
+        int words = Math.Min(record.ParamWordCount, ev.Params.Length);
+        bool priorityEvent = ev.Kind == EvKind.PriorityChange ||
+            (ev.Service != null &&
+             ev.Service.IndexOf("priority_set",
+                 StringComparison.Ordinal) >= 0);
+        if (priorityEvent && words >= 2)
+        {
+            ulong handle = record.Params[0];
+            int priority = (int)(uint)record.Params[1];
+            if (actors.TryGetValue(handle, out TraceActor actor))
+            {
+                if (actor.PriorityHistory.Count < 5000)
+                {
+                    actor.PriorityHistory.Add(new TraceActorPriorityChange
+                    {
+                        Time = t,
+                        Priority = priority,
+                    });
+                }
+                actor.Priority = priority;
+            }
+            if (objects.TryGet(handle, out PsfObject actorObject))
+            {
+                if (actorObject.History.Count < 5000)
+                {
+                    actorObject.History.Add(new TraceObjectEvent
+                    {
+                        Time = t,
+                        Text = "priority -> " + priority,
+                    });
+                }
+            }
+        }
+
+        for (int i = 0; i < words; i++)
+        {
+            ParamSpec spec = ev.Params[i];
+            if (spec.Virtual) continue;
+            if (spec.Type != PsfParamDataType.Handle &&
+                spec.Type != PsfParamDataType.SpecialHandle &&
+                spec.Type != PsfParamDataType.KnownObjectId)
+            {
+                continue;
+            }
+            ulong handle = record.Params[i];
+            if (!objects.TryGet(handle, out PsfObject obj) || obj.IsActor)
+                continue;
+            string text;
+            try
+            {
+                text = formatter.Format(record);
+            }
+            catch
+            {
+                text = ev.Text;
+            }
+            if (obj.History.Count < 5000)
+            {
+                obj.History.Add(new TraceObjectEvent
+                {
+                    Time = t,
+                    Text = text,
+                });
+            }
+            break;
+        }
+    }
+
+    /// <summary>
+    /// Returns the complete record list, reusing the live cache when the
+    /// retained byte prefix is unchanged. Parsing new bytes is the only
+    /// incremental part; projection still rebuilds the trace (documented).
+    /// </summary>
+    private static List<PsfRecord> LoadRecords(PsfDocument doc,
+        PsfRecordCache cache)
+    {
+        if (cache == null)
+        {
+            return doc.ReadRecordsFrom(doc.EventDataOffset, out _);
+        }
+        byte[] data = doc.Data;
+        if (cache.Records.Count > 0 &&
+            cache.EventDataOffset == doc.EventDataOffset &&
+            cache.ParsedLength > 0 &&
+            cache.ParsedLength <= data.Length &&
+            HashPrefix(data, cache.ParsedLength) == cache.PrefixHash)
+        {
+            if (data.Length > cache.ParsedLength)
+            {
+                int start = cache.ParsedLength;
+                List<PsfRecord> appended = doc.ReadRecordsFrom(start,
+                    out int end);
+                if (end > start)
+                {
+                    cache.Records.AddRange(appended);
+                    cache.ParsedLength = end;
+                    cache.PrefixHash = HashPrefix(data, end);
+                }
+            }
+            return cache.Records;
+        }
+
+        List<PsfRecord> full = doc.ReadRecordsFrom(doc.EventDataOffset,
+            out int fullEnd);
+        cache.Records = full;
+        cache.ParsedLength = Math.Max(fullEnd, doc.EventDataOffset);
+        cache.EventDataOffset = doc.EventDataOffset;
+        cache.PrefixHash = HashPrefix(data, cache.ParsedLength);
+        return full;
+    }
+
+    private static ulong HashPrefix(byte[] data, int length)
+    {
+        unchecked
+        {
+            ulong hash = 14695981039346656037UL;
+            for (int i = 0; i < length; i++)
+            {
+                hash ^= data[i];
+                hash *= 1099511628211UL;
+            }
+            return hash;
+        }
     }
 
     private static void SeedActorCache(PsfObjectTable objects,
@@ -475,6 +635,21 @@ public sealed class PsfDemoTraceProjector
         return actors.TryGetValue(target, out var actor) ? actor : null;
     }
 
+    private static string ObjectTypeLabel(PsfObject obj)
+    {
+        if (!string.IsNullOrEmpty(obj.Group)) return obj.Group;
+        return obj.Kind switch
+        {
+            PsfObjectKind.Thread => "Thread",
+            PsfObjectKind.Isr => "ISR",
+            PsfObjectKind.Mutex => "Mutex",
+            PsfObjectKind.Semaphore => "Semaphore",
+            PsfObjectKind.MessageQueue => "MessageQueue",
+            PsfObjectKind.Other => "Other",
+            _ => "Unknown",
+        };
+    }
+
     private static EventKind MapKind(PsfRecord record)
     {
         if (record.Code >= 0x90 && record.Code <= 0x97)
@@ -494,7 +669,7 @@ public sealed class PsfDemoTraceProjector
                 : EventKind.Block,
             EvKind.Return => EventKind.Return,
             EvKind.Timeout => EventKind.Timeout,
-            EvKind.Error => EventKind.Return,
+            EvKind.Error => EventKind.Error,
             _ => EventKind.Notice,
         };
     }

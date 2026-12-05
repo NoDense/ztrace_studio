@@ -15,6 +15,7 @@ public sealed class BookmarkOrganizerForm : Form
 {
     private readonly List<TraceBookmark> _bookmarks;
     private readonly Action _changed;
+    private readonly Action<TraceBookmark> _navigate;
     private readonly ListBox _list = new();
     private readonly TextBox _name = new();
     private readonly TextBox _time = new();
@@ -25,9 +26,16 @@ public sealed class BookmarkOrganizerForm : Form
 
     public BookmarkOrganizerForm(List<TraceBookmark> bookmarks,
         Action changed)
+        : this(bookmarks, changed, null)
+    {
+    }
+
+    public BookmarkOrganizerForm(List<TraceBookmark> bookmarks,
+        Action changed, Action<TraceBookmark> navigate)
     {
         _bookmarks = bookmarks ?? new List<TraceBookmark>();
         _changed = changed;
+        _navigate = navigate;
 
         Text = "Bookmark Organizer";
         ClientSize = new Size(520, 360);
@@ -53,7 +61,17 @@ public sealed class BookmarkOrganizerForm : Form
                     : bookmark.Name;
             }
         };
-        _list.SelectedIndexChanged += (_, _) => LoadSelected();
+        _list.SelectedIndexChanged += (_, _) =>
+        {
+            LoadSelected();
+            // Official organizer navigates the Trace View when a bookmark
+            // node is clicked (Application.decompiled.cs:191491).
+            if (!_updating && _navigate != null &&
+                _list.SelectedItem is TraceBookmark bookmark)
+            {
+                _navigate(bookmark);
+            }
+        };
 
         var nameLabel = new Label
         {

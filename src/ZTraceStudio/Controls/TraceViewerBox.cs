@@ -21,6 +21,7 @@ public sealed class TraceViewerBox : Control
     // Geometry extracted from the official Tracealyzer 4.12 implementation.
     private const int HeaderHeight = 24;
     private const int LegendHeight = 132;
+    private const int FieldHeaderHeight = 16;
     private const int AxisWidth = 86;
     private const int BarLeftPad = 4;
     private const int FieldGap = 40;
@@ -49,6 +50,7 @@ public sealed class TraceViewerBox : Control
     private static readonly Color TimeoutFill = Color.FromArgb(0xFF, 0xA5, 0x00); // Orange
     private static readonly Color UserFill = Color.FromArgb(0xFF, 0xFF, 0x00);    // Yellow
     private static readonly Color NoticeFill = Color.FromArgb(0xB4, 0xD2, 0xFF);  // notice
+    private static readonly Color ErrorFill = Color.FromArgb(0xCD, 0x5C, 0x5C);   // IndianRed
     private static readonly Color DelayFill = Color.White;
     private static readonly Color ReturnBorder = Color.FromArgb(0x22, 0x8B, 0x22);
     private static readonly Color BlockBorder = Color.Red;
@@ -67,6 +69,13 @@ public sealed class TraceViewerBox : Control
     private readonly List<FragmentHit> _fragmentHits = new();
     private readonly List<ActorHit> _actorHits = new();
     private readonly List<CheckHit> _checkHits = new();
+    private readonly List<LegendRowHit> _legendRows = new();
+    private Rectangle _horizontalLegendBounds;
+    private bool _legendMenuPending;
+    private Point _legendMenuPoint;
+    private TraceActor _legendMenuActor;
+    private ContextMenuStrip _legendMenu;
+    private ContextMenuStrip _viewMenu;
 
     private DemoTrace _trace;
     private double _windowSeconds = 0.1;
@@ -108,6 +117,9 @@ public sealed class TraceViewerBox : Control
     private double _eventBottom;
     private int _laneHeight = 24;
     private bool _horizontalFieldVisible;
+    private double _horizontalBandTop;
+    private double _horizontalBandHeight;
+    private List<TraceFieldConfig> _fieldConfigs = new();
 
     private bool _dragging;
     private Point _dragStart;
@@ -122,7 +134,26 @@ public sealed class TraceViewerBox : Control
         TraceFieldDisplayMode.Gantt;
     private bool _showSmallFragmentMarkers;
     private bool _showEventHotspots = true;
+    private bool _showInstanceLines;
     private bool _showDynamicLegend = true;
+    private bool _showBookmarks = true;
+    private bool _showEvents = true;
+    private bool _showActorNames = true;
+    private readonly VScrollBar _vScroll = new();
+    private readonly HScrollBar _hScroll = new();
+    private readonly Dictionary<TraceEventLabel, LabelAnimation> _labelAnim = new();
+    private readonly Dictionary<TraceEventLabel, double> _labelLast = new();
+    private readonly Timer _labelAnimTimer = new() { Interval = 16 };
+    private readonly Timer _zoomAnimTimer = new() { Interval = 16 };
+    private const int ZoomAnimationMs = 350;
+    private bool _zoomAnimating;
+    private double _zoomFromWindow;
+    private double _zoomFromEnd;
+    private double _zoomToWindow;
+    private double _zoomToEnd;
+    private int _zoomFrame;
+    private int _zoomFrames;
+    private bool _syncingScroll;
     private List<TraceBookmark> _bookmarks = new();
     private static readonly Pen SmallMarkerBlack = new(Color.Black, 2f);
     private static readonly Pen SmallMarkerWhite = new(Color.White, 2f);
@@ -141,18 +172,64 @@ public sealed class TraceViewerBox : Control
                  ControlStyles.UserPaint, true);
         Cursor = Cursors.Cross;
         TabStop = true;
+        // Horizontal time bar: bottom-docked. Added before the VScroll so the
+        // VScroll docks first and the HScroll does not run underneath it.
+        _hScroll.Dock = DockStyle.Bottom;
+        _hScroll.Height = SystemInformation.HorizontalScrollBarHeight;
+        _hScroll.Visible = false;
+        _hScroll.TabStop = false;
+        _hScroll.ValueChanged += HScroll_ValueChanged;
+        Controls.Add(_hScroll);
+        // Official je.m_c: a right-docked time scrollbar reserving 16 px.
+        _vScroll.Dock = DockStyle.Right;
+        _vScroll.Width = SystemInformation.VerticalScrollBarWidth;
+        _vScroll.Visible = false;
+        _vScroll.TabStop = false;
+        _vScroll.ValueChanged += VScroll_ValueChanged;
+        Controls.Add(_vScroll);
+        _zoomAnimTimer.Tick += ZoomAnimTimer_Tick;
+        _labelAnimTimer.Tick += (_, _) =>
+        {
+            if (_labelAnim.Count == 0)
+            {
+                _labelAnimTimer.Stop();
+                return;
+            }
+            Invalidate();
+        };
+        VisibleChanged += (_, _) =>
+        {
+            if (Visible) return;
+            _labelAnimTimer.Stop();
+            _labelAnim.Clear();
+            _labelLast.Clear();
+        };
     }
 
     public event EventHandler<TraceSelectionEventArgs> SelectionChanged;
     public event EventHandler ViewChanged;
     public event EventHandler VisibilityChanged;
+
+    /// <summary>View > Add Field... / Setup Fields... requested.</summary>
+    public event EventHandler AddFieldRequested;
+    public event EventHandler FieldsSetupRequested;
+
+    /// <summary>Canvas object menu > Object History / Blocking Time.</summary>
+    public event EventHandler<TraceActor> ObjectHistoryRequested;
+    public event EventHandler<TraceActor> BlockingTimeRequested;
     public event EventHandler ViewOptionsChanged;
 
     /// <summary>Add Bookmark from the canvas context menu (time).</summary>
     public event EventHandler<double> BookmarkRequested;
 
+    /// <summary>Remove Bookmark from the canvas context menu.</summary>
+    public event EventHandler<TraceBookmark> BookmarkRemoveRequested;
+
     /// <summary>Set as Relative Time Zero from the canvas context menu.</summary>
     public event EventHandler<double> RelativeTimeZeroRequested;
+
+    /// <summary>Open the Measure tool from the interval context menu.</summary>
+    public event EventHandler MeasureRequested;
 
     public List<TraceBookmark> Bookmarks
     {
@@ -235,6 +312,19 @@ public sealed class TraceViewerBox : Control
         }
     }
 
+    /// <summary>Faint dashed boundaries at each actor instance start.</summary>
+    public bool ShowInstanceLines
+    {
+        get => _showInstanceLines;
+        set
+        {
+            if (_showInstanceLines == value) return;
+            _showInstanceLines = value;
+            Invalidate();
+            ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
     /// <summary>
     /// Official View > Show Dynamic Legend. True draws the actor names in a
     /// header above the vertical lanes (or a left name column horizontally);
@@ -247,6 +337,45 @@ public sealed class TraceViewerBox : Control
         {
             if (_showDynamicLegend == value) return;
             _showDynamicLegend = value;
+            Invalidate();
+            ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Official View > Show Bookmarks (default on).</summary>
+    public bool ShowBookmarks
+    {
+        get => _showBookmarks;
+        set
+        {
+            if (_showBookmarks == value) return;
+            _showBookmarks = value;
+            Invalidate();
+            ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Official View > Show Events (default on).</summary>
+    public bool ShowEvents
+    {
+        get => _showEvents;
+        set
+        {
+            if (_showEvents == value) return;
+            _showEvents = value;
+            Invalidate();
+            ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Official View > Show Actor Names (default on).</summary>
+    public bool ShowActorNames
+    {
+        get => _showActorNames;
+        set
+        {
+            if (_showActorNames == value) return;
+            _showActorNames = value;
             Invalidate();
             ViewOptionsChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -274,12 +403,15 @@ public sealed class TraceViewerBox : Control
     /// </summary>
     public void UpdateTrace(DemoTrace trace, bool preserveView)
     {
+        StopZoomAnimation();
         double previousEnd = _viewEnd;
         bool wasFollowing = _follow;
 
         _trace = trace;
         _selection = null;
         _hoverLabel = null;
+        _labelAnim.Clear();
+        _labelLast.Clear();
 
         if (!preserveView)
         {
@@ -307,6 +439,7 @@ public sealed class TraceViewerBox : Control
         {
             double clamped = Math.Max(MinWindowSeconds(), value);
             if (Math.Abs(clamped - _windowSeconds) < 1e-9) return;
+            StopZoomAnimation();
             _windowSeconds = clamped;
             NormalizeWindow();
             Invalidate();
@@ -351,6 +484,9 @@ public sealed class TraceViewerBox : Control
         {
             if (_vertical == value) return;
             _vertical = value;
+            _labelAnim.Clear();
+            _labelLast.Clear();
+            SyncScrollBar();
             Invalidate();
         }
     }
@@ -367,6 +503,9 @@ public sealed class TraceViewerBox : Control
     }
 
     public TraceSelectionEventArgs Selection => _selection;
+
+    /// <summary>Selected bookmark marker, or null.</summary>
+    public TraceBookmark SelectedBookmark => _selection?.Bookmark;
 
     /// <summary>All selected objects; head is the current selection.</summary>
     public IReadOnlyList<TraceSelectionEventArgs> Selections => _selections;
@@ -420,6 +559,14 @@ public sealed class TraceViewerBox : Control
     public double ViewStart => Window().Start;
 
     /// <summary>Visible time range, used by the CPU Load Graph sync.</summary>
+    /// <summary>Paint width excluding the right-docked time scrollbar.</summary>
+    private int SurfaceWidth => Math.Max(1,
+        ClientSize.Width - (_vScroll.Visible ? _vScroll.Width : 0));
+
+    /// <summary>Paint height excluding the bottom time scrollbar.</summary>
+    private int SurfaceHeight => Math.Max(1,
+        ClientSize.Height - (_hScroll.Visible ? _hScroll.Height : 0));
+
     public (double Start, double End) ViewRange => Window();
 
     /// <summary>Selected interval; equal endpoints mean a timestamp.</summary>
@@ -445,9 +592,29 @@ public sealed class TraceViewerBox : Control
         }
     }
 
+    /// <summary>
+    /// Official Shift+click measurement: from the playhead, current object
+    /// selection, or the visible window start, to the clicked time.
+    /// </summary>
+    public void MeasureTo(double time)
+    {
+        if (_trace == null) return;
+        double anchor = _hasCurrentTime
+            ? _currentTime
+            : (_selection?.Time ?? ViewStart);
+        anchor = Math.Max(_trace.Start, Math.Min(_trace.End, anchor));
+        time = Math.Max(_trace.Start, Math.Min(_trace.End, time));
+        SetTimeSelection(Math.Min(anchor, time), Math.Max(anchor, time));
+    }
+
     public void SetTimeSelection(double start, double end)
     {
         if (_trace == null) return;
+        if (double.IsNaN(start) || double.IsInfinity(start) ||
+            double.IsNaN(end) || double.IsInfinity(end))
+        {
+            return;
+        }
         if (end < start) (start, end) = (end, start);
         start = Math.Max(_trace.Start, start);
         end = Math.Min(_trace.End, end);
@@ -513,11 +680,52 @@ public sealed class TraceViewerBox : Control
     public void PanBy(double seconds)
     {
         if (_trace == null) return;
+        StopZoomAnimation();
         _follow = false;
         _viewEnd += seconds;
         NormalizeWindow();
         Invalidate();
         ViewChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Sets actor visibility from the Docked Legend.</summary>
+    public void SetActorVisible(TraceActor actor, bool visible)
+    {
+        if (actor == null || actor.Visible == visible) return;
+        actor.Visible = visible;
+        VisibilityChanged?.Invoke(this, EventArgs.Empty);
+        Invalidate();
+    }
+
+    /// <summary>Legend context menu: show every actor.</summary>
+    public void ShowAllActors() => ApplyLegendVisibility(null, false, false);
+
+    /// <summary>Legend context menu: hide every actor.</summary>
+    public void ShowNoneActors() => ApplyLegendVisibility(null, true, false);
+
+    /// <summary>Legend context menu: show only the given actor.</summary>
+    public void ShowOnlyActor(TraceActor actor) =>
+        ApplyLegendVisibility(actor, true, true);
+
+    private void ApplyLegendVisibility(TraceActor only, bool hideAll,
+        bool showOnly)
+    {
+        if (_trace == null) return;
+        bool changed = false;
+        foreach (TraceActor actor in _trace.Actors)
+        {
+            bool visible = showOnly
+                ? ReferenceEquals(actor, only) ||
+                  (only != null && string.Equals(actor.Name, only.Name,
+                      StringComparison.Ordinal))
+                : !hideAll;
+            if (actor.Visible == visible) continue;
+            actor.Visible = visible;
+            changed = true;
+        }
+        if (!changed) return;
+        VisibilityChanged?.Invoke(this, EventArgs.Empty);
+        Invalidate();
     }
 
     /// <summary>Official TimelineClear: clears object and time selections.</summary>
@@ -538,6 +746,25 @@ public sealed class TraceViewerBox : Control
         Invalidate();
     }
 
+    /// <summary>
+    /// Official bookmark selection (jd): clicking a flag selects the bookmark
+    /// so Selection Details can show its name/time/comment.
+    /// </summary>
+    public void SelectBookmark(TraceBookmark bookmark, bool ensureVisible = true)
+    {
+        if (bookmark == null) return;
+        SetCurrentTime(bookmark.Time);
+        _selection = new TraceSelectionEventArgs
+        {
+            Time = bookmark.Time,
+            Bookmark = bookmark,
+            Source = TraceSelectionSource.Bookmark,
+        };
+        if (ensureVisible) EnsureTimeVisible(bookmark.Time);
+        SelectionChanged?.Invoke(this, _selection);
+        Invalidate();
+    }
+
     public void SelectEvent(TraceEventLabel ev, bool ensureVisible = true)
     {
         if (ev == null) return;
@@ -551,6 +778,111 @@ public sealed class TraceViewerBox : Control
                 e.SourceId == ev.SourceId) ?? ev;
         }
         Select(resolved, ensureVisible);
+    }
+
+    /// <summary>Adds one event to the selection (Ctrl+click equivalent).</summary>
+    public void SelectEventAdditive(TraceEventLabel ev)
+    {
+        if (ev == null) return;
+        TraceEventLabel resolved = ev.SourceId == 0
+            ? ev
+            : _trace?.Events.FirstOrDefault(e =>
+                e.SourceId == ev.SourceId) ?? ev;
+        Select(resolved, ensureVisible: true,
+            source: TraceSelectionSource.Event, additive: true);
+    }
+
+    /// <summary>
+    /// Restores a multi-selection after a live trace rebuild. Actor objects
+    /// are re-resolved by name, events by SourceId and fragments by time;
+    /// bookmarks are matched by name and timestamp. The original order is
+    /// preserved so the head selection stays the same.
+    /// </summary>
+    public void RestoreSelections(
+        IReadOnlyList<TraceSelectionEventArgs> previous)
+    {
+        if (_trace == null || previous == null || previous.Count == 0)
+            return;
+        var restored = new List<TraceSelectionEventArgs>();
+        foreach (TraceSelectionEventArgs old in previous)
+        {
+            if (old == null) continue;
+            if (old.Bookmark != null)
+            {
+                TraceBookmark bookmark = _bookmarks?.FirstOrDefault(b =>
+                    b != null && string.Equals(b.Name, old.Bookmark.Name,
+                        StringComparison.Ordinal) &&
+                    Math.Abs(b.Time - old.Bookmark.Time) <=
+                        _trace.TickSeconds);
+                if (bookmark != null)
+                {
+                    restored.Add(new TraceSelectionEventArgs
+                    {
+                        Time = bookmark.Time,
+                        Bookmark = bookmark,
+                        Source = TraceSelectionSource.Bookmark,
+                    });
+                }
+                continue;
+            }
+
+            TraceActor actor = old.Actor == null
+                ? null
+                : _trace.Actors.FirstOrDefault(a =>
+                    string.Equals(a.Name, old.Actor.Name,
+                        StringComparison.Ordinal));
+            if (old.Label != null)
+            {
+                TraceEventLabel label = old.Label.SourceId == 0
+                    ? null
+                    : _trace.Events.FirstOrDefault(e =>
+                        e.SourceId == old.Label.SourceId);
+                if (label == null && actor != null)
+                {
+                    label = _trace.Events.FirstOrDefault(e =>
+                        ReferenceEquals(e.Actor, actor) &&
+                        string.Equals(e.Text, old.Label.Text,
+                            StringComparison.Ordinal) &&
+                        Math.Abs(e.Time - old.Time) <=
+                            _trace.TickSeconds);
+                }
+                if (label != null)
+                {
+                    TraceFragment fragment = label.Actor.Fragments
+                        .FirstOrDefault(f => f.Start <= label.Time &&
+                            label.Time <= f.End);
+                    restored.Add(new TraceSelectionEventArgs
+                    {
+                        Actor = label.Actor,
+                        Time = label.Time,
+                        Fragment = fragment,
+                        Label = label,
+                        Source = TraceSelectionSource.Event,
+                    });
+                    continue;
+                }
+            }
+            if (actor == null) continue;
+
+            TraceFragment hit = actor.Fragments.FirstOrDefault(f =>
+                f.Start <= old.Time && old.Time <= f.End);
+            restored.Add(new TraceSelectionEventArgs
+            {
+                Actor = actor,
+                Time = old.Time,
+                Fragment = hit,
+                Label = old.Source == TraceSelectionSource.Event
+                    ? NearestEvent(actor, old.Time)
+                    : null,
+                Source = old.Source,
+            });
+        }
+
+        _selections.Clear();
+        _selections.AddRange(restored);
+        if (_selections.Count > 0) SetCurrentTime(_selections[0].Time);
+        SelectionChanged?.Invoke(this, _selection);
+        Invalidate();
     }
 
     /// <summary>
@@ -603,6 +935,62 @@ public sealed class TraceViewerBox : Control
         if (ensureVisible) EnsureTimeVisible(instance.Start);
         SelectionChanged?.Invoke(this, _selection);
         Invalidate();
+    }
+
+    /// <summary>
+    /// Official dynamic-legend navigation: left click finds the previous
+    /// instance of the actor, right click the next. Without a current
+    /// selection the view center is the reference; at the ends the first or
+    /// last instance is selected so the click always lands on the actor.
+    /// </summary>
+    private void SelectAdjacentInstance(TraceActor actor, bool previous)
+    {
+        if (actor == null || _trace == null) return;
+        List<TraceInstance> instances = TraceInstanceQueries.ForActor(actor);
+        if (instances.Count == 0)
+        {
+            SelectActorAt(actor, _hasCurrentTime
+                ? _currentTime
+                : ViewStart + WindowSeconds / 2.0);
+            return;
+        }
+
+        TraceInstance current = null;
+        if (_selection != null && ReferenceEquals(_selection.Actor, actor))
+        {
+            current = _selection.Fragment != null
+                ? TraceInstanceQueries.FindByFragment(instances,
+                    _selection.Fragment)
+                : TraceInstanceQueries.FindByTime(instances,
+                    _selection.Time);
+        }
+
+        TraceInstance target = null;
+        if (current != null)
+        {
+            target = previous
+                ? TraceInstanceQueries.Previous(instances, current)
+                : TraceInstanceQueries.Next(instances, current);
+        }
+        if (target == null)
+        {
+            double reference = _hasCurrentTime
+                ? _currentTime
+                : (_selection?.Time ?? ViewStart + WindowSeconds / 2.0);
+            if (previous)
+            {
+                target = instances.LastOrDefault(i =>
+                    i.Start < reference - 1e-12);
+                if (target == null) target = instances[0];
+            }
+            else
+            {
+                target = instances.FirstOrDefault(i =>
+                    i.Start > reference + 1e-12);
+                if (target == null) target = instances[instances.Count - 1];
+            }
+        }
+        SelectInstance(target);
     }
 
     /// <summary>Selects an actor at a time (fragment when running).</summary>
@@ -684,6 +1072,12 @@ public sealed class TraceViewerBox : Control
     public void SetView(double start, double end)
     {
         if (_trace == null) return;
+        if (double.IsNaN(start) || double.IsInfinity(start) ||
+            double.IsNaN(end) || double.IsInfinity(end))
+        {
+            return;
+        }
+        StopZoomAnimation();
         double window = Math.Max(MinWindowSeconds(), end - start);
         _windowSeconds = window;
         _viewEnd = start + window;
@@ -694,11 +1088,14 @@ public sealed class TraceViewerBox : Control
     }
 
     public void ZoomIn() => ZoomAt(0.5, 0.5);
+    public void ZoomIn(bool animate) => ZoomAt(0.5, 0.5, animate);
     public void ZoomOut() => ZoomAt(2.0, 0.5);
+    public void ZoomOut(bool animate) => ZoomAt(2.0, 0.5, animate);
 
     public void Fit()
     {
         if (_trace == null) return;
+        StopZoomAnimation();
         _windowSeconds = Math.Max(MinWindowSeconds(),
             _trace.End - _trace.Start);
         _viewEnd = _trace.End;
@@ -741,20 +1138,163 @@ public sealed class TraceViewerBox : Control
         if (start < allowedStart) start = allowedStart;
         if (start + window > allowedEnd) start = allowedEnd - window;
         _viewEnd = start + window;
+        SyncScrollBar();
     }
 
-    private void ZoomAt(double factor, double anchorFraction)
+    /// <summary>
+    /// Maps the visible window onto the official right-hand VScrollBar.
+    /// Values are milliseconds from the trace start; the thumb size is the
+    /// visible window so a drag is a direct pan.
+    /// </summary>
+    private void SyncScrollBar()
+    {
+        if (_syncingScroll) return;
+        if (_trace == null)
+        {
+            if (_vScroll.Visible) _vScroll.Visible = false;
+            if (_hScroll.Visible) _hScroll.Visible = false;
+            return;
+        }
+
+        double span = Math.Max(0, _trace.End - _trace.Start);
+        double window = Math.Max(MinWindowSeconds(),
+            Math.Min(_windowSeconds, Math.Max(span, MinWindowSeconds())));
+        long maxUnits = (long)Math.Round(span * 1000.0);
+        long largeUnits = (long)Math.Round(window * 1000.0);
+        ScrollBar active = _vertical
+            ? (ScrollBar)_vScroll
+            : (ScrollBar)_hScroll;
+        ScrollBar inactive = _vertical
+            ? (ScrollBar)_hScroll
+            : (ScrollBar)_vScroll;
+        if (span <= window + 1e-9 || maxUnits <= largeUnits + 1)
+        {
+            if (_vScroll.Visible) _vScroll.Visible = false;
+            if (_hScroll.Visible) _hScroll.Visible = false;
+            return;
+        }
+
+        int max = (int)Math.Min(int.MaxValue, maxUnits);
+        int large = (int)Math.Max(1, Math.Min(max, largeUnits));
+        _syncingScroll = true;
+        try
+        {
+            inactive.Visible = false;
+            active.Visible = true;
+            active.Minimum = 0;
+            active.Maximum = max;
+            active.LargeChange = large;
+            active.SmallChange = Math.Max(1, large / 10);
+            var (start, _) = Window();
+            int value = (int)Math.Round(
+                (start - _trace.Start) * 1000.0);
+            int maxValue = Math.Max(0, max - large);
+            value = Math.Max(0, Math.Min(maxValue, value));
+            if (active.Value != value) active.Value = value;
+        }
+        finally
+        {
+            _syncingScroll = false;
+        }
+    }
+
+    private void VScroll_ValueChanged(object sender, EventArgs e) =>
+        ScrollValueChanged(_vScroll, vertical: true);
+
+    private void HScroll_ValueChanged(object sender, EventArgs e) =>
+        ScrollValueChanged(_hScroll, vertical: false);
+
+    private void ScrollValueChanged(ScrollBar bar, bool vertical)
+    {
+        if (_syncingScroll || _trace == null || _vertical != vertical)
+            return;
+        double window = _windowSeconds;
+        double maxStart = Math.Max(_trace.Start, _trace.End - window);
+        double start = _trace.Start + bar.Value / 1000.0;
+        start = Math.Max(_trace.Start, Math.Min(maxStart, start));
+        _follow = false;
+        _viewEnd = start + window;
+        NormalizeWindow();
+        Invalidate();
+        ViewChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        SyncScrollBar();
+    }
+
+    private void ZoomAt(double factor, double anchorFraction,
+        bool animate = false)
     {
         if (_trace == null) return;
-        var (oldStart, _) = Window();
+        StopZoomAnimation();
+        var (oldStart, oldEnd) = Window();
         double anchor = oldStart + _windowSeconds * anchorFraction;
         double newWindow = Math.Max(MinWindowSeconds(),
             _windowSeconds * factor);
         double newStart = anchor - newWindow * anchorFraction;
-        _windowSeconds = newWindow;
-        _viewEnd = newStart + newWindow;
+        double allowedStart = _trace.Start - newWindow / 5.0;
+        double allowedEnd = _trace.End + newWindow / 5.0;
+        if (newStart < allowedStart) newStart = allowedStart;
+        if (newStart + newWindow > allowedEnd)
+            newStart = allowedEnd - newWindow;
+        double newEnd = newStart + newWindow;
+
+        if (!animate)
+        {
+            _windowSeconds = newWindow;
+            _viewEnd = newEnd;
+            _follow = false;
+            NormalizeWindow();
+            Invalidate();
+            ViewChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        _zoomFromWindow = _windowSeconds;
+        _zoomFromEnd = oldEnd;
+        _zoomToWindow = newWindow;
+        _zoomToEnd = newEnd;
+        _zoomFrame = 0;
+        _zoomFrames = Math.Max(1, (ZoomAnimationMs + 15) / 16);
+        _zoomAnimating = true;
+        _zoomAnimTimer.Start();
+        Invalidate();
+    }
+
+    private void StopZoomAnimation()
+    {
+        if (!_zoomAnimating) return;
+        _zoomAnimating = false;
+        _zoomAnimTimer.Stop();
+    }
+
+    private void ZoomAnimTimer_Tick(object sender, EventArgs e)
+    {
+        if (!_zoomAnimating || _trace == null)
+        {
+            StopZoomAnimation();
+            return;
+        }
+        // Frame-based progression keeps the animation visible even when a
+        // heavy repaint blocks the UI thread between timer ticks.
+        _zoomFrame++;
+        double t = _zoomFrame / (double)_zoomFrames;
+        if (t >= 1.0) t = 1.0;
+        double ease = 1.0 - Math.Pow(1.0 - t, 3);
+        _windowSeconds = _zoomFromWindow +
+                         (_zoomToWindow - _zoomFromWindow) * ease;
+        _viewEnd = _zoomFromEnd +
+                   (_zoomToEnd - _zoomFromEnd) * ease;
         _follow = false;
-        NormalizeWindow();
+        if (t >= 1.0)
+        {
+            _zoomAnimating = false;
+            _zoomAnimTimer.Stop();
+            NormalizeWindow();
+        }
         Invalidate();
         ViewChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -786,6 +1326,8 @@ public sealed class TraceViewerBox : Control
         _fragmentHits.Clear();
         _actorHits.Clear();
         _checkHits.Clear();
+        _legendRows.Clear();
+        _horizontalLegendBounds = Rectangle.Empty;
 
         if (_trace == null)
         {
@@ -816,11 +1358,14 @@ public sealed class TraceViewerBox : Control
     private void DrawVertical(Graphics g)
     {
         var (start, end) = Window();
-        int width = ClientSize.Width;
-        int height = ClientSize.Height;
+        int width = SurfaceWidth;
+        int height = SurfaceHeight;
 
         PrepareActorVisibility(start, end);
-        _dataTop = HeaderHeight + (ShowDynamicLegend ? LegendHeight : 0) + 10;
+        int fieldHeader = _fieldConfigs.Count > 0 && ShowDynamicLegend
+            ? FieldHeaderHeight : 0;
+        _dataTop = HeaderHeight +
+                   (ShowDynamicLegend ? LegendHeight + fieldHeader : 0) + 10;
         _dataBottom = height - 10;
         _scheduleLeft = 6;
         var columns = BuildActorColumns();
@@ -848,6 +1393,10 @@ public sealed class TraceViewerBox : Control
             DrawVerticalLegend(g, columns);
         }
         DrawVerticalBackground(g, columns, start, end);
+        if (_fieldConfigs.Count > 0)
+        {
+            DrawVerticalFieldSeparators(g, columns);
+        }
         DrawVerticalStates(g, start, end);
         if (columns.Count > 0)
         {
@@ -870,14 +1419,50 @@ public sealed class TraceViewerBox : Control
     private void DrawHorizontal(Graphics g)
     {
         var (start, end) = Window();
-        int width = ClientSize.Width;
-        int height = ClientSize.Height;
+        int width = SurfaceWidth;
+        int height = SurfaceHeight;
         PrepareActorVisibility(start, end);
         var actors = VisibleActors();
 
-        int nameWidth = ShowDynamicLegend ? 168 : 0;
+        // Official horizontal layout: the actor legend is a field on the
+        // right (TraceView_Horizontal.xml) and the time plot occupies the
+        // space to its left. Background legend mode has no legend field and
+        // paints actor names inside the lanes instead.
+        bool showLegend = ShowDynamicLegend;
+        int legendWidth = showLegend ? 168 : 0;
+        int legendGap = showLegend ? FieldGap : 0;
+        if (width - 12 - legendWidth - legendGap < 200)
+        {
+            // Too narrow for both fields; let the time plot win.
+            showLegend = false;
+            legendWidth = 0;
+            legendGap = 0;
+        }
         const int bottomReserve = 34;   // time axis below everything
         int top = HeaderHeight + 4;
+        _horizontalBandTop = top;
+        _horizontalBandHeight = 0;
+
+        // Official horizontal Dynamic Legend includes the rotated Actor
+        // Names field above the scheduling lanes (spec_2.md §3.5). Reserve
+        // its text-width extent, capped so the lanes keep usable height.
+        if (showLegend && _showActorNames)
+        {
+            double maxNameWidth = 0;
+            foreach (var actor in actors)
+            {
+                double nameWidth = g.MeasureString(actor.Name, _fontActor,
+                    1000, StringFormat.GenericTypographic).Width;
+                if (nameWidth > maxNameWidth) maxNameWidth = nameWidth;
+            }
+            int bandHeight = (int)Math.Min(maxNameWidth + 76,
+                Math.Max(60, height / 5));
+            if (bandHeight >= 60) _horizontalBandHeight = bandHeight;
+        }
+
+        int laneTop = top + (_horizontalBandHeight > 0
+            ? (int)_horizontalBandHeight + 4
+            : 0);
 
         // The Event Field is a horizontal strip below the lanes. Rotated
         // labels are as tall as their text is wide, so size it from the
@@ -897,7 +1482,7 @@ public sealed class TraceViewerBox : Control
         }
 
         int laneTarget = BarThickness + 8;   // 4 px top + bar + 4 px bottom
-        int availableForField = height - top - FieldGap - bottomReserve -
+        int availableForField = height - laneTop - FieldGap - bottomReserve -
                                 actors.Count * laneTarget;
         int eventHeight = actors.Count == 0
             ? 0
@@ -905,7 +1490,7 @@ public sealed class TraceViewerBox : Control
                 Math.Max(0, availableForField));
         if (eventHeight < 42) eventHeight = 0;   // no room for labels
 
-        int laneArea = height - top - bottomReserve -
+        int laneArea = height - laneTop - bottomReserve -
                        (eventHeight > 0 ? eventHeight + FieldGap : 0);
         int laneHeight = actors.Count == 0
             ? 0
@@ -914,40 +1499,150 @@ public sealed class TraceViewerBox : Control
 
         _laneHeight = Math.Max(11, laneHeight);
         _horizontalFieldVisible = eventHeight > 0;
-        _dataTop = top;
+        _dataTop = laneTop;
         // Keep a banded background even when every lane is hidden.
         _dataBottom = actors.Count == 0
-            ? top + Math.Max(40, laneArea)
-            : top + actors.Count * laneHeight;
-        _scheduleLeft = nameWidth;
-        _scheduleRight = width - 12;
-        _eventLeft = nameWidth;
-        _eventRight = width - 12;
+            ? laneTop + Math.Max(40, laneArea)
+            : laneTop + actors.Count * laneHeight;
+        _scheduleLeft = 0;
+        _scheduleRight = Math.Max(80,
+            width - 12 - legendWidth - legendGap);
+        _eventLeft = _scheduleLeft;
+        _eventRight = _scheduleRight;
         _eventTop = _dataBottom + FieldGap;
         _eventBottom = _eventTop + eventHeight;
 
-        DrawHorizontalHeader(g, actors, laneHeight);
+        DrawHorizontalHeader(g, actors, laneHeight, showLegend);
+        if (showLegend && _showActorNames && _horizontalBandHeight > 0)
+        {
+            DrawHorizontalActorBand(g, actors, start, end);
+        }
         DrawHorizontalTimeBands(g, start, end);
-        DrawHorizontalGrid(g, actors, laneHeight, start, end, nameWidth);
-        DrawHorizontalFragments(g, actors, laneHeight, start, end, nameWidth);
+        DrawHorizontalTopRuler(g, start, end);
+        DrawHorizontalGrid(g, actors, laneHeight, start, end, showLegend);
+        DrawHorizontalFragments(g, actors, laneHeight, start, end);
         if (eventHeight > 0)
         {
             DrawHorizontalEventLabels(g, actors, laneHeight, start, end);
         }
-        DrawHorizontalTimeAxis(g, start, end, nameWidth);
+        DrawHorizontalTimeAxis(g, start, end);
+        if (showLegend)
+        {
+            DrawHorizontalLegend(g, actors, legendWidth);
+        }
         DrawBookmarks(g, start, end);
         DrawPlayhead(g, start, end);
         DrawWindowLabels(g);
     }
 
+    /// <summary>Field groups configured by View > Setup Fields...</summary>
+    public IReadOnlyList<TraceFieldConfig> FieldConfig =>
+        _fieldConfigs.Select(f => f.Clone()).ToList();
+
+    public void SetFieldConfig(IEnumerable<TraceFieldConfig> fields)
+    {
+        _fieldConfigs = fields == null
+            ? new List<TraceFieldConfig>()
+            : fields.Select(f => f.Clone()).ToList();
+        _paintVisibleActors = null;
+        Invalidate();
+    }
+
+    private sealed class FieldGroup
+    {
+        public string Name;
+        public readonly List<TraceActor> Actors = new();
+    }
+
+    /// <summary>
+    /// Orders actors by the configured fields, then appends unassigned
+    /// actors by priority. With no configuration the historical priority
+    /// order is used.
+    /// </summary>
+    private List<TraceActor> OrderActors(IEnumerable<TraceActor> source)
+    {
+        var list = source.ToList();
+        if (_fieldConfigs.Count == 0)
+        {
+            return list.OrderByDescending(a => a.Priority).ToList();
+        }
+        var assigned = new HashSet<TraceActor>();
+        var result = new List<TraceActor>();
+        foreach (TraceFieldConfig field in _fieldConfigs)
+        {
+            foreach (string name in field.Actors)
+            {
+                foreach (TraceActor actor in list)
+                {
+                    if (assigned.Contains(actor)) continue;
+                    if (!string.Equals(actor.Name, name,
+                            StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    assigned.Add(actor);
+                    result.Add(actor);
+                }
+            }
+        }
+        foreach (TraceActor actor in list
+                     .OrderByDescending(a => a.Priority))
+        {
+            if (assigned.Add(actor)) result.Add(actor);
+        }
+        return result;
+    }
+
+    private List<FieldGroup> BuildFieldGroups(bool includeHidden)
+    {
+        var source = _trace.Actors
+            .Where(a => includeHidden || a.Visible).ToList();
+        var groups = new List<FieldGroup>();
+        if (_fieldConfigs.Count == 0)
+        {
+            var all = new FieldGroup { Name = "Actors" };
+            all.Actors.AddRange(OrderActors(source));
+            groups.Add(all);
+            return groups;
+        }
+        var assigned = new HashSet<TraceActor>();
+        foreach (TraceFieldConfig field in _fieldConfigs)
+        {
+            var group = new FieldGroup { Name = field.Name };
+            foreach (string name in field.Actors)
+            {
+                foreach (TraceActor actor in source)
+                {
+                    if (assigned.Contains(actor)) continue;
+                    if (!string.Equals(actor.Name, name,
+                            StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    assigned.Add(actor);
+                    group.Actors.Add(actor);
+                }
+            }
+            groups.Add(group);
+        }
+        var remaining = source.Where(a => !assigned.Contains(a))
+            .OrderByDescending(a => a.Priority).ToList();
+        if (remaining.Count > 0)
+        {
+            var other = new FieldGroup { Name = "Unassigned" };
+            other.Actors.AddRange(remaining);
+            groups.Add(other);
+        }
+        return groups;
+    }
+
     private List<TraceActor> VisibleActors()
     {
-        // Lowest priority on the left, highest priority on the right.
         // During paint this is the cache prepared for the visible window
         // (which may hide inactive lanes); outside paint it is user-only.
-        return _paintVisibleActors ??
-            _trace.Actors.Where(a => a.Visible)
-                .OrderByDescending(a => a.Priority).ToList();
+        if (_paintVisibleActors != null) return _paintVisibleActors;
+        return BuildFieldGroups(includeHidden: false)
+            .SelectMany(g => g.Actors).ToList();
     }
 
     /// <summary>
@@ -959,8 +1654,7 @@ public sealed class TraceViewerBox : Control
     /// </summary>
     private void PrepareActorVisibility(double start, double end)
     {
-        var all = _trace.Actors.Where(a => a.Visible)
-            .OrderByDescending(a => a.Priority).ToList();
+        var all = OrderActors(_trace.Actors.Where(a => a.Visible));
         if (_mode != TraceViewMode.Gantt ||
             _hideInactive == HideInactiveMode.Never)
         {
@@ -1021,11 +1715,11 @@ public sealed class TraceViewerBox : Control
                     ? _trace.States.Count * StateColumnWidth + FieldGap
                     : 0) +
                 220 + AxisWidth + 8;
-            return need > ClientSize.Width;
+            return need > SurfaceWidth;
         }
         double laneNeed = HeaderHeight + 4 + actorCount * 16 +
             FieldGap + 42 + 34;
-        return laneNeed > ClientSize.Height;
+        return laneNeed > SurfaceHeight;
     }
 
     private bool IsEventVisible(TraceEventLabel ev) =>
@@ -1063,9 +1757,9 @@ public sealed class TraceViewerBox : Control
     private void DrawVerticalHeader(Graphics g)
     {
         using var header = new SolidBrush(HeaderColor);
-        g.FillRectangle(header, 0, 0, ClientSize.Width, HeaderHeight);
+        g.FillRectangle(header, 0, 0, SurfaceWidth, HeaderHeight);
         using var line = new Pen(AxisColor);
-        g.DrawLine(line, 0, HeaderHeight, ClientSize.Width, HeaderHeight);
+        g.DrawLine(line, 0, HeaderHeight, SurfaceWidth, HeaderHeight);
 
         using var bold = new SolidBrush(TextColor);
         g.DrawString("CPU 0", _fontBold, bold, (float)(_scheduleLeft + 5), 4f);
@@ -1080,7 +1774,9 @@ public sealed class TraceViewerBox : Control
 
     private void DrawVerticalLegend(Graphics g, List<ActorColumn> columns)
     {
-        int top = HeaderHeight;
+        int headerTop = HeaderHeight;
+        bool hasFieldHeader = _fieldConfigs.Count > 0;
+        int top = headerTop + (hasFieldHeader ? FieldHeaderHeight : 0);
         int bottom = top + LegendHeight;
         using var axis = new Pen(AxisColor);
         using var grid = new Pen(GridColor);
@@ -1096,8 +1792,11 @@ public sealed class TraceViewerBox : Control
             g.DrawLine(grid, (float)x, top, (float)x, bottom);
 
             double center = column.Center;
-            DrawRotatedText(g, actor.Name, _fontActor, TextColor,
-                center, bottom - 24);
+            if (_showActorNames)
+            {
+                DrawRotatedText(g, actor.Name, _fontActor, TextColor,
+                    center, bottom - 24);
+            }
 
             using var chip = new SolidBrush(actor.Color);
             g.FillRectangle(chip, (float)(center - 5), bottom - 18, 10, 10);
@@ -1132,7 +1831,39 @@ public sealed class TraceViewerBox : Control
                 x + StateColumnWidth / 2.0, bottom - 24);
         }
 
-        g.DrawLine(axis, 0, bottom, ClientSize.Width, bottom);
+        if (hasFieldHeader)
+        {
+            DrawVerticalFieldHeaders(g, columns, headerTop);
+        }
+        g.DrawLine(axis, 0, bottom, SurfaceWidth, bottom);
+    }
+
+    private void DrawVerticalFieldHeaders(Graphics g,
+        List<ActorColumn> columns, int headerTop)
+    {
+        var groups = BuildFieldGroups(includeHidden: false);
+        int index = 0;
+        using var back = new SolidBrush(Color.FromArgb(0xEE, 0xF2, 0xF6));
+        using var text = new SolidBrush(TextColor);
+        using var line = new Pen(AxisColor);
+        foreach (FieldGroup group in groups)
+        {
+            int count = group.Actors.Count;
+            if (count <= 0) continue;
+            int start = index;
+            index += count;
+            if (start >= columns.Count) continue;
+            int end = Math.Min(index, columns.Count) - 1;
+            float x1 = (float)columns[start].X;
+            float x2 = (float)(columns[end].X +
+                               columns[end].Width);
+            g.FillRectangle(back, x1, headerTop,
+                Math.Max(0f, x2 - x1), FieldHeaderHeight);
+            g.DrawString(group.Name, _fontBold, text, x1 + 3,
+                headerTop + 1);
+            g.DrawLine(line, x1, headerTop + FieldHeaderHeight,
+                x2, headerTop + FieldHeaderHeight);
+        }
     }
 
     private void DrawRotatedText(Graphics g, string text, Font font,
@@ -1150,7 +1881,7 @@ public sealed class TraceViewerBox : Control
     private void DrawVerticalBackground(Graphics g, List<ActorColumn> columns,
         double start, double end)
     {
-        int width = ClientSize.Width;
+        int width = SurfaceWidth;
         using (var white = new SolidBrush(Color.White))
         {
             g.FillRectangle(white, 0, (float)_dataTop, width,
@@ -1210,8 +1941,11 @@ public sealed class TraceViewerBox : Control
             var actor = column.Actor;
             var size = g.MeasureString(actor.Name, _fontActor, 1000,
                 StringFormat.GenericTypographic);
-            DrawRotatedText(g, actor.Name, _fontActor, labelColor,
-                column.Center, _dataTop + size.Width + 8);
+            if (_showActorNames)
+            {
+                DrawRotatedText(g, actor.Name, _fontActor, labelColor,
+                    column.Center, _dataTop + size.Width + 8);
+            }
 
             using (var chip = new SolidBrush(actor.Color))
             {
@@ -1309,6 +2043,27 @@ public sealed class TraceViewerBox : Control
             return;
         }
 
+        if (_showInstanceLines)
+        {
+            using var line = new Pen(Color.FromArgb(70, Color.Black), 1f)
+            {
+                DashStyle = DashStyle.Dot,
+            };
+            foreach (var column in columns)
+            {
+                var instances = TraceInstanceQueries.ForActor(
+                    column.Actor);
+                foreach (var instance in instances)
+                {
+                    if (instance.Start < start || instance.Start > end)
+                        continue;
+                    float y = (float)MapY(instance.Start, start, end);
+                    g.DrawLine(line, (float)(column.X + 2), y,
+                        (float)(column.X + column.Width - 2), y);
+                }
+            }
+        }
+
         for (int i = 0; i < columns.Count; i++)
         {
             var column = columns[i];
@@ -1382,6 +2137,7 @@ public sealed class TraceViewerBox : Control
     private void DrawVerticalEventLabels(Graphics g, List<ActorColumn> columns,
         double start, double end)
     {
+        if (!_showEvents) return;
         // Event Field layout, ported from Tracealyzer 4.12 i8/kj:
         // 1) capacity = (timeAxisHeight - 20) / 24
         // 2) clusters are clamped to the central 96 % of the range
@@ -1428,6 +2184,7 @@ public sealed class TraceViewerBox : Control
 
         var placed = BuildLabelLayout(chosen, start, end,
             _dataBottom - _dataTop);
+        AnimatePlacements(placed);
 
         int shown = 0;
         foreach (var placement in placed)
@@ -1451,7 +2208,7 @@ public sealed class TraceViewerBox : Control
 
             double textWidth = g.MeasureString(ev.Text, _fontLabel).Width;
             double boxWidth = textWidth + 2;
-            double maxWidth = ClientSize.Width - 4 - labelLeft;
+            double maxWidth = SurfaceWidth - 4 - labelLeft;
             if (boxWidth > maxWidth) boxWidth = Math.Max(10, maxWidth);
             var box = new RectangleF((float)labelLeft,
                 (float)(displayY - 8), (float)boxWidth, (float)boxHeight);
@@ -1574,6 +2331,99 @@ public sealed class TraceViewerBox : Control
     }
 
     /// <summary>
+    /// Official 750 ms ease-out-sine label movement (spec i8: easeOutSine
+    /// x0→x1 over T=750 ms). The first appearance of a label is immediate;
+    /// later layout changes glide from the last displayed time. Panning and
+    /// zooming therefore animate the labels, matching the official view.
+    /// </summary>
+    private void AnimatePlacements(List<PlacedLabel> placed)
+    {
+        var now = DateTime.UtcNow;
+        var seen = new HashSet<TraceEventLabel>();
+        bool active = false;
+        foreach (PlacedLabel placement in placed)
+        {
+            TraceEventLabel ev = placement.Event;
+            if (ev == null) continue;
+            seen.Add(ev);
+            double target = placement.DisplayTime;
+            if (!_labelLast.TryGetValue(ev, out double last))
+            {
+                _labelLast[ev] = target;
+                continue;
+            }
+            if (!_labelAnim.TryGetValue(ev, out LabelAnimation anim))
+            {
+                if (Math.Abs(target - last) <= 1e-12)
+                {
+                    placement.DisplayTime = target;
+                    _labelLast[ev] = target;
+                    continue;
+                }
+                anim = new LabelAnimation
+                {
+                    From = last,
+                    To = target,
+                    Start = now,
+                };
+                _labelAnim[ev] = anim;
+            }
+            else if (Math.Abs(anim.To - target) > 1e-12)
+            {
+                // Layout changed while the label was in flight: restart the
+                // easing from the currently displayed position.
+                double current = AnimationValue(anim, now);
+                anim.From = current;
+                anim.To = target;
+                anim.Start = now;
+            }
+            double elapsed = (now - anim.Start).TotalMilliseconds;
+            double value;
+            if (elapsed >= 750)
+            {
+                value = anim.To;
+                _labelAnim.Remove(ev);
+            }
+            else
+            {
+                value = anim.From + (anim.To - anim.From) *
+                    Math.Sin(elapsed / 750.0 * Math.PI / 2);
+                active = true;
+            }
+            placement.DisplayTime = value;
+            _labelLast[ev] = value;
+        }
+
+        if (_labelLast.Count > 0)
+        {
+            var stale = _labelLast.Keys.Where(e => !seen.Contains(e))
+                .ToList();
+            foreach (TraceEventLabel ev in stale)
+            {
+                _labelLast.Remove(ev);
+                _labelAnim.Remove(ev);
+            }
+        }
+        if (active)
+        {
+            if (!_labelAnimTimer.Enabled) _labelAnimTimer.Start();
+        }
+        else
+        {
+            _labelAnimTimer.Stop();
+        }
+    }
+
+    private static double AnimationValue(LabelAnimation anim, DateTime now)
+    {
+        double elapsed = (now - anim.Start).TotalMilliseconds;
+        if (elapsed >= 750) return anim.To;
+        if (elapsed <= 0) return anim.From;
+        return anim.From + (anim.To - anim.From) *
+            Math.Sin(elapsed / 750.0 * Math.PI / 2);
+    }
+
+    /// <summary>
     /// kj.g9: 2 px density bars at the Event Field edge when labels are
     /// suppressed. Length = 3 + log10(count), alpha fades as density grows.
     /// </summary>
@@ -1616,6 +2466,7 @@ public sealed class TraceViewerBox : Control
             EventKind.Block => Color.Red,
             EventKind.Return => ReturnBorder,
             EventKind.Timeout => Color.Orange,
+            EventKind.Error => ErrorFill,
             _ => Color.Gray,
         };
         var pen = new Pen(color, 1f);
@@ -1641,6 +2492,7 @@ public sealed class TraceViewerBox : Control
             EventKind.Timeout => TimeoutFill,
             EventKind.UserEvent => UserFill,
             EventKind.Notice => NoticeFill,
+            EventKind.Error => ErrorFill,
             _ => CallFill,
         };
         Color border = focused ? Color.Blue : ev.Kind switch
@@ -1648,6 +2500,7 @@ public sealed class TraceViewerBox : Control
             EventKind.Block => BlockBorder,
             EventKind.Return => ReturnBorder,
             EventKind.Timeout => TimeoutBorder,
+            EventKind.Error => ErrorFill,
             _ => Color.Gray,
         };
 
@@ -1706,7 +2559,11 @@ public sealed class TraceViewerBox : Control
     /// </summary>
     private void DrawBookmarks(Graphics g, double start, double end)
     {
-        if (_bookmarks == null || _bookmarks.Count == 0) return;
+        if (!_showBookmarks || _bookmarks == null ||
+            _bookmarks.Count == 0)
+        {
+            return;
+        }
         using var pen = new Pen(Color.FromArgb(0x2E, 0x7D, 0x32), 1.4f)
         {
             DashStyle = DashStyle.Dash,
@@ -1729,11 +2586,15 @@ public sealed class TraceViewerBox : Control
                     new PointF(7f, y),
                     new PointF(0f, y + 4f),
                 });
+                if (ReferenceEquals(_selection?.Bookmark, bookmark))
+                {
+                    DrawBlueGlow(g, new RectangleF(0f, y - 5f, 8f, 10f));
+                }
             }
             else
             {
                 float x = (float)MapX(bookmark.Time, start, end,
-                    _scheduleLeft, ClientSize.Width - 12);
+                    _scheduleLeft, _scheduleRight);
                 float bottom = (float)(_horizontalFieldVisible
                     ? _eventBottom
                     : _dataBottom);
@@ -1744,6 +2605,11 @@ public sealed class TraceViewerBox : Control
                     new PointF(x + 4f, (float)_dataTop),
                     new PointF(x, (float)_dataTop + 6f),
                 });
+                if (ReferenceEquals(_selection?.Bookmark, bookmark))
+                {
+                    DrawBlueGlow(g,
+                        new RectangleF(x - 5f, (float)_dataTop, 10f, 7f));
+                }
             }
         }
     }
@@ -1763,16 +2629,16 @@ public sealed class TraceViewerBox : Control
         if (_vertical)
         {
             float y = (float)MapY(_currentTime, start, end);
-            g.FillRectangle(band, 0, y - 8, ClientSize.Width, 16);
-            g.DrawLine(line, 0, y, ClientSize.Width - 26, y);
+            g.FillRectangle(band, 0, y - 8, SurfaceWidth, 16);
+            g.DrawLine(line, 0, y, SurfaceWidth - 26, y);
             var size = g.MeasureString(text, _fontClock);
             g.DrawString(text, _fontClock, Brushes.Black,
-                ClientSize.Width - size.Width - 21, y - 6);
+                SurfaceWidth - size.Width - 21, y - 6);
         }
         else
         {
             float x = (float)MapX(_currentTime, start, end, _scheduleLeft,
-                ClientSize.Width - 12);
+                _scheduleRight);
             g.FillRectangle(band, x - 8, (float)_dataTop, 16,
                 (float)Math.Max(0, _dataBottom - _dataTop));
             g.DrawLine(line, x, (float)_dataTop, x, (float)_dataBottom);
@@ -1812,7 +2678,7 @@ public sealed class TraceViewerBox : Control
             float y1 = (float)MapY(start, visibleStart, visibleEnd);
             float y2 = (float)MapY(end, visibleStart, visibleEnd);
             if (y2 < y1) (y1, y2) = (y2, y1);
-            float right = ClientSize.Width - 16;
+            float right = SurfaceWidth - 16;
             g.FillRectangle(fill, 0, y1, right,
                 Math.Max(3, y2 - y1));
             float bracketX = right - size.Width - 26;
@@ -1838,9 +2704,9 @@ public sealed class TraceViewerBox : Control
         else
         {
             float x1 = (float)MapX(start, visibleStart, visibleEnd,
-                _scheduleLeft, ClientSize.Width - 12);
+                _scheduleLeft, _scheduleRight);
             float x2 = (float)MapX(end, visibleStart, visibleEnd,
-                _scheduleLeft, ClientSize.Width - 12);
+                _scheduleLeft, _scheduleRight);
             if (x2 < x1) (x1, x2) = (x2, x1);
             float top = (float)_dataTop;
             float axisY = (float)((_horizontalFieldVisible
@@ -1877,40 +2743,45 @@ public sealed class TraceViewerBox : Control
         {
             var size = g.MeasureString(startText, _fontClock);
             g.DrawString(startText, _fontClock, brush,
-                ClientSize.Width - size.Width - 6, 0);
+                SurfaceWidth - size.Width - 6, 0);
             size = g.MeasureString(endText, _fontClock);
             g.DrawString(endText, _fontClock, brush,
-                ClientSize.Width - size.Width - 6,
-                ClientSize.Height - 15);
+                SurfaceWidth - size.Width - 6,
+                SurfaceHeight - 15);
         }
         else
         {
-            g.DrawString(startText, _fontClock, brush, 0, 0);
-            var size = g.MeasureString(endText, _fontClock);
+            // Right-align to the time plot; the actor legend occupies the
+            // right-hand field.
+            var size = g.MeasureString(startText, _fontClock);
+            g.DrawString(startText, _fontClock, brush,
+                (float)(_scheduleRight - size.Width - 6), 0);
+            size = g.MeasureString(endText, _fontClock);
             g.DrawString(endText, _fontClock, brush,
-                ClientSize.Width - size.Width - 6,
-                ClientSize.Height - 15);
+                (float)(_scheduleRight - size.Width - 6),
+                SurfaceHeight - 15);
         }
     }
 
     private void DrawHorizontalHeader(Graphics g, List<TraceActor> actors,
-        int laneHeight)
+        int laneHeight, bool showLegend)
     {
         using var back = new SolidBrush(HeaderColor);
-        g.FillRectangle(back, 0, 0, ClientSize.Width, 24);
+        g.FillRectangle(back, 0, 0, SurfaceWidth, 24);
         using var bold = new SolidBrush(TextColor);
         g.DrawString("Trace View - Horizontal", _fontBold, bold, 8, 4);
         using var muted = new SolidBrush(MutedColor);
-        // With Background Legend the schedule starts at x=0, so keep the
-        // CPU label clear of the "Trace View - Horizontal" title.
-        float cpuX = ShowDynamicLegend
-            ? (float)_scheduleLeft + 4
-            : 190f;
-        g.DrawString("CPU 0", _fontSmall, muted, cpuX, 5);
+        // Keep the CPU label clear of the "Trace View - Horizontal" title.
+        g.DrawString("CPU 0", _fontSmall, muted, 190f, 5);
+        if (showLegend)
+        {
+            g.DrawString("Actors", _fontBold, bold,
+                SurfaceWidth - 12 - 168 + 8, 4);
+        }
     }
 
     private void DrawHorizontalGrid(Graphics g, List<TraceActor> actors,
-        int laneHeight, double start, double end, int nameWidth)
+        int laneHeight, double start, double end, bool showLegend)
     {
         using var grid = new Pen(GridColor);
         using var axis = new Pen(AxisColor);
@@ -1918,31 +2789,64 @@ public sealed class TraceViewerBox : Control
         {
             var actor = actors[i];
             int y = (int)_dataTop + i * laneHeight;
-            g.DrawLine(grid, 0, y, ClientSize.Width, y);
+            g.DrawLine(grid, 0, y, SurfaceWidth, y);
 
-            bool background = !ShowDynamicLegend;
-            using var chip = new SolidBrush(actor.Color);
-            g.FillRectangle(chip, 8, y + laneHeight / 2 - 5, 10, 10);
-            using var text = new SolidBrush(background
-                ? Color.FromArgb(130, TextColor)
-                : TextColor);
-            g.DrawString(actor.Name, _fontBold, text, 24, y + 2);
-            using var prio = new SolidBrush(background
-                ? Color.FromArgb(110, Color.DimGray)
-                : Color.DimGray);
-            g.DrawString($"prio {actor.Priority}", _fontTiny,
-                prio, 24, y + 14);
-            int hitWidth = background
-                ? Math.Max(nameWidth, 168)
-                : nameWidth;
-            _actorHits.Add(new ActorHit(
-                new Rectangle(0, y, hitWidth, laneHeight), actor));
+            // Dynamic legend names live in the right-hand legend field.
+            // Background legend (or a too-narrow dynamic view) keeps
+            // semi-transparent names in each lane.
+            if (!showLegend)
+            {
+                using var chip = new SolidBrush(actor.Color);
+                g.FillRectangle(chip, 8, y + laneHeight / 2 - 5, 10, 10);
+                if (_showActorNames)
+                {
+                    using var text = new SolidBrush(
+                        Color.FromArgb(130, TextColor));
+                    g.DrawString(actor.Name, _fontBold, text, 24, y + 2);
+                    using var prio = new SolidBrush(
+                        Color.FromArgb(110, Color.DimGray));
+                    g.DrawString($"prio {actor.Priority}", _fontTiny,
+                        prio, 24, y + 14);
+                }
+                _actorHits.Add(new ActorHit(
+                    new Rectangle(0, y, 168, laneHeight), actor));
+            }
         }
 
         double bottom = _horizontalFieldVisible ? _eventBottom : _dataBottom;
-        g.DrawLine(grid, 0, (float)_dataBottom, ClientSize.Width,
+        g.DrawLine(grid, 0, (float)_dataBottom, SurfaceWidth,
             (float)_dataBottom);
-        g.DrawLine(axis, nameWidth, (float)_dataTop, nameWidth, (float)bottom);
+        g.DrawLine(axis, (float)_scheduleLeft, (float)_dataTop,
+            (float)_scheduleLeft, (float)bottom);
+
+        if (_fieldConfigs.Count > 0)
+        {
+            var groups = BuildFieldGroups(includeHidden: false);
+            int index = 0;
+            using var fieldPen = new Pen(AxisColor, 1.5f);
+            foreach (FieldGroup group in groups)
+            {
+                index += group.Actors.Count;
+                if (index <= 0 || index >= actors.Count) continue;
+                float y = (float)(_dataTop + index * laneHeight);
+                g.DrawLine(fieldPen, 0, y, SurfaceWidth, y);
+            }
+        }
+    }
+
+    private void DrawVerticalFieldSeparators(Graphics g,
+        List<ActorColumn> columns)
+    {
+        var groups = BuildFieldGroups(includeHidden: false);
+        int index = 0;
+        using var pen = new Pen(AxisColor, 1.5f);
+        foreach (FieldGroup group in groups)
+        {
+            index += group.Actors.Count;
+            if (index <= 0 || index >= columns.Count) continue;
+            float x = (float)(columns[index].X - 1);
+            g.DrawLine(pen, x, (float)_dataTop, x, (float)_dataBottom);
+        }
     }
 
     /// <summary>
@@ -1972,9 +2876,52 @@ public sealed class TraceViewerBox : Control
         }
     }
 
-    private void DrawHorizontalFragments(Graphics g, List<TraceActor> actors,
-        int laneHeight, double start, double end, int nameWidth)
+    /// <summary>
+    /// Official horizontal view draws its time ruler along the top edge
+    /// (Trace View - Horizontal.png). The bottom axis keeps the textual
+    /// clock labels in this implementation.
+    /// </summary>
+    private void DrawHorizontalTopRuler(Graphics g, double start, double end)
     {
+        double y = _horizontalBandHeight > 0
+            ? _horizontalBandTop : _dataTop;
+        using var pen = new Pen(AxisColor);
+        g.DrawLine(pen, (float)_scheduleLeft, (float)y,
+            (float)_scheduleRight, (float)y);
+        double step = ChooseTimeStep(Math.Max(1e-9, end - start));
+        long first = (long)Math.Ceiling(start / step);
+        for (double t = first * step; t <= end + 1e-12; t += step)
+        {
+            double x = MapX(t, start, end, _scheduleLeft, _scheduleRight);
+            g.DrawLine(pen, (float)x, (float)y, (float)x, (float)y + 5f);
+        }
+    }
+
+    private void DrawHorizontalFragments(Graphics g, List<TraceActor> actors,
+        int laneHeight, double start, double end)
+    {
+        if (_showInstanceLines)
+        {
+            using var line = new Pen(Color.FromArgb(70, Color.Black), 1f)
+            {
+                DashStyle = DashStyle.Dot,
+            };
+            for (int i = 0; i < actors.Count; i++)
+            {
+                int top = (int)_dataTop + i * laneHeight + 4;
+                int height = Math.Max(4, laneHeight - 8);
+                var instances = TraceInstanceQueries.ForActor(actors[i]);
+                foreach (var instance in instances)
+                {
+                    if (instance.Start < start || instance.Start > end)
+                        continue;
+                    float x = (float)MapX(instance.Start, start, end,
+                        _scheduleLeft, _scheduleRight);
+                    g.DrawLine(line, x, top, x, top + height);
+                }
+            }
+        }
+
         for (int i = 0; i < actors.Count; i++)
         {
             var actor = actors[i];
@@ -1984,9 +2931,9 @@ public sealed class TraceViewerBox : Control
             {
                 if (fragment.End <= start || fragment.Start >= end) continue;
                 double x1 = MapX(Math.Max(fragment.Start, start), start, end,
-                    nameWidth, ClientSize.Width - 12);
+                    _scheduleLeft, _scheduleRight);
                 double x2 = MapX(Math.Min(fragment.End, end), start, end,
-                    nameWidth, ClientSize.Width - 12);
+                    _scheduleLeft, _scheduleRight);
                 var rect = new RectangleF((float)x1, y,
                     (float)Math.Max(1, x2 - x1 - 0.4), h);
                 using var brush = new SolidBrush(actor.Color);
@@ -2006,24 +2953,244 @@ public sealed class TraceViewerBox : Control
         }
     }
 
-    private void DrawHorizontalTimeAxis(Graphics g, double start, double end,
-        int nameWidth)
+    private void DrawHorizontalTimeAxis(Graphics g, double start, double end)
     {
         double y = (_horizontalFieldVisible ? _eventBottom : _dataBottom) + 6;
         using var axis = new Pen(AxisColor);
-        g.DrawLine(axis, nameWidth, (float)y, ClientSize.Width - 12, (float)y);
+        g.DrawLine(axis, (float)_scheduleLeft, (float)y,
+            (float)_scheduleRight, (float)y);
         double step = ChooseTimeStep(Math.Max(1e-9, end - start));
         long first = (long)Math.Ceiling(start / step);
         using var brush = new SolidBrush(MutedColor);
         for (double t = first * step; t <= end + 1e-12; t += step)
         {
-            double x = MapX(t, start, end, nameWidth, ClientSize.Width - 12);
+            double x = MapX(t, start, end, _scheduleLeft, _scheduleRight);
             g.DrawLine(axis, (float)x, (float)y, (float)x, (float)y + 4);
             string label = TraceFormat.Clock(t);
             var size = g.MeasureString(label, _fontClock);
             g.DrawString(label, _fontClock, brush,
                 (float)(x - size.Width / 2), (float)y + 5);
         }
+    }
+
+    /// <summary>
+    /// Official horizontal Actor Names field (kh, spec_2.md §3.5): rotated
+    /// actor-name boxes placed at each instance time in a band above the
+    /// scheduling lanes, with a leader and colored dot at the band bottom.
+    /// Our model has no per-instance name labels, so instance starts are
+    /// used and the box is centered on the time axis.
+    /// </summary>
+    private void DrawHorizontalActorBand(Graphics g,
+        List<TraceActor> actors, double start, double end)
+    {
+        if (_horizontalBandHeight <= 0) return;
+        int top = (int)_horizontalBandTop;
+        int height = (int)_horizontalBandHeight;
+        int bottom = top + height;
+        int left = (int)_scheduleLeft;
+        int right = (int)_scheduleRight;
+        if (right <= left || height <= 8) return;
+
+        using var back = new SolidBrush(Color.FromArgb(0xF7, 0xF8, 0xFA));
+        g.FillRectangle(back, left, top, right - left, height);
+        using var axis = new Pen(AxisColor);
+        g.DrawLine(axis, left, bottom, right, bottom);
+
+        TraceActor selected = _selection?.Actor;
+        var labels = new List<BandLabel>();
+        foreach (var actor in actors)
+        {
+            var size = g.MeasureString(actor.Name, _fontActor, 1000,
+                StringFormat.GenericTypographic);
+            int boxWidth = (int)Math.Ceiling(size.Height) + 2;
+            int boxHeight = (int)Math.Ceiling(size.Width) + 2;
+            boxHeight = Math.Min(boxHeight, height - 8);
+            if (boxHeight < 10) continue;
+            TraceInstance first = null;
+            foreach (var instance in TraceInstanceQueries.ForActor(actor))
+            {
+                if (instance.Start < start || instance.Start > end) continue;
+                first = instance;
+                break;
+            }
+            if (first == null) continue;
+            double x = MapX(first.Start, start, end, left, right);
+            labels.Add(new BandLabel
+            {
+                X = x,
+                Box = new RectangleF((float)x - boxWidth / 2f,
+                    top + 4, boxWidth, boxHeight),
+                Actor = actor,
+                Instance = first,
+                Selected = ReferenceEquals(selected, actor),
+            });
+        }
+
+        // The official field fans out every instance; that becomes a solid
+        // fence at demo densities. Show one name per actor (its first
+        // visible instance) and spread overlapping boxes along the band,
+        // keeping the leader dot on the instance time.
+        labels.Sort((a, b) => a.X.CompareTo(b.X));
+        float lastRight = -10000f;
+        foreach (BandLabel label in labels)
+        {
+            float boxLeft = label.Box.Left;
+            if (boxLeft < lastRight + 2f) boxLeft = lastRight + 2f;
+            if (boxLeft > right - label.Box.Width)
+            {
+                boxLeft = Math.Max(lastRight + 2f,
+                    right - label.Box.Width);
+            }
+            if (boxLeft + label.Box.Width > right) continue;
+            RectangleF box = new RectangleF(boxLeft, label.Box.Top,
+                label.Box.Width, label.Box.Height);
+            lastRight = box.Right;
+            using var fill = new SolidBrush(label.Selected
+                ? Color.LightYellow : Color.White);
+            using var border = new Pen(
+                label.Selected ? Color.Blue : Color.Gray, 1f);
+            g.FillRectangle(fill, box);
+            g.DrawRectangle(border, box.X, box.Y,
+                box.Width, box.Height);
+
+            DrawRotatedText(g, label.Actor.Name, _fontActor, TextColor,
+                box.Left + box.Width / 2.0, box.Bottom - 2);
+
+            float dotY = bottom - 7;
+            float x = (float)label.X;
+            float boxCenterX = box.Left + box.Width / 2f;
+            using var dot = new SolidBrush(label.Actor.Color);
+            using var leader = new Pen(
+                label.Selected ? Color.Blue : Color.Gray, 1f);
+            g.FillEllipse(dot, x - 3.5f, dotY, 7, 7);
+            g.DrawEllipse(border, x - 3.5f, dotY, 7, 7);
+            g.DrawBezier(leader, boxCenterX, box.Bottom,
+                boxCenterX, box.Bottom + 10f,
+                x, dotY - 10f, x, dotY);
+
+            TraceFragment fragment = label.Instance.Fragments.Count > 0
+                ? label.Instance.Fragments[0] : null;
+            if (fragment != null)
+            {
+                _fragmentHits.Add(new FragmentHit(box, label.Actor,
+                    fragment));
+            }
+        }
+    }
+
+    private sealed class BandLabel
+    {
+        public double X;
+        public RectangleF Box;
+        public TraceActor Actor;
+        public TraceInstance Instance;
+        public bool Selected;
+    }
+
+    /// <summary>
+    /// Official horizontal Dynamic Legend: an actor field on the right with
+    /// color, name, priority and a visibility check box (the help page
+    /// documents selecting displayed actors from this legend). Hidden actors
+    /// stay listed so they can be restored from here.
+    /// </summary>
+    private void DrawHorizontalLegend(Graphics g, List<TraceActor> actors,
+        int legendWidth)
+    {
+        // Leave the same 12 px right margin as the time plot, so the gap
+        // between the two fields is exactly FieldGap (40 px). The legend
+        // starts beside the Actor Names band when it is present.
+        int legendX = SurfaceWidth - 12 - legendWidth;
+        int top = (int)(_horizontalBandHeight > 0
+            ? _horizontalBandTop : _dataTop);
+        int bottom = (int)(_horizontalFieldVisible
+            ? _eventBottom : _dataBottom);
+        if (legendX <= 0 || bottom <= top) return;
+
+        _horizontalLegendBounds = new Rectangle(legendX, top, legendWidth,
+            bottom - top);
+        int rowHeight = 26;
+        const int headerHeight = 18;
+        bool grouped = _fieldConfigs.Count > 0;
+        var groups = BuildFieldGroups(includeHidden: true);
+        using var axis = new Pen(AxisColor);
+        using var separator = new Pen(GridColor);
+        int y = top;
+        int actorRow = 0;
+        bool full = false;
+        foreach (FieldGroup group in groups)
+        {
+            if (full) break;
+            if (grouped)
+            {
+                if (y + headerHeight > bottom) break;
+                using var headerBack = new SolidBrush(
+                    Color.FromArgb(0xEC, 0xF0, 0xF5));
+                g.FillRectangle(headerBack, legendX, y, legendWidth,
+                    headerHeight);
+                using var headerText = new SolidBrush(TextColor);
+                g.DrawString(group.Name, _fontBold, headerText,
+                    legendX + 8, y + 2);
+                g.DrawLine(separator, legendX, y + headerHeight,
+                    legendX + legendWidth, y + headerHeight);
+                y += headerHeight;
+            }
+            foreach (TraceActor actor in group.Actors)
+            {
+                if (y + rowHeight > bottom)
+                {
+                    full = true;
+                    break;
+                }
+                bool selected = ReferenceEquals(_selection?.Actor, actor);
+                using var back = new SolidBrush(selected
+                    ? Color.LightYellow
+                    : (actorRow & 1) == 0
+                        ? Color.FromArgb(0xF7, 0xF8, 0xFA)
+                        : Color.White);
+                g.FillRectangle(back, legendX, y, legendWidth, rowHeight);
+
+                using var chip = new SolidBrush(actor.Color);
+                g.FillRectangle(chip, legendX + 8, y + 7, 10, 10);
+                if (_showActorNames)
+                {
+                    using var text = new SolidBrush(actor.Visible
+                        ? TextColor : MutedColor);
+                    g.DrawString(actor.Name, _fontBold, text,
+                        legendX + 24, y + 1);
+                    using var prio = new SolidBrush(Color.DimGray);
+                    g.DrawString($"prio {actor.Priority}", _fontTiny,
+                        prio, legendX + 24, y + 13);
+                }
+
+                var check = new Rectangle(legendX + legendWidth - 22,
+                    y + 7, 11, 11);
+                g.DrawRectangle(Pens.DimGray, check);
+                if (actor.Visible)
+                {
+                    using var checkPen = new Pen(
+                        Color.FromArgb(0x1A, 0x73, 0xE8), 1.6f);
+                    g.DrawLines(checkPen, new[]
+                    {
+                        new PointF(check.Left + 2, check.Top + 6),
+                        new PointF(check.Left + 4, check.Top + 9),
+                        new PointF(check.Left + 10, check.Top + 1),
+                    });
+                }
+                _checkHits.Add(new CheckHit(check, actor));
+                _actorHits.Add(new ActorHit(
+                    new Rectangle(legendX, y, legendWidth - 26,
+                        rowHeight), actor));
+                _legendRows.Add(new LegendRowHit(
+                    new Rectangle(legendX, y, legendWidth, rowHeight),
+                    actor));
+                g.DrawLine(separator, legendX, y + rowHeight,
+                    legendX + legendWidth, y + rowHeight);
+                y += rowHeight;
+                actorRow++;
+            }
+        }
+
+        g.DrawLine(axis, legendX, top, legendX, bottom);
     }
 
     /// <summary>
@@ -2034,6 +3201,7 @@ public sealed class TraceViewerBox : Control
     private void DrawHorizontalEventLabels(Graphics g, List<TraceActor> actors,
         int laneHeight, double start, double end)
     {
+        if (!_showEvents) return;
         double fieldWidth = _eventRight - _eventLeft;
         if (fieldWidth < 80) return;
 
@@ -2061,6 +3229,7 @@ public sealed class TraceViewerBox : Control
         }
 
         var placements = BuildLabelLayout(chosen, start, end, fieldWidth);
+        AnimatePlacements(placements);
         var laneOf = new Dictionary<TraceActor, int>();
         for (int i = 0; i < actors.Count; i++) laneOf[actors[i]] = i;
 
@@ -2343,15 +3512,72 @@ public sealed class TraceViewerBox : Control
         }
     }
 
+    private ContextMenuStrip BuildLegendMenu(TraceActor actor)
+    {
+        var menu = new ContextMenuStrip();
+        var all = new ToolStripMenuItem("Show All");
+        all.Click += (_, _) => ShowAllActors();
+        menu.Items.Add(all);
+        var none = new ToolStripMenuItem("Show None");
+        none.Click += (_, _) => ShowNoneActors();
+        menu.Items.Add(none);
+        if (actor != null)
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            var only = new ToolStripMenuItem("Show Only " + actor.Name);
+            only.Click += (_, _) => ShowOnlyActor(actor);
+            menu.Items.Add(only);
+        }
+        return menu;
+    }
+
+    private void ShowLegendContextMenu(Point location, TraceActor actor)
+    {
+        // Keep the menu alive instead of disposing it from Closed: the
+        // drop-down infrastructure still walks closed menus when keyboard
+        // focus moves, and disposing there throws ObjectDisposedException.
+        // The previous menu is released when a new one is opened.
+        _legendMenu?.Dispose();
+        _legendMenu = BuildLegendMenu(actor);
+        _legendMenu.Show(this, location);
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
         Focus();
         if (_trace == null) return;
         _ctrlAtMouseDown = (ModifierKeys & Keys.Control) != 0;
+        if (e.Button == MouseButtons.Left) _legendMenuPending = false;
         if (e.Button == MouseButtons.Right)
         {
-            // Official right-click never changes the selection.
+            // Official horizontal legend: right-clicking gives Show All /
+            // Show None and, over an entry, Show Only <actor>
+            // (TraceView_Horizontal help page).
+            if (!_vertical && ShowDynamicLegend &&
+                _horizontalLegendBounds.Contains(e.Location))
+            {
+                TraceActor legendActor = null;
+                foreach (var row in _legendRows)
+                {
+                    if (!row.Rect.Contains(e.Location)) continue;
+                    legendActor = row.Actor;
+                    break;
+                }
+                // Show on mouse-up so the release does not close the menu.
+                _legendMenuPending = true;
+                _legendMenuPoint = e.Location;
+                _legendMenuActor = legendActor;
+                return;
+            }
+            // Official dynamic legend: right click finds the next instance.
+            // The canvas context menu itself never changes the selection.
+            foreach (var hit in _actorHits)
+            {
+                if (!hit.Rect.Contains(e.Location)) continue;
+                SelectAdjacentInstance(hit.Actor, previous: false);
+                return;
+            }
             ShowViewContextMenu(e.Location);
             return;
         }
@@ -2376,18 +3602,32 @@ public sealed class TraceViewerBox : Control
         }
         if (e.Button == MouseButtons.XButton1)
         {
-            ZoomAt(2.0, TimeFractionAt(e.Location));
+            ZoomAt(2.0, TimeFractionAt(e.Location), animate: true);
             return;
         }
         if (e.Button == MouseButtons.XButton2)
         {
-            ZoomAt(0.5, TimeFractionAt(e.Location));
+            ZoomAt(0.5, TimeFractionAt(e.Location), animate: true);
             return;
         }
         if (e.Button != MouseButtons.Left) return;
+        // Official Shift+click measurement: extend from the current
+        // playhead/selection to the clicked event or timestamp.
+        if ((ModifierKeys & Keys.Shift) != 0)
+        {
+            var hit = HitTestSelection(e.Location);
+            MeasureTo(hit?.Time ?? TimeAtPoint(e.Location));
+            return;
+        }
         // Official left button: clear the interval, select the hit object,
         // or arm an interval drag when the background is hit.
         ClearTimeSelection();
+        TraceBookmark bookmark = HitTestBookmark(e.Location);
+        if (bookmark != null)
+        {
+            SelectBookmark(bookmark, ensureVisible: false);
+            return;
+        }
         if (HasHit(e.Location))
         {
             _dragging = true;
@@ -2406,6 +3646,44 @@ public sealed class TraceViewerBox : Control
         _intervalPressPoint = e.Location;
         _intervalAnchorTime = TimeAtPoint(e.Location);
         Capture = true;
+    }
+
+    /// <summary>
+    /// Official canvas hit test: the bookmark flag is a small target at the
+    /// leading edge of the time axis (left in vertical, top in horizontal).
+    /// </summary>
+    private TraceBookmark HitTestBookmark(Point point)
+    {
+        if (!_showBookmarks || _trace == null || _bookmarks == null)
+            return null;
+        var (start, end) = Window();
+        foreach (TraceBookmark bookmark in _bookmarks)
+        {
+            if (bookmark == null || bookmark.Time < start ||
+                bookmark.Time > end)
+            {
+                continue;
+            }
+            if (_vertical)
+            {
+                double y = MapY(bookmark.Time, start, end);
+                if (Math.Abs(point.Y - y) <= 6 && point.X <= 12)
+                {
+                    return bookmark;
+                }
+            }
+            else
+            {
+                double x = MapX(bookmark.Time, start, end, _scheduleLeft,
+                    _scheduleRight);
+                if (Math.Abs(point.X - x) <= 6 &&
+                    point.Y >= _dataTop - 2 && point.Y <= _dataTop + 12)
+                {
+                    return bookmark;
+                }
+            }
+        }
+        return null;
     }
 
     private bool HasHit(Point point)
@@ -2436,13 +3714,24 @@ public sealed class TraceViewerBox : Control
     /// </summary>
     private void ShowViewContextMenu(Point point)
     {
-        if (_trace == null) return;
+        _viewMenu?.Dispose();
+        _viewMenu = BuildViewContextMenu(point);
+        if (_viewMenu != null) _viewMenu.Show(this, point);
+    }
+
+    /// <summary>
+    /// Builds the official canvas context menu without showing it (also used
+    /// by the UI probe to verify dynamic bookmark commands).
+    /// </summary>
+    private ContextMenuStrip BuildViewContextMenu(Point point)
+    {
+        if (_trace == null) return null;
         var menu = new ContextMenuStrip();
         var zoom = new ToolStripMenuItem("Zoom");
         zoom.DropDownItems.Add(new ToolStripMenuItem("Zoom In", null,
-            (_, _) => ZoomIn()));
+            (_, _) => ZoomIn(animate: true)));
         zoom.DropDownItems.Add(new ToolStripMenuItem("Zoom Out", null,
-            (_, _) => ZoomOut()));
+            (_, _) => ZoomOut(animate: true)));
         zoom.DropDownItems.Add(new ToolStripMenuItem(
             "Zoom Out - Show Full Trace", null, (_, _) => Fit()));
         menu.Items.Add(zoom);
@@ -2459,23 +3748,81 @@ public sealed class TraceViewerBox : Control
         timeMenu.DropDownItems.Add(new ToolStripMenuItem(
             "Add Bookmark", null,
             (_, _) => BookmarkRequested?.Invoke(this, time)));
+        TraceBookmark bookmark = HitTestBookmark(point);
+        if (bookmark != null)
+        {
+            timeMenu.DropDownItems.Add(new ToolStripMenuItem(
+                "Remove Bookmark " + bookmark.Name, null,
+                (_, _) => BookmarkRemoveRequested?.Invoke(this, bookmark)));
+        }
+        timeMenu.DropDownItems.Add(new ToolStripSeparator());
+        timeMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Measure...", null,
+            (_, _) => MeasureRequested?.Invoke(this, EventArgs.Empty)));
+        timeMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Clear Selected Interval", null,
+            (_, _) => ClearTimeSelection())
+        {
+            Enabled = TimeSelection.HasValue,
+        });
         menu.Items.Add(timeMenu);
 
-        var context = _selection ?? HitTestSelection(point);
-        if (context?.Actor != null)
+        // Official View submenu (Application.decompiled.cs:485707+). Options
+        // that need model data (Vertical Looping, fields) stay disabled.
+        var viewMenu = new ToolStripMenuItem("View");
+        var displaySize = new ToolStripMenuItem("Display Size");
+        foreach (TraceDisplaySize size in new[]
+                 {
+                     TraceDisplaySize.Minimum, TraceDisplaySize.Small,
+                     TraceDisplaySize.Medium, TraceDisplaySize.Large,
+                 })
         {
-            var objectMenu = new ToolStripMenuItem(context.Actor.Name);
-            foreach (string label in new[]
+            var item = new ToolStripMenuItem(size.ToString())
             {
-                "Instance Details", "Actor Overview", "Blocking Time Graph",
-                "Object History", "Object Statistics",
-            })
-            {
-                objectMenu.DropDownItems.Add(
-                    new ToolStripMenuItem(label) { Enabled = false });
-            }
-            menu.Items.Add(objectMenu);
+                Checked = _displaySize == size,
+                Tag = size,
+            };
+            item.Click += (s, _) => DisplaySize =
+                (TraceDisplaySize)((ToolStripMenuItem)s).Tag;
+            displaySize.DropDownItems.Add(item);
         }
+        viewMenu.DropDownItems.Add(displaySize);
+
+        var displayMode = new ToolStripMenuItem("Display Mode");
+        foreach (TraceFieldDisplayMode mode in new[]
+                 {
+                     TraceFieldDisplayMode.Gantt,
+                     TraceFieldDisplayMode.Compact,
+                     TraceFieldDisplayMode.Merged,
+                 })
+        {
+            var item = new ToolStripMenuItem(mode.ToString())
+            {
+                Checked = _fieldDisplayMode == mode,
+                Enabled = mode != TraceFieldDisplayMode.Merged,
+                Tag = mode,
+            };
+            item.Click += (s, _) => FieldDisplayMode =
+                (TraceFieldDisplayMode)((ToolStripMenuItem)s).Tag;
+            displayMode.DropDownItems.Add(item);
+        }
+        viewMenu.DropDownItems.Add(displayMode);
+        viewMenu.DropDownItems.Add(new ToolStripSeparator());
+        viewMenu.DropDownItems.Add(CheckItem("Show Actor Names",
+            _showActorNames, v => ShowActorNames = v));
+        viewMenu.DropDownItems.Add(CheckItem("Show Dynamic Legend",
+            _showDynamicLegend, v => ShowDynamicLegend = v));
+        viewMenu.DropDownItems.Add(CheckItem("Show Events",
+            _showEvents, v => ShowEvents = v));
+        viewMenu.DropDownItems.Add(CheckItem("Show Bookmarks",
+            _showBookmarks, v => ShowBookmarks = v));
+        viewMenu.DropDownItems.Add(CheckItem("Show Event Hotspots",
+            _showEventHotspots, v => ShowEventHotspots = v));
+        viewMenu.DropDownItems.Add(CheckItem("Small Fragment Markers",
+            _showSmallFragmentMarkers, v => ShowSmallFragmentMarkers = v));
+        viewMenu.DropDownItems.Add(CheckItem("Instance Lines",
+            _showInstanceLines, v => ShowInstanceLines = v));
+        viewMenu.DropDownItems.Add(new ToolStripSeparator());
 
         // Official box submenu order Auto / Never / Always; enabled only in
         // Gantt layouts.
@@ -2499,9 +3846,72 @@ public sealed class TraceViewerBox : Control
                     (HideInactiveMode)((ToolStripMenuItem)s).Tag;
             hide.DropDownItems.Add(item);
         }
-        menu.Items.Add(hide);
+        viewMenu.DropDownItems.Add(hide);
+        viewMenu.DropDownItems.Add(new ToolStripSeparator());
+        viewMenu.DropDownItems.Add(
+            new ToolStripMenuItem("Vertical Looping View")
+            {
+                Enabled = false,
+            });
+        var addField = new ToolStripMenuItem("Add Field...");
+        addField.Click += (_, _) =>
+            AddFieldRequested?.Invoke(this, EventArgs.Empty);
+        viewMenu.DropDownItems.Add(addField);
+        var setupFields = new ToolStripMenuItem("Setup Fields...");
+        setupFields.Click += (_, _) =>
+            FieldsSetupRequested?.Invoke(this, EventArgs.Empty);
+        viewMenu.DropDownItems.Add(setupFields);
+        viewMenu.DropDownItems.Add(
+            new ToolStripMenuItem("Write Fields to Log...")
+            {
+                Enabled = false,
+            });
+        menu.Items.Add(viewMenu);
 
-        menu.Show(this, point);
+        var context = _selection ?? HitTestSelection(point);
+        if (context?.Actor != null)
+        {
+            var objectMenu = new ToolStripMenuItem(context.Actor.Name);
+            foreach (string label in new[]
+            {
+                "Instance Details", "Actor Overview", "Blocking Time Graph",
+                "Object History", "Object Statistics",
+            })
+            {
+                var item = new ToolStripMenuItem(label);
+                TraceActor menuActor = context.Actor;
+                if (label == "Object History")
+                {
+                    item.Click += (_, _) =>
+                        ObjectHistoryRequested?.Invoke(this, menuActor);
+                }
+                else if (label == "Blocking Time Graph")
+                {
+                    item.Click += (_, _) =>
+                        BlockingTimeRequested?.Invoke(this, menuActor);
+                }
+                else
+                {
+                    item.Enabled = false;
+                }
+                objectMenu.DropDownItems.Add(item);
+            }
+            menu.Items.Add(objectMenu);
+        }
+
+        return menu;
+    }
+
+    private static ToolStripMenuItem CheckItem(string text, bool isChecked,
+        Action<bool> setter)
+    {
+        var item = new ToolStripMenuItem(text)
+        {
+            CheckOnClick = true,
+            Checked = isChecked,
+        };
+        item.Click += (_, _) => setter(item.Checked);
+        return item;
     }
 
     private TraceSelectionEventArgs HitTestSelection(Point point)
@@ -2559,7 +3969,7 @@ public sealed class TraceViewerBox : Control
             double height = Math.Max(1.0, _dataBottom - _dataTop);
             return start + (point.Y - _dataTop) / height * span;
         }
-        double width = Math.Max(1.0, ClientSize.Width - _scheduleLeft - 12);
+        double width = Math.Max(1.0, _scheduleRight - _scheduleLeft);
         return start + (point.X - _scheduleLeft) / width * span;
     }
 
@@ -2588,7 +3998,7 @@ public sealed class TraceViewerBox : Control
                 Math.Max(1.0, _dataBottom - _dataTop) * span;
         }
         return (current.X - origin.X) /
-            Math.Max(1.0, ClientSize.Width - _scheduleLeft - 12) * span;
+            Math.Max(1.0, _scheduleRight - _scheduleLeft) * span;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -2642,6 +4052,17 @@ public sealed class TraceViewerBox : Control
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (_legendMenuPending)
+        {
+            _legendMenuPending = false;
+            if (e.Button == MouseButtons.Right)
+            {
+                ShowLegendContextMenu(_legendMenuPoint,
+                    _legendMenuActor);
+            }
+            _legendMenuActor = null;
+            return;
+        }
         if (_middleDragging)
         {
             _middleDragging = false;
@@ -2687,7 +4108,8 @@ public sealed class TraceViewerBox : Control
         if ((ModifierKeys & Keys.Control) != 0)
         {
             // Official Ctrl+wheel: x2 zoom anchored at the cursor time.
-            ZoomAt(e.Delta > 0 ? 0.5 : 2.0, TimeFractionAt(e.Location));
+            ZoomAt(e.Delta > 0 ? 0.5 : 2.0,
+                TimeFractionAt(e.Location), animate: true);
         }
         else
         {
@@ -2734,6 +4156,25 @@ public sealed class TraceViewerBox : Control
                     return true;
                 case Keys.PageDown:
                     ZoomIn();
+                    return true;
+                // Official arrow rotation (i6.a): in the vertical view
+                // Up/Down walk events and Left/Right zoom; the horizontal
+                // view rotates those roles by 90 degrees.
+                case Keys.Up:
+                    if (_vertical) SelectAdjacentEvent(previous: true);
+                    else ZoomOut();
+                    return true;
+                case Keys.Down:
+                    if (_vertical) SelectAdjacentEvent(previous: false);
+                    else ZoomIn();
+                    return true;
+                case Keys.Left:
+                    if (_vertical) ZoomOut();
+                    else SelectAdjacentEvent(previous: true);
+                    return true;
+                case Keys.Right:
+                    if (_vertical) ZoomIn();
+                    else SelectAdjacentEvent(previous: false);
                     return true;
                 case Keys.Home:
                     _viewEnd = _trace.Start + _windowSeconds;
@@ -2807,11 +4248,8 @@ public sealed class TraceViewerBox : Control
         foreach (var hit in _actorHits)
         {
             if (!hit.Rect.Contains(p)) continue;
-            var ev = NearestEvent(hit.Actor, _follow ? _trace.End :
-                _viewEnd - _windowSeconds / 2);
-            Select(ev, ensureVisible: true,
-                source: TraceSelectionSource.Actor,
-                additive: _ctrlAtMouseDown);
+            // Dynamic legend left click finds the previous instance.
+            SelectAdjacentInstance(hit.Actor, previous: true);
             return;
         }
     }
@@ -2833,6 +4271,40 @@ public sealed class TraceViewerBox : Control
             Source = source,
         }, additive);
         if (ensureVisible) EnsureTimeVisible(ev.Time);
+    }
+
+    /// <summary>
+    /// Arrow-key event walk: the previous/next visible event relative to the
+    /// playhead, or the current selection when no playhead exists.
+    /// </summary>
+    private void SelectAdjacentEvent(bool previous)
+    {
+        if (_trace == null || _trace.Events.Count == 0) return;
+        double reference = _hasCurrentTime
+            ? _currentTime
+            : (_selection?.Time ?? ViewStart + WindowSeconds / 2.0);
+        TraceEventLabel target = null;
+        foreach (TraceEventLabel ev in _trace.Events)
+        {
+            if (!IsEventVisible(ev)) continue;
+            if (previous)
+            {
+                if (ev.Time < reference - 1e-12 &&
+                    (target == null || ev.Time > target.Time))
+                {
+                    target = ev;
+                }
+            }
+            else
+            {
+                if (ev.Time > reference + 1e-12 &&
+                    (target == null || ev.Time < target.Time))
+                {
+                    target = ev;
+                }
+            }
+        }
+        if (target != null) Select(target);
     }
 
     private TraceEventLabel NearestEvent(TraceActor actor, double time)
@@ -2904,6 +4376,10 @@ public sealed class TraceViewerBox : Control
     {
         if (disposing)
         {
+            _labelAnimTimer.Stop();
+            _labelAnimTimer.Dispose();
+            _zoomAnimTimer.Stop();
+            _zoomAnimTimer.Dispose();
             _font.Dispose();
             _fontSmall.Dispose();
             _fontTiny.Dispose();
@@ -2911,6 +4387,10 @@ public sealed class TraceViewerBox : Control
             _fontActor.Dispose();
             _fontLabel.Dispose();
             _fontClock.Dispose();
+            _legendMenu?.Dispose();
+            _legendMenu = null;
+            _viewMenu?.Dispose();
+            _viewMenu = null;
         }
         base.Dispose(disposing);
     }
@@ -2936,6 +4416,13 @@ public sealed class TraceViewerBox : Control
     {
         public TraceEventLabel Event;
         public double DisplayTime;
+    }
+
+    private sealed class LabelAnimation
+    {
+        public double From;
+        public double To;
+        public DateTime Start;
     }
 
     private sealed class LabelHit
@@ -2978,6 +4465,17 @@ public sealed class TraceViewerBox : Control
         public Rectangle Rect;
         public TraceActor Actor;
         public CheckHit(Rectangle rect, TraceActor actor)
+        {
+            Rect = rect;
+            Actor = actor;
+        }
+    }
+
+    private sealed class LegendRowHit
+    {
+        public Rectangle Rect;
+        public TraceActor Actor;
+        public LegendRowHit(Rectangle rect, TraceActor actor)
         {
             Rect = rect;
             Actor = actor;
