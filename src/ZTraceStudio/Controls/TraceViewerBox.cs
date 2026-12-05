@@ -1280,7 +1280,20 @@ public sealed class TraceViewerBox : Control
         PrepareActorVisibility(start, end);
         var actors = VisibleActors();
 
-        int nameWidth = ShowDynamicLegend ? 168 : 0;
+        // Official horizontal layout: the actor legend is a field on the
+        // right (TraceView_Horizontal.xml) and the time plot occupies the
+        // space to its left. Background legend mode has no legend field and
+        // paints actor names inside the lanes instead.
+        bool showLegend = ShowDynamicLegend;
+        int legendWidth = showLegend ? 168 : 0;
+        int legendGap = showLegend ? FieldGap : 0;
+        if (width - 12 - legendWidth - legendGap < 200)
+        {
+            // Too narrow for both fields; let the time plot win.
+            showLegend = false;
+            legendWidth = 0;
+            legendGap = 0;
+        }
         const int bottomReserve = 34;   // time axis below everything
         int top = HeaderHeight + 4;
 
@@ -1324,22 +1337,27 @@ public sealed class TraceViewerBox : Control
         _dataBottom = actors.Count == 0
             ? top + Math.Max(40, laneArea)
             : top + actors.Count * laneHeight;
-        _scheduleLeft = nameWidth;
-        _scheduleRight = width - 12;
-        _eventLeft = nameWidth;
-        _eventRight = width - 12;
+        _scheduleLeft = 0;
+        _scheduleRight = Math.Max(80,
+            width - 12 - legendWidth - legendGap);
+        _eventLeft = _scheduleLeft;
+        _eventRight = _scheduleRight;
         _eventTop = _dataBottom + FieldGap;
         _eventBottom = _eventTop + eventHeight;
 
-        DrawHorizontalHeader(g, actors, laneHeight);
+        DrawHorizontalHeader(g, actors, laneHeight, showLegend);
         DrawHorizontalTimeBands(g, start, end);
-        DrawHorizontalGrid(g, actors, laneHeight, start, end, nameWidth);
-        DrawHorizontalFragments(g, actors, laneHeight, start, end, nameWidth);
+        DrawHorizontalGrid(g, actors, laneHeight, start, end, showLegend);
+        DrawHorizontalFragments(g, actors, laneHeight, start, end);
         if (eventHeight > 0)
         {
             DrawHorizontalEventLabels(g, actors, laneHeight, start, end);
         }
-        DrawHorizontalTimeAxis(g, start, end, nameWidth);
+        DrawHorizontalTimeAxis(g, start, end);
+        if (showLegend)
+        {
+            DrawHorizontalLegend(g, actors, legendWidth);
+        }
         DrawBookmarks(g, start, end);
         DrawPlayhead(g, start, end);
         DrawWindowLabels(g);
@@ -2271,7 +2289,7 @@ public sealed class TraceViewerBox : Control
             else
             {
                 float x = (float)MapX(bookmark.Time, start, end,
-                    _scheduleLeft, SurfaceWidth - 12);
+                    _scheduleLeft, _scheduleRight);
                 float bottom = (float)(_horizontalFieldVisible
                     ? _eventBottom
                     : _dataBottom);
@@ -2315,7 +2333,7 @@ public sealed class TraceViewerBox : Control
         else
         {
             float x = (float)MapX(_currentTime, start, end, _scheduleLeft,
-                SurfaceWidth - 12);
+                _scheduleRight);
             g.FillRectangle(band, x - 8, (float)_dataTop, 16,
                 (float)Math.Max(0, _dataBottom - _dataTop));
             g.DrawLine(line, x, (float)_dataTop, x, (float)_dataBottom);
@@ -2381,9 +2399,9 @@ public sealed class TraceViewerBox : Control
         else
         {
             float x1 = (float)MapX(start, visibleStart, visibleEnd,
-                _scheduleLeft, SurfaceWidth - 12);
+                _scheduleLeft, _scheduleRight);
             float x2 = (float)MapX(end, visibleStart, visibleEnd,
-                _scheduleLeft, SurfaceWidth - 12);
+                _scheduleLeft, _scheduleRight);
             if (x2 < x1) (x1, x2) = (x2, x1);
             float top = (float)_dataTop;
             float axisY = (float)((_horizontalFieldVisible
@@ -2428,36 +2446,37 @@ public sealed class TraceViewerBox : Control
         }
         else
         {
-            // Keep the start label off the "Trace View - Horizontal" title;
-            // both endpoints right-align like the vertical view.
+            // Right-align to the time plot; the actor legend occupies the
+            // right-hand field.
             var size = g.MeasureString(startText, _fontClock);
             g.DrawString(startText, _fontClock, brush,
-                SurfaceWidth - size.Width - 6, 0);
+                (float)(_scheduleRight - size.Width - 6), 0);
             size = g.MeasureString(endText, _fontClock);
             g.DrawString(endText, _fontClock, brush,
-                SurfaceWidth - size.Width - 6,
+                (float)(_scheduleRight - size.Width - 6),
                 SurfaceHeight - 15);
         }
     }
 
     private void DrawHorizontalHeader(Graphics g, List<TraceActor> actors,
-        int laneHeight)
+        int laneHeight, bool showLegend)
     {
         using var back = new SolidBrush(HeaderColor);
         g.FillRectangle(back, 0, 0, SurfaceWidth, 24);
         using var bold = new SolidBrush(TextColor);
         g.DrawString("Trace View - Horizontal", _fontBold, bold, 8, 4);
         using var muted = new SolidBrush(MutedColor);
-        // With Background Legend the schedule starts at x=0, so keep the
-        // CPU label clear of the "Trace View - Horizontal" title.
-        float cpuX = ShowDynamicLegend
-            ? (float)_scheduleLeft + 4
-            : 190f;
-        g.DrawString("CPU 0", _fontSmall, muted, cpuX, 5);
+        // Keep the CPU label clear of the "Trace View - Horizontal" title.
+        g.DrawString("CPU 0", _fontSmall, muted, 190f, 5);
+        if (showLegend)
+        {
+            g.DrawString("Actors", _fontBold, bold,
+                SurfaceWidth - 12 - 168 + 8, 4);
+        }
     }
 
     private void DrawHorizontalGrid(Graphics g, List<TraceActor> actors,
-        int laneHeight, double start, double end, int nameWidth)
+        int laneHeight, double start, double end, bool showLegend)
     {
         using var grid = new Pen(GridColor);
         using var axis = new Pen(AxisColor);
@@ -2467,32 +2486,33 @@ public sealed class TraceViewerBox : Control
             int y = (int)_dataTop + i * laneHeight;
             g.DrawLine(grid, 0, y, SurfaceWidth, y);
 
-            bool background = !ShowDynamicLegend;
-            using var chip = new SolidBrush(actor.Color);
-            g.FillRectangle(chip, 8, y + laneHeight / 2 - 5, 10, 10);
-            if (_showActorNames)
+            // Dynamic legend names live in the right-hand legend field.
+            // Background legend (or a too-narrow dynamic view) keeps
+            // semi-transparent names in each lane.
+            if (!showLegend)
             {
-                using var text = new SolidBrush(background
-                    ? Color.FromArgb(130, TextColor)
-                    : TextColor);
-                g.DrawString(actor.Name, _fontBold, text, 24, y + 2);
-                using var prio = new SolidBrush(background
-                    ? Color.FromArgb(110, Color.DimGray)
-                    : Color.DimGray);
-                g.DrawString($"prio {actor.Priority}", _fontTiny,
-                    prio, 24, y + 14);
+                using var chip = new SolidBrush(actor.Color);
+                g.FillRectangle(chip, 8, y + laneHeight / 2 - 5, 10, 10);
+                if (_showActorNames)
+                {
+                    using var text = new SolidBrush(
+                        Color.FromArgb(130, TextColor));
+                    g.DrawString(actor.Name, _fontBold, text, 24, y + 2);
+                    using var prio = new SolidBrush(
+                        Color.FromArgb(110, Color.DimGray));
+                    g.DrawString($"prio {actor.Priority}", _fontTiny,
+                        prio, 24, y + 14);
+                }
+                _actorHits.Add(new ActorHit(
+                    new Rectangle(0, y, 168, laneHeight), actor));
             }
-            int hitWidth = background
-                ? Math.Max(nameWidth, 168)
-                : nameWidth;
-            _actorHits.Add(new ActorHit(
-                new Rectangle(0, y, hitWidth, laneHeight), actor));
         }
 
         double bottom = _horizontalFieldVisible ? _eventBottom : _dataBottom;
         g.DrawLine(grid, 0, (float)_dataBottom, SurfaceWidth,
             (float)_dataBottom);
-        g.DrawLine(axis, nameWidth, (float)_dataTop, nameWidth, (float)bottom);
+        g.DrawLine(axis, (float)_scheduleLeft, (float)_dataTop,
+            (float)_scheduleLeft, (float)bottom);
     }
 
     /// <summary>
@@ -2523,7 +2543,7 @@ public sealed class TraceViewerBox : Control
     }
 
     private void DrawHorizontalFragments(Graphics g, List<TraceActor> actors,
-        int laneHeight, double start, double end, int nameWidth)
+        int laneHeight, double start, double end)
     {
         if (_showInstanceLines)
         {
@@ -2541,7 +2561,7 @@ public sealed class TraceViewerBox : Control
                     if (instance.Start < start || instance.Start > end)
                         continue;
                     float x = (float)MapX(instance.Start, start, end,
-                        nameWidth, SurfaceWidth - 12);
+                        _scheduleLeft, _scheduleRight);
                     g.DrawLine(line, x, top, x, top + height);
                 }
             }
@@ -2556,9 +2576,9 @@ public sealed class TraceViewerBox : Control
             {
                 if (fragment.End <= start || fragment.Start >= end) continue;
                 double x1 = MapX(Math.Max(fragment.Start, start), start, end,
-                    nameWidth, SurfaceWidth - 12);
+                    _scheduleLeft, _scheduleRight);
                 double x2 = MapX(Math.Min(fragment.End, end), start, end,
-                    nameWidth, SurfaceWidth - 12);
+                    _scheduleLeft, _scheduleRight);
                 var rect = new RectangleF((float)x1, y,
                     (float)Math.Max(1, x2 - x1 - 0.4), h);
                 using var brush = new SolidBrush(actor.Color);
@@ -2578,24 +2598,96 @@ public sealed class TraceViewerBox : Control
         }
     }
 
-    private void DrawHorizontalTimeAxis(Graphics g, double start, double end,
-        int nameWidth)
+    private void DrawHorizontalTimeAxis(Graphics g, double start, double end)
     {
         double y = (_horizontalFieldVisible ? _eventBottom : _dataBottom) + 6;
         using var axis = new Pen(AxisColor);
-        g.DrawLine(axis, nameWidth, (float)y, SurfaceWidth - 12, (float)y);
+        g.DrawLine(axis, (float)_scheduleLeft, (float)y,
+            (float)_scheduleRight, (float)y);
         double step = ChooseTimeStep(Math.Max(1e-9, end - start));
         long first = (long)Math.Ceiling(start / step);
         using var brush = new SolidBrush(MutedColor);
         for (double t = first * step; t <= end + 1e-12; t += step)
         {
-            double x = MapX(t, start, end, nameWidth, SurfaceWidth - 12);
+            double x = MapX(t, start, end, _scheduleLeft, _scheduleRight);
             g.DrawLine(axis, (float)x, (float)y, (float)x, (float)y + 4);
             string label = TraceFormat.Clock(t);
             var size = g.MeasureString(label, _fontClock);
             g.DrawString(label, _fontClock, brush,
                 (float)(x - size.Width / 2), (float)y + 5);
         }
+    }
+
+    /// <summary>
+    /// Official horizontal Dynamic Legend: an actor field on the right with
+    /// color, name, priority and a visibility check box (the help page
+    /// documents selecting displayed actors from this legend). Hidden actors
+    /// stay listed so they can be restored from here.
+    /// </summary>
+    private void DrawHorizontalLegend(Graphics g, List<TraceActor> actors,
+        int legendWidth)
+    {
+        // Leave the same 12 px right margin as the time plot, so the gap
+        // between the two fields is exactly FieldGap (40 px).
+        int legendX = SurfaceWidth - 12 - legendWidth;
+        int top = (int)_dataTop;
+        int bottom = (int)(_horizontalFieldVisible
+            ? _eventBottom : _dataBottom);
+        if (legendX <= 0 || bottom <= top) return;
+
+        int rowHeight = 26;
+        var all = _trace.Actors.OrderByDescending(a => a.Priority).ToList();
+        using var axis = new Pen(AxisColor);
+        using var separator = new Pen(GridColor);
+        for (int i = 0; i < all.Count; i++)
+        {
+            int y = top + i * rowHeight;
+            if (y + rowHeight > bottom) break;
+            var actor = all[i];
+            bool selected = ReferenceEquals(_selection?.Actor, actor);
+            using var back = new SolidBrush(selected
+                ? Color.LightYellow
+                : (i & 1) == 0
+                    ? Color.FromArgb(0xF7, 0xF8, 0xFA)
+                    : Color.White);
+            g.FillRectangle(back, legendX, y, legendWidth, rowHeight);
+
+            using var chip = new SolidBrush(actor.Color);
+            g.FillRectangle(chip, legendX + 8, y + 7, 10, 10);
+            if (_showActorNames)
+            {
+                using var text = new SolidBrush(actor.Visible
+                    ? TextColor : MutedColor);
+                g.DrawString(actor.Name, _fontBold, text,
+                    legendX + 24, y + 1);
+                using var prio = new SolidBrush(Color.DimGray);
+                g.DrawString($"prio {actor.Priority}", _fontTiny,
+                    prio, legendX + 24, y + 13);
+            }
+
+            var check = new Rectangle(legendX + legendWidth - 22,
+                y + 7, 11, 11);
+            g.DrawRectangle(Pens.DimGray, check);
+            if (actor.Visible)
+            {
+                using var checkPen = new Pen(
+                    Color.FromArgb(0x1A, 0x73, 0xE8), 1.6f);
+                g.DrawLines(checkPen, new[]
+                {
+                    new PointF(check.Left + 2, check.Top + 6),
+                    new PointF(check.Left + 4, check.Top + 9),
+                    new PointF(check.Left + 10, check.Top + 1),
+                });
+            }
+            _checkHits.Add(new CheckHit(check, actor));
+            _actorHits.Add(new ActorHit(
+                new Rectangle(legendX, y, legendWidth - 26, rowHeight),
+                actor));
+            g.DrawLine(separator, legendX, y + rowHeight,
+                legendX + legendWidth, y + rowHeight);
+        }
+
+        g.DrawLine(axis, legendX, top, legendX, bottom);
     }
 
     /// <summary>
@@ -3030,7 +3122,7 @@ public sealed class TraceViewerBox : Control
             else
             {
                 double x = MapX(bookmark.Time, start, end, _scheduleLeft,
-                    SurfaceWidth - 12);
+                    _scheduleRight);
                 if (Math.Abs(point.X - x) <= 6 &&
                     point.Y >= _dataTop - 2 && point.Y <= _dataTop + 12)
                 {
@@ -3299,7 +3391,7 @@ public sealed class TraceViewerBox : Control
             double height = Math.Max(1.0, _dataBottom - _dataTop);
             return start + (point.Y - _dataTop) / height * span;
         }
-        double width = Math.Max(1.0, SurfaceWidth - _scheduleLeft - 12);
+        double width = Math.Max(1.0, _scheduleRight - _scheduleLeft);
         return start + (point.X - _scheduleLeft) / width * span;
     }
 
@@ -3328,7 +3420,7 @@ public sealed class TraceViewerBox : Control
                 Math.Max(1.0, _dataBottom - _dataTop) * span;
         }
         return (current.X - origin.X) /
-            Math.Max(1.0, SurfaceWidth - _scheduleLeft - 12) * span;
+            Math.Max(1.0, _scheduleRight - _scheduleLeft) * span;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
