@@ -2360,8 +2360,8 @@ public sealed class MainForm : Form
         _flatItem.Checked = mode == TraceViewMode.Flat;
     }
 
-    private void ZoomIn() => _traceDoc.Viewer.ZoomIn();
-    private void ZoomOut() => _traceDoc.Viewer.ZoomOut();
+    private void ZoomIn() => _traceDoc.Viewer.ZoomIn(animate: true);
+    private void ZoomOut() => _traceDoc.Viewer.ZoomOut(animate: true);
 
     private void FitTrace()
     {

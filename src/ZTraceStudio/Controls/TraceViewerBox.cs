@@ -136,6 +136,15 @@ public sealed class TraceViewerBox : Control
     private readonly Dictionary<TraceEventLabel, LabelAnimation> _labelAnim = new();
     private readonly Dictionary<TraceEventLabel, double> _labelLast = new();
     private readonly Timer _labelAnimTimer = new() { Interval = 16 };
+    private readonly Timer _zoomAnimTimer = new() { Interval = 16 };
+    private const int ZoomAnimationMs = 350;
+    private bool _zoomAnimating;
+    private double _zoomFromWindow;
+    private double _zoomFromEnd;
+    private double _zoomToWindow;
+    private double _zoomToEnd;
+    private int _zoomFrame;
+    private int _zoomFrames;
     private bool _syncingScroll;
     private List<TraceBookmark> _bookmarks = new();
     private static readonly Pen SmallMarkerBlack = new(Color.Black, 2f);
@@ -170,6 +179,7 @@ public sealed class TraceViewerBox : Control
         _vScroll.TabStop = false;
         _vScroll.ValueChanged += VScroll_ValueChanged;
         Controls.Add(_vScroll);
+        _zoomAnimTimer.Tick += ZoomAnimTimer_Tick;
         _labelAnimTimer.Tick += (_, _) =>
         {
             if (_labelAnim.Count == 0)
@@ -385,6 +395,7 @@ public sealed class TraceViewerBox : Control
     /// </summary>
     public void UpdateTrace(DemoTrace trace, bool preserveView)
     {
+        StopZoomAnimation();
         double previousEnd = _viewEnd;
         bool wasFollowing = _follow;
 
@@ -420,6 +431,7 @@ public sealed class TraceViewerBox : Control
         {
             double clamped = Math.Max(MinWindowSeconds(), value);
             if (Math.Abs(clamped - _windowSeconds) < 1e-9) return;
+            StopZoomAnimation();
             _windowSeconds = clamped;
             NormalizeWindow();
             Invalidate();
@@ -655,6 +667,7 @@ public sealed class TraceViewerBox : Control
     public void PanBy(double seconds)
     {
         if (_trace == null) return;
+        StopZoomAnimation();
         _follow = false;
         _viewEnd += seconds;
         NormalizeWindow();
@@ -1015,6 +1028,7 @@ public sealed class TraceViewerBox : Control
     public void SetView(double start, double end)
     {
         if (_trace == null) return;
+        StopZoomAnimation();
         double window = Math.Max(MinWindowSeconds(), end - start);
         _windowSeconds = window;
         _viewEnd = start + window;
@@ -1025,11 +1039,14 @@ public sealed class TraceViewerBox : Control
     }
 
     public void ZoomIn() => ZoomAt(0.5, 0.5);
+    public void ZoomIn(bool animate) => ZoomAt(0.5, 0.5, animate);
     public void ZoomOut() => ZoomAt(2.0, 0.5);
+    public void ZoomOut(bool animate) => ZoomAt(2.0, 0.5, animate);
 
     public void Fit()
     {
         if (_trace == null) return;
+        StopZoomAnimation();
         _windowSeconds = Math.Max(MinWindowSeconds(),
             _trace.End - _trace.Start);
         _viewEnd = _trace.End;
@@ -1159,18 +1176,76 @@ public sealed class TraceViewerBox : Control
         SyncScrollBar();
     }
 
-    private void ZoomAt(double factor, double anchorFraction)
+    private void ZoomAt(double factor, double anchorFraction,
+        bool animate = false)
     {
         if (_trace == null) return;
-        var (oldStart, _) = Window();
+        StopZoomAnimation();
+        var (oldStart, oldEnd) = Window();
         double anchor = oldStart + _windowSeconds * anchorFraction;
         double newWindow = Math.Max(MinWindowSeconds(),
             _windowSeconds * factor);
         double newStart = anchor - newWindow * anchorFraction;
-        _windowSeconds = newWindow;
-        _viewEnd = newStart + newWindow;
+        double allowedStart = _trace.Start - newWindow / 5.0;
+        double allowedEnd = _trace.End + newWindow / 5.0;
+        if (newStart < allowedStart) newStart = allowedStart;
+        if (newStart + newWindow > allowedEnd)
+            newStart = allowedEnd - newWindow;
+        double newEnd = newStart + newWindow;
+
+        if (!animate)
+        {
+            _windowSeconds = newWindow;
+            _viewEnd = newEnd;
+            _follow = false;
+            NormalizeWindow();
+            Invalidate();
+            ViewChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        _zoomFromWindow = _windowSeconds;
+        _zoomFromEnd = oldEnd;
+        _zoomToWindow = newWindow;
+        _zoomToEnd = newEnd;
+        _zoomFrame = 0;
+        _zoomFrames = Math.Max(1, (ZoomAnimationMs + 15) / 16);
+        _zoomAnimating = true;
+        _zoomAnimTimer.Start();
+        Invalidate();
+    }
+
+    private void StopZoomAnimation()
+    {
+        if (!_zoomAnimating) return;
+        _zoomAnimating = false;
+        _zoomAnimTimer.Stop();
+    }
+
+    private void ZoomAnimTimer_Tick(object sender, EventArgs e)
+    {
+        if (!_zoomAnimating || _trace == null)
+        {
+            StopZoomAnimation();
+            return;
+        }
+        // Frame-based progression keeps the animation visible even when a
+        // heavy repaint blocks the UI thread between timer ticks.
+        _zoomFrame++;
+        double t = _zoomFrame / (double)_zoomFrames;
+        if (t >= 1.0) t = 1.0;
+        double ease = 1.0 - Math.Pow(1.0 - t, 3);
+        _windowSeconds = _zoomFromWindow +
+                         (_zoomToWindow - _zoomFromWindow) * ease;
+        _viewEnd = _zoomFromEnd +
+                   (_zoomToEnd - _zoomFromEnd) * ease;
         _follow = false;
-        NormalizeWindow();
+        if (t >= 1.0)
+        {
+            _zoomAnimating = false;
+            _zoomAnimTimer.Stop();
+            NormalizeWindow();
+        }
         Invalidate();
         ViewChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -3384,12 +3459,12 @@ public sealed class TraceViewerBox : Control
         }
         if (e.Button == MouseButtons.XButton1)
         {
-            ZoomAt(2.0, TimeFractionAt(e.Location));
+            ZoomAt(2.0, TimeFractionAt(e.Location), animate: true);
             return;
         }
         if (e.Button == MouseButtons.XButton2)
         {
-            ZoomAt(0.5, TimeFractionAt(e.Location));
+            ZoomAt(0.5, TimeFractionAt(e.Location), animate: true);
             return;
         }
         if (e.Button != MouseButtons.Left) return;
@@ -3510,9 +3585,9 @@ public sealed class TraceViewerBox : Control
         var menu = new ContextMenuStrip();
         var zoom = new ToolStripMenuItem("Zoom");
         zoom.DropDownItems.Add(new ToolStripMenuItem("Zoom In", null,
-            (_, _) => ZoomIn()));
+            (_, _) => ZoomIn(animate: true)));
         zoom.DropDownItems.Add(new ToolStripMenuItem("Zoom Out", null,
-            (_, _) => ZoomOut()));
+            (_, _) => ZoomOut(animate: true)));
         zoom.DropDownItems.Add(new ToolStripMenuItem(
             "Zoom Out - Show Full Trace", null, (_, _) => Fit()));
         menu.Items.Add(zoom);
@@ -3878,7 +3953,8 @@ public sealed class TraceViewerBox : Control
         if ((ModifierKeys & Keys.Control) != 0)
         {
             // Official Ctrl+wheel: x2 zoom anchored at the cursor time.
-            ZoomAt(e.Delta > 0 ? 0.5 : 2.0, TimeFractionAt(e.Location));
+            ZoomAt(e.Delta > 0 ? 0.5 : 2.0,
+                TimeFractionAt(e.Location), animate: true);
         }
         else
         {
