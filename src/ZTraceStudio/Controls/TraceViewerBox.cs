@@ -69,6 +69,12 @@ public sealed class TraceViewerBox : Control
     private readonly List<FragmentHit> _fragmentHits = new();
     private readonly List<ActorHit> _actorHits = new();
     private readonly List<CheckHit> _checkHits = new();
+    private readonly List<LegendRowHit> _legendRows = new();
+    private Rectangle _horizontalLegendBounds;
+    private bool _legendMenuPending;
+    private Point _legendMenuPoint;
+    private TraceActor _legendMenuActor;
+    private ContextMenuStrip _legendMenu;
 
     private DemoTrace _trace;
     private double _windowSeconds = 0.1;
@@ -685,6 +691,35 @@ public sealed class TraceViewerBox : Control
         Invalidate();
     }
 
+    /// <summary>Legend context menu: show every actor.</summary>
+    public void ShowAllActors() => ApplyLegendVisibility(null, false, false);
+
+    /// <summary>Legend context menu: hide every actor.</summary>
+    public void ShowNoneActors() => ApplyLegendVisibility(null, true, false);
+
+    /// <summary>Legend context menu: show only the given actor.</summary>
+    public void ShowOnlyActor(TraceActor actor) =>
+        ApplyLegendVisibility(actor, true, true);
+
+    private void ApplyLegendVisibility(TraceActor only, bool hideAll,
+        bool showOnly)
+    {
+        if (_trace == null) return;
+        bool changed = false;
+        foreach (TraceActor actor in _trace.Actors)
+        {
+            bool visible = showOnly
+                ? ReferenceEquals(actor, only)
+                : !hideAll;
+            if (actor.Visible == visible) continue;
+            actor.Visible = visible;
+            changed = true;
+        }
+        if (!changed) return;
+        VisibilityChanged?.Invoke(this, EventArgs.Empty);
+        Invalidate();
+    }
+
     /// <summary>Official TimelineClear: clears object and time selections.</summary>
     public void ClearSelection()
     {
@@ -1278,6 +1313,8 @@ public sealed class TraceViewerBox : Control
         _fragmentHits.Clear();
         _actorHits.Clear();
         _checkHits.Clear();
+        _legendRows.Clear();
+        _horizontalLegendBounds = Rectangle.Empty;
 
         if (_trace == null)
         {
@@ -3056,6 +3093,8 @@ public sealed class TraceViewerBox : Control
             ? _eventBottom : _dataBottom);
         if (legendX <= 0 || bottom <= top) return;
 
+        _horizontalLegendBounds = new Rectangle(legendX, top, legendWidth,
+            bottom - top);
         int rowHeight = 26;
         const int headerHeight = 18;
         bool grouped = _fieldConfigs.Count > 0;
@@ -3128,6 +3167,9 @@ public sealed class TraceViewerBox : Control
                 _actorHits.Add(new ActorHit(
                     new Rectangle(legendX, y, legendWidth - 26,
                         rowHeight), actor));
+                _legendRows.Add(new LegendRowHit(
+                    new Rectangle(legendX, y, legendWidth, rowHeight),
+                    actor));
                 g.DrawLine(separator, legendX, y + rowHeight,
                     legendX + legendWidth, y + rowHeight);
                 y += rowHeight;
@@ -3457,14 +3499,64 @@ public sealed class TraceViewerBox : Control
         }
     }
 
+    private ContextMenuStrip BuildLegendMenu(TraceActor actor)
+    {
+        var menu = new ContextMenuStrip();
+        var all = new ToolStripMenuItem("Show All");
+        all.Click += (_, _) => ShowAllActors();
+        menu.Items.Add(all);
+        var none = new ToolStripMenuItem("Show None");
+        none.Click += (_, _) => ShowNoneActors();
+        menu.Items.Add(none);
+        if (actor != null)
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            var only = new ToolStripMenuItem("Show Only " + actor.Name);
+            only.Click += (_, _) => ShowOnlyActor(actor);
+            menu.Items.Add(only);
+        }
+        return menu;
+    }
+
+    private void ShowLegendContextMenu(Point location, TraceActor actor)
+    {
+        // Keep the menu alive instead of disposing it from Closed: the
+        // drop-down infrastructure still walks closed menus when keyboard
+        // focus moves, and disposing there throws ObjectDisposedException.
+        // The previous menu is released when a new one is opened.
+        _legendMenu?.Dispose();
+        _legendMenu = BuildLegendMenu(actor);
+        _legendMenu.Show(this, location);
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
         Focus();
         if (_trace == null) return;
         _ctrlAtMouseDown = (ModifierKeys & Keys.Control) != 0;
+        if (e.Button == MouseButtons.Left) _legendMenuPending = false;
         if (e.Button == MouseButtons.Right)
         {
+            // Official horizontal legend: right-clicking gives Show All /
+            // Show None and, over an entry, Show Only <actor>
+            // (TraceView_Horizontal help page).
+            if (!_vertical && ShowDynamicLegend &&
+                _horizontalLegendBounds.Contains(e.Location))
+            {
+                TraceActor legendActor = null;
+                foreach (var row in _legendRows)
+                {
+                    if (!row.Rect.Contains(e.Location)) continue;
+                    legendActor = row.Actor;
+                    break;
+                }
+                // Show on mouse-up so the release does not close the menu.
+                _legendMenuPending = true;
+                _legendMenuPoint = e.Location;
+                _legendMenuActor = legendActor;
+                return;
+            }
             // Official dynamic legend: right click finds the next instance.
             // The canvas context menu itself never changes the selection.
             foreach (var hit in _actorHits)
@@ -3946,6 +4038,17 @@ public sealed class TraceViewerBox : Control
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (_legendMenuPending)
+        {
+            _legendMenuPending = false;
+            if (e.Button == MouseButtons.Right)
+            {
+                ShowLegendContextMenu(_legendMenuPoint,
+                    _legendMenuActor);
+            }
+            _legendMenuActor = null;
+            return;
+        }
         if (_middleDragging)
         {
             _middleDragging = false;
@@ -4268,6 +4371,8 @@ public sealed class TraceViewerBox : Control
             _fontActor.Dispose();
             _fontLabel.Dispose();
             _fontClock.Dispose();
+            _legendMenu?.Dispose();
+            _legendMenu = null;
         }
         base.Dispose(disposing);
     }
@@ -4342,6 +4447,17 @@ public sealed class TraceViewerBox : Control
         public Rectangle Rect;
         public TraceActor Actor;
         public CheckHit(Rectangle rect, TraceActor actor)
+        {
+            Rect = rect;
+            Actor = actor;
+        }
+    }
+
+    private sealed class LegendRowHit
+    {
+        public Rectangle Rect;
+        public TraceActor Actor;
+        public LegendRowHit(Rectangle rect, TraceActor actor)
         {
             Rect = rect;
             Actor = actor;

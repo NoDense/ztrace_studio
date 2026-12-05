@@ -181,6 +181,87 @@ internal static class HorizontalLegendProbe
                 nameHit != null && selectedName == "Philosopher 0",
                 "selected=" + selectedName + " time=" + selectedTime);
 
+            var legendBounds =
+                (Rectangle)Field(viewer, "_horizontalLegendBounds");
+            var legendRows = (IList)Field(viewer, "_legendRows");
+            Rectangle idleCheck = HitRect(HitFor(
+                (IList)Field(viewer, "_checkHits"), "idle 00", true));
+            Check("legend field bounds cover rows",
+                !legendBounds.IsEmpty &&
+                legendBounds.Contains(idleCheck) &&
+                legendRows.Count == trace.Actors.Count,
+                "bounds=" + legendBounds + " rows=" +
+                legendRows.Count);
+
+            int before = _visibilityChanges;
+            viewer.ShowNoneActors();
+            Application.DoEvents();
+            Check("legend Show None hides all",
+                trace.Actors.All(a => !a.Visible) &&
+                _visibilityChanges == before + 1,
+                "visible=" + trace.Actors.Count(a => a.Visible) +
+                " changes=" + (_visibilityChanges - before));
+
+            TraceActor philosopher = trace.Actors.First(a =>
+                a.Name == "Philosopher 0");
+            viewer.ShowOnlyActor(philosopher);
+            Application.DoEvents();
+            Check("legend Show Only keeps one actor",
+                philosopher.Visible &&
+                trace.Actors.Count(a => a.Visible) == 1 &&
+                _visibilityChanges == before + 2,
+                "visible=" + trace.Actors.Count(a => a.Visible) +
+                " target=" + philosopher.Visible + " changes=" +
+                (_visibilityChanges - before));
+
+            viewer.ShowAllActors();
+            Application.DoEvents();
+            Check("legend Show All restores every actor",
+                trace.Actors.All(a => a.Visible) &&
+                _visibilityChanges == before + 3,
+                "visible=" + trace.Actors.Count(a => a.Visible) +
+                " changes=" + (_visibilityChanges - before));
+
+            var menu = (ContextMenuStrip)Call(viewer, "BuildLegendMenu",
+                philosopher);
+            string menuText = string.Join("|", menu.Items
+                .Cast<ToolStripItem>()
+                .Where(i => !(i is ToolStripSeparator))
+                .Select(i => i.Text).ToArray());
+            var plainMenu = (ContextMenuStrip)Call(viewer,
+                "BuildLegendMenu", new object[] { null });
+            Check("legend context menu items",
+                menuText == "Show All|Show None|Show Only Philosopher 0" &&
+                plainMenu.Items.Count == 2,
+                "items=" + menuText + " plain=" +
+                plainMenu.Items.Count);
+            menu.Dispose();
+            plainMenu.Dispose();
+
+            MethodInfo down = typeof(TraceViewerBox).GetMethod(
+                "OnMouseDown", Flags);
+            MethodInfo up = typeof(TraceViewerBox).GetMethod(
+                "OnMouseUp", Flags);
+            Point legendPoint = new Point(legendBounds.Left + 30,
+                idleCheck.Top + 4);
+            down.Invoke(viewer, new object[]
+            {
+                new MouseEventArgs(MouseButtons.Right, 1,
+                    legendPoint.X, legendPoint.Y, 0),
+            });
+            bool pending = (bool)Field(viewer, "_legendMenuPending");
+            up.Invoke(viewer, new object[]
+            {
+                new MouseEventArgs(MouseButtons.Right, 1,
+                    legendPoint.X, legendPoint.Y, 0),
+            });
+            bool released = (bool)Field(viewer, "_legendMenuPending");
+            SendKeys.SendWait("{ESC}");
+            Application.DoEvents();
+            Check("right-click legend opens context menu",
+                pending && !released,
+                "pending=" + pending + " released=" + released);
+
             Directory.CreateDirectory("D:/CrawlerLab/output");
             string dynamicPng =
                 "D:/CrawlerLab/output/horizontal-legend-dynamic.png";
