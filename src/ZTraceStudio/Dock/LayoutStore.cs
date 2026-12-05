@@ -71,6 +71,10 @@ public sealed class ZTraceLayoutSettings
     /// <summary>Custom actor colors by actor name (ARGB).</summary>
     public Dictionary<string, int> ActorColors { get; set; } = new();
 
+    /// <summary>Official actor color style (Spectrum/Classic/Custom).</summary>
+    public TraceColorStyle ColorStyle { get; set; } =
+        TraceColorStyle.Spectrum;
+
     /// <summary>Trace View field groups (actor names), empty = one field.</summary>
     public List<TraceFieldConfig> Fields { get; set; } = new();
 }
@@ -104,6 +108,11 @@ public static class LayoutStore
             settings.ZoomPresets ??= new List<string>();
             settings.ActorColors ??= new Dictionary<string, int>();
             settings.Fields ??= new List<TraceFieldConfig>();
+            if (!Enum.IsDefined(typeof(TraceColorStyle),
+                    settings.ColorStyle))
+            {
+                settings.ColorStyle = TraceColorStyle.Spectrum;
+            }
             return settings;
         }
         catch

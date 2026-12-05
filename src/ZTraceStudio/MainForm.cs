@@ -107,6 +107,7 @@ public sealed class MainForm : Form
     private ToolStripMenuItem _ganttDisplayItem;
     private ToolStripMenuItem _compactDisplayItem;
     private ToolStripMenuItem _mergedDisplayItem;
+    private ToolStripMenuItem[] _colorSchemeItems;
     private ToolStripMenuItem _hotspotsItem;
     private ToolStripMenuItem _smallMarkersItem;
     private ToolStripMenuItem[] _timeFormatItems;
@@ -277,6 +278,26 @@ public sealed class MainForm : Form
         displayMode.DropDownItems.Add(_compactDisplayItem);
         displayMode.DropDownItems.Add(_mergedDisplayItem);
         view.DropDownItems.Add(displayMode);
+
+        var colorScheme = new ToolStripMenuItem("Set Color Scheme");
+        string[] colorNames = { "Spectrum", "Classic", "Custom" };
+        _colorSchemeItems = new ToolStripMenuItem[colorNames.Length];
+        for (int i = 0; i < colorNames.Length; i++)
+        {
+            var style = (TraceColorStyle)i;
+            var item = new ToolStripMenuItem(colorNames[i], null,
+                (_, _) => SetColorStyle(style));
+            item.ToolTipText = style switch
+            {
+                TraceColorStyle.Classic => "Red / blue / green",
+                TraceColorStyle.Custom =>
+                    "Use per-actor colors from Docked Legend",
+                _ => "Red / yellow / green / blue (default)",
+            };
+            _colorSchemeItems[i] = item;
+            colorScheme.DropDownItems.Add(item);
+        }
+        view.DropDownItems.Add(colorScheme);
         view.DropDownItems.Add(new ToolStripSeparator());
         view.DropDownItems.Add(new ToolStripMenuItem(
             "Add Field...", null, (_, _) => ShowFieldSetup(true)));
@@ -1458,14 +1479,10 @@ public sealed class MainForm : Form
         _dockedLegend.ActorColorChanged += (_, actor) =>
         {
             _layoutSettings.ActorColors[actor.Name] = actor.Color.ToArgb();
+            _layoutSettings.ColorStyle = TraceColorStyle.Custom;
             SaveUserSettings();
-            _traceDoc.Viewer.Invalidate();
-            _cpuDoc.Panel.Invalidate();
-            _stackDoc.Panel.Invalidate();
-            _eventLog.RefreshView();
-            _actorInfo.SetTrace(_trace);
-            _priorityDoc.Panel.Invalidate();
-            _communicationDoc.UpdateTrace(_trace, preserveState: true);
+            RefreshActorColors();
+            SyncDisplayMenus();
         };
         _dockedLegend.ActorOrderChanged += (_, _) =>
         {
@@ -2411,15 +2428,9 @@ public sealed class MainForm : Form
 
     private void ApplyActorColors()
     {
-        if (_trace == null || _layoutSettings.ActorColors == null) return;
-        foreach (TraceActor actor in _trace.Actors)
-        {
-            if (_layoutSettings.ActorColors.TryGetValue(actor.Name,
-                    out int argb))
-            {
-                actor.Color = Color.FromArgb(argb);
-            }
-        }
+        if (_trace == null) return;
+        TraceActorColorScheme.Apply(_trace, _layoutSettings.ColorStyle,
+            _layoutSettings.ActorColors);
     }
 
     private void UpdateActorVisibility()
@@ -2794,6 +2805,39 @@ public sealed class MainForm : Form
         SyncDisplayMenus();
     }
 
+    private void SetColorStyle(TraceColorStyle style)
+    {
+        _layoutSettings.ColorStyle = style;
+        SaveUserSettings();
+        ApplyActorColors();
+        RefreshActorColors();
+        SyncDisplayMenus();
+        _status.Text = "Color scheme: " + style;
+    }
+
+    /// <summary>Repaints every view that derives colors from the actors.</summary>
+    private void RefreshActorColors()
+    {
+        if (_trace == null) return;
+        _traceDoc.Viewer.Invalidate();
+        _cpuDoc.Panel.Invalidate();
+        _stackDoc.Panel.Invalidate();
+        _graphsDoc.Panel.Invalidate();
+        _blockingDoc.Panel.Invalidate();
+        _serviceCallDoc.Panel.Invalidate();
+        _serviceBlockDoc.Panel.Invalidate();
+        _eventIntensityDoc.Panel.Invalidate();
+        _contextSwitchDoc.Panel.Invalidate();
+        _priorityDoc.Panel.Invalidate();
+        _objectUtilizationDoc.Panel.Invalidate();
+        _heapDoc.Panel.Invalidate();
+        _signalDoc.Panel.Invalidate();
+        _eventLog.RefreshView();
+        _actorInfo.SetTrace(_trace);
+        _communicationDoc.UpdateTrace(_trace, preserveState: true);
+        _dockedLegend.RefreshActors();
+    }
+
     private void SyncDisplayMenus()
     {
         if (_displaySizeItems == null) return;
@@ -2809,6 +2853,14 @@ public sealed class MainForm : Form
                 viewer.FieldDisplayMode == TraceFieldDisplayMode.Gantt;
             _compactDisplayItem.Checked =
                 viewer.FieldDisplayMode == TraceFieldDisplayMode.Compact;
+        }
+        if (_colorSchemeItems != null)
+        {
+            for (int i = 0; i < _colorSchemeItems.Length; i++)
+            {
+                _colorSchemeItems[i].Checked =
+                    (TraceColorStyle)i == _layoutSettings.ColorStyle;
+            }
         }
         if (_hotspotsItem != null)
         {

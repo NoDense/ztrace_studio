@@ -8,20 +8,6 @@ namespace ZTraceStudio.Psf;
 
 public sealed class PsfDemoTraceProjector
 {
-    private static readonly Color[] ActorPalette =
-    {
-        Color.FromArgb(0x1E, 0x88, 0xE5),
-        Color.FromArgb(0x43, 0xA0, 0x47),
-        Color.FromArgb(0xFB, 0x8C, 0x00),
-        Color.FromArgb(0x8E, 0x24, 0xAA),
-        Color.FromArgb(0x00, 0x89, 0x7B),
-        Color.FromArgb(0xD8, 0x1B, 0x60),
-        Color.FromArgb(0xFD, 0xD8, 0x35),
-        Color.FromArgb(0x6D, 0x4C, 0x41),
-        Color.FromArgb(0x39, 0x49, 0xAB),
-        Color.FromArgb(0x7C, 0xB3, 0x42),
-    };
-
     public PsfLoadResult Project(PsfDocument doc, PsfLoadOptions options,
         string name)
     {
@@ -486,7 +472,6 @@ public sealed class PsfDemoTraceProjector
             .ToList();
 
         var map = new Dictionary<ulong, TraceActor>();
-        int colorIndex = 0;
         foreach (var obj in actors)
         {
             string actorName = obj.Name;
@@ -502,24 +487,11 @@ public sealed class PsfDemoTraceProjector
             {
                 actorName = $"0x{obj.Handle:X8}";
             }
-            Color color;
-            if (actorName.IndexOf("idle", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                color = Color.FromArgb(0xA9, 0xB2, 0xBA);
-            }
-            else if (obj.Kind == PsfObjectKind.Isr)
-            {
-                color = Color.FromArgb(0xC6, 0x28, 0x28);
-            }
-            else
-            {
-                color = ActorPalette[colorIndex++ % ActorPalette.Length];
-            }
 
             var actor = new TraceActor
             {
                 Name = actorName,
-                Color = color,
+                Color = Color.Gray,
                 Priority = obj.Priority ?? 0,
                 InitialPriority = obj.Priority,
                 IsIsr = obj.Kind == PsfObjectKind.Isr,
@@ -528,6 +500,9 @@ public sealed class PsfDemoTraceProjector
             trace.Actors.Add(actor);
             map[obj.Handle] = actor;
         }
+        // Official default Spectrum scheme; MainForm may re-apply
+        // Classic/Custom and per-actor overrides from settings.
+        TraceActorColorScheme.Apply(trace, TraceColorStyle.Spectrum, null);
         return map;
     }
 
