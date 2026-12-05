@@ -220,6 +220,12 @@ internal static class QuickFinderProbe
                     "moved=" + moved + " selected=" + selectedId +
                     " expected=" + (first != null
                         ? first.SourceId : 0));
+                var resultTip = (ToolTip)Field(quick, "_resultTip");
+                Check("Find Next shows result tooltip",
+                    resultTip != null &&
+                    resultTip.ToolTipTitle == "Event",
+                    "title='" + (resultTip != null
+                        ? resultTip.ToolTipTitle : "") + "'");
                 quick.FindNext();
                 Application.DoEvents();
                 selectedId = viewer.Selection != null &&

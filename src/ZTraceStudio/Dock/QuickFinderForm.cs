@@ -41,6 +41,7 @@ public sealed class QuickFinderForm : Form
     private readonly CheckBox _pin = new();
     private readonly Button _closeButton = new();
     private readonly ToolTip _tips = new();
+    private readonly ToolTip _resultTip = new();
     private readonly QuickResultPopup _popup = new();
     private readonly Timer _debounce = new() { Interval = DebounceMs };
 
@@ -163,6 +164,7 @@ public sealed class QuickFinderForm : Form
             if (_suppressTextChanged) return;
             _dirty = true;
             _current = -1;
+            HideResultTip();
             _popup.HidePopup();
             _debounce.Stop();
             _debounce.Start();
@@ -208,7 +210,9 @@ public sealed class QuickFinderForm : Form
         };
         _popup.SelectionChanged += (_, index) =>
         {
-            if (index >= 0) _current = index;
+            if (index < 0) return;
+            _current = index;
+            ShowResultTip(index);
         };
         _popup.EscapeRequested += (_, _) => HideBar();
         _popup.CommandKey += (_, key) =>
@@ -262,6 +266,7 @@ public sealed class QuickFinderForm : Form
     public void HideBar()
     {
         _debounce.Stop();
+        HideResultTip();
         _popup.HidePopup();
         if (Visible) Hide();
         _suppressTextChanged = true;
@@ -340,6 +345,7 @@ public sealed class QuickFinderForm : Form
         if (!Visible)
         {
             _debounce.Stop();
+            HideResultTip();
             _popup.HidePopup();
         }
     }
@@ -357,6 +363,7 @@ public sealed class QuickFinderForm : Form
         {
             _debounce.Dispose();
             _tips.Dispose();
+            _resultTip.Dispose();
             _popup.Dispose();
         }
         base.Dispose(disposing);
@@ -413,6 +420,7 @@ public sealed class QuickFinderForm : Form
         if (ContainsFocus) return;
         if (_popup.Visible && _popup.ContainsFocus) return;
         // The pin keeps the bar open, not the transient result drop-down.
+        HideResultTip();
         _popup.HidePopup();
         if (_pin.Checked) return;
         HideBar();
@@ -442,6 +450,7 @@ public sealed class QuickFinderForm : Form
         if (string.IsNullOrWhiteSpace(_query.Text) ||
             _response.Results.Count == 0)
         {
+            HideResultTip();
             _popup.HidePopup();
         }
         else if (showPopup || popupWasVisible)
@@ -505,6 +514,7 @@ public sealed class QuickFinderForm : Form
         _current = index;
         _popup.SelectRow(index);
         if (!_popup.Visible) ShowPopup();
+        ShowResultTip(index);
         _query.Focus();
     }
 
@@ -536,6 +546,7 @@ public sealed class QuickFinderForm : Form
         }
         _current = index;
         _popup.SelectRow(index);
+        ShowResultTip(index);
         ActivateCurrent();
         return true;
     }
@@ -556,6 +567,7 @@ public sealed class QuickFinderForm : Form
             _current = 0;
             _popup.SelectRow(0);
         }
+        if (_current >= 0) ShowResultTip(_current);
         ActivateCurrent();
     }
 
@@ -563,6 +575,28 @@ public sealed class QuickFinderForm : Form
     {
         TraceSearchResult result = CurrentResult();
         if (result != null) ResultActivated?.Invoke(this, result);
+    }
+
+    /// <summary>
+    /// Official lp.d(): the selected hit's details are shown as a tooltip
+    /// anchored at the bar's top-right for five seconds.
+    /// </summary>
+    private void ShowResultTip(int index)
+    {
+        if (index < 0 || index >= _response.Results.Count)
+        {
+            HideResultTip();
+            return;
+        }
+        TraceSearchResult result = _response.Results[index];
+        _resultTip.ToolTipTitle = FinderForm.TypeText(result);
+        _resultTip.Show(FinderForm.Describe(result), this,
+            Math.Max(0, Width - 10), 10, 5000);
+    }
+
+    private void HideResultTip()
+    {
+        _resultTip.Hide(this);
     }
 
     private TraceSearchResult CurrentResult()
