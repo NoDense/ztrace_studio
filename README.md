@@ -15,7 +15,7 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 - **查找**：Quick Finder（Ctrl+F）在活动视图顶部浮动搜索，实时显示匹配计数与 Time/Text/Description 下拉，支持 pin、D 分离到完整 Finder、cheat sheet 与 F3/Shift+F3 导航；完整 Finder（Views > Finder）提供 Quick Help、事件/实例/时间戳/区间搜索与全量虚拟结果列表，并与画布/日志选择联动。
 - **Bookmarks**：添加命名/注释书签、绿色画布标记、Selection Details 树、右键 Remove、Bookmark Organizer 跳转，支持自有 JSON 与官方 `fmt-abs` `.bmkxml` 导入/导出，并按 trace 保存。
 - **选择详情**：实例指标（Execution/Response/Fragmentation/CPU Usage、Separation/Period）、上一/下一实例导航、区间用量、Bookmark / Selected Interval / Selected Time 节点。
-- **Actor Overview**：Actor 选择器、实例表、Instance Details、Performed Events。
+- **Actor Overview**：Actor 选择器、实例表、Instance Details、Performed Events（Previous/Next、文本过滤）。
 - **Performed Events**：当前 actor 的事件列表、Previous/Next、事件文本过滤、事件计数，点击/Enter/双击与 Trace View 联动。
 - **Object List**：PSF 内核对象（Thread/ISR/Mutex/Semaphore/MessageQueue 等）类型、名称、句柄、优先级与栈。
 - **CPU Load Graphs**：按时间窗口切片、分辨率切换、Histogram / Polygon / Polygon (Per Channel)、Configure Y-Axis、拖拽区间选择、tooltip、选择、缩放与 Trace View 视口同步。

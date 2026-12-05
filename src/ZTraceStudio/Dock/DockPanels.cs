@@ -1791,6 +1791,10 @@ public sealed class ActorInformationPanel : DockContent
     private readonly TextBox _eventFilter = new();
     private readonly ListView _eventList = new();
     private readonly Label _eventCount = new();
+    private readonly ToolStrip _eventTools = new();
+    private readonly ToolStripButton _eventPrevious = new();
+    private readonly ToolStripButton _eventNext = new();
+    private readonly ToolStripButton _eventClone = new();
     private readonly Font _italic = new("Segoe UI", 8.5f, FontStyle.Italic);
     private DemoTrace _trace;
     private Dictionary<TraceActor, List<TraceLogEntry>> _eventsByActor = new();
@@ -1910,10 +1914,11 @@ public sealed class ActorInformationPanel : DockContent
         };
         detailsBox.Controls.Add(_details);
 
-        _eventFilter.Dock = DockStyle.Top;
-        _eventFilter.Height = 24;
+        _eventFilter.Dock = DockStyle.Fill;
         _eventFilter.Font = new Font("Segoe UI", 8.5f);
         _eventFilter.TextChanged += (_, _) => UpdateEventList();
+        _eventFilter.HandleCreated += (_, _) => SendMessage(_eventFilter.Handle,
+            EmSetCueBanner, (IntPtr)1, "Filter events by text");
 
         _eventCount.Dock = DockStyle.Bottom;
         _eventCount.Height = 18;
@@ -1932,12 +1937,12 @@ public sealed class ActorInformationPanel : DockContent
         _eventList.Columns.Add("Timestamp", 100);
         _eventList.Columns.Add("Event", 260);
         _eventList.RetrieveVirtualItem += EventList_RetrieveVirtualItem;
-        _eventList.DoubleClick += (_, _) =>
+        _eventList.DoubleClick += (_, _) => ActivateSelectedEvent();
+        _eventList.KeyDown += (_, e) =>
         {
-            if (_eventList.SelectedIndices.Count == 0) return;
-            int index = _eventList.SelectedIndices[0];
-            if (index >= 0 && index < _eventRows.Count)
-                EventActivated?.Invoke(this, _eventRows[index]);
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            ActivateSelectedEvent();
         };
         _eventList.Resize += (_, _) =>
         {
@@ -1945,6 +1950,41 @@ public sealed class ActorInformationPanel : DockContent
             _eventList.Columns[1].Width = Math.Max(120,
                 _eventList.ClientSize.Width - _eventList.Columns[0].Width - 24);
         };
+
+        // Official Performed Events toolbar: Previous / Clone / Next and the
+        // "Filter events by text" box. The dock pane is narrow, so the filter
+        // keeps its own row below the toolbar (the official wide floating
+        // window puts both on one row; recorded simplification).
+        _eventPrevious.Text = "Previous";
+        _eventPrevious.DisplayStyle = ToolStripItemDisplayStyle.Text;
+        _eventPrevious.Click += (_, _) => MoveEventSelection(-1);
+        _eventClone.Text = "Clone";
+        _eventClone.DisplayStyle = ToolStripItemDisplayStyle.Text;
+        _eventClone.Enabled = false;
+        _eventClone.ToolTipText = "Create new copy of this view";
+        _eventNext.Text = "Next";
+        _eventNext.DisplayStyle = ToolStripItemDisplayStyle.Text;
+        _eventNext.Click += (_, _) => MoveEventSelection(1);
+        _eventTools.Dock = DockStyle.Fill;
+        _eventTools.GripStyle = ToolStripGripStyle.Hidden;
+        _eventTools.BackColor = Color.FromArgb(0xF7, 0xF8, 0xFA);
+        _eventTools.Padding = new Padding(4, 2, 4, 2);
+        _eventTools.RenderMode = ToolStripRenderMode.System;
+        _eventTools.Items.Add(_eventPrevious);
+        _eventTools.Items.Add(_eventClone);
+        _eventTools.Items.Add(_eventNext);
+
+        var eventHeader = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            ColumnCount = 1,
+            RowCount = 2,
+            Height = 50,
+        };
+        eventHeader.RowStyles.Add(new RowStyle(SizeType.Absolute, 25f));
+        eventHeader.RowStyles.Add(new RowStyle(SizeType.Absolute, 25f));
+        eventHeader.Controls.Add(_eventTools, 0, 0);
+        eventHeader.Controls.Add(_eventFilter, 0, 1);
 
         var eventsBox = new GroupBox
         {
@@ -1954,7 +1994,7 @@ public sealed class ActorInformationPanel : DockContent
         };
         eventsBox.Controls.Add(_eventList);
         eventsBox.Controls.Add(_eventCount);
-        eventsBox.Controls.Add(_eventFilter);
+        eventsBox.Controls.Add(eventHeader);
 
         var lower = new TableLayoutPanel
         {
@@ -1985,16 +2025,6 @@ public sealed class ActorInformationPanel : DockContent
     }
 
     protected override string GetPersistString() => "ActorInformation";
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        if (_eventFilter.IsHandleCreated)
-        {
-            SendMessage(_eventFilter.Handle, EmSetCueBanner, (IntPtr)1,
-                "Filter events by text");
-        }
-    }
 
     /// <summary>Rebuilds the actor list and per-actor event index.</summary>
     public void SetTrace(DemoTrace trace)
@@ -2436,11 +2466,53 @@ public sealed class ActorInformationPanel : DockContent
                 _eventRows.Add(entry);
             }
         }
+        // A new actor/instance/filter changes what each index points at;
+        // drop the old row selection so Previous/Next starts from the top.
+        if (_eventList.IsHandleCreated) _eventList.SelectedIndices.Clear();
         _eventList.VirtualListSize = _eventRows.Count;
         _eventList.Invalidate();
         _eventCount.Text = _eventFilter.Text.Trim().Length == 0
             ? $"Showing {_eventRows.Count} event(s)"
             : $"Showing {_eventRows.Count} (of {total}) event(s)";
+        bool any = _eventRows.Count > 0;
+        _eventPrevious.Enabled = any;
+        _eventNext.Enabled = any;
+        _eventClone.Enabled = false;
+    }
+
+    /// <summary>
+    /// Official Performed Events Previous/Next: moves the row selection by
+    /// delta, clamps at both ends and activates the event.
+    /// </summary>
+    private bool MoveEventSelection(int delta)
+    {
+        if (_eventRows.Count == 0) return false;
+        int index;
+        if (_eventList.SelectedIndices.Count > 0)
+        {
+            index = _eventList.SelectedIndices[0] + delta;
+        }
+        else
+        {
+            index = delta < 0 ? _eventRows.Count - 1 : 0;
+        }
+        index = Math.Max(0, Math.Min(_eventRows.Count - 1, index));
+        _eventList.SelectedIndices.Clear();
+        _eventList.SelectedIndices.Add(index);
+        _eventList.EnsureVisible(index);
+        _eventList.Focus();
+        EventActivated?.Invoke(this, _eventRows[index]);
+        return true;
+    }
+
+    private void ActivateSelectedEvent()
+    {
+        if (_eventList.SelectedIndices.Count == 0) return;
+        int index = _eventList.SelectedIndices[0];
+        if (index >= 0 && index < _eventRows.Count)
+        {
+            EventActivated?.Invoke(this, _eventRows[index]);
+        }
     }
 
     private void EventList_RetrieveVirtualItem(object sender,
