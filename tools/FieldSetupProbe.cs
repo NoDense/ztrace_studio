@@ -213,6 +213,10 @@ internal static class FieldSetupProbe
                     ? visible[1].Name : "-") + "," +
                 (visible != null && visible.Count > 2
                     ? visible[2].Name : "-"));
+            double verticalTop = (double)Field(viewer, "_dataTop");
+            Check("vertical field header row",
+                Math.Abs(verticalTop - 182.0) < 0.5,
+                "dataTop=" + verticalTop);
             string verticalPng =
                 "D:/CrawlerLab/output/field-viewer-vertical.png";
             using (var bitmap = new Bitmap(viewer.Width, viewer.Height))

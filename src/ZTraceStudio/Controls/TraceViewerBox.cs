@@ -21,6 +21,7 @@ public sealed class TraceViewerBox : Control
     // Geometry extracted from the official Tracealyzer 4.12 implementation.
     private const int HeaderHeight = 24;
     private const int LegendHeight = 132;
+    private const int FieldHeaderHeight = 16;
     private const int AxisWidth = 86;
     private const int BarLeftPad = 4;
     private const int FieldGap = 40;
@@ -1311,7 +1312,10 @@ public sealed class TraceViewerBox : Control
         int height = SurfaceHeight;
 
         PrepareActorVisibility(start, end);
-        _dataTop = HeaderHeight + (ShowDynamicLegend ? LegendHeight : 0) + 10;
+        int fieldHeader = _fieldConfigs.Count > 0 && ShowDynamicLegend
+            ? FieldHeaderHeight : 0;
+        _dataTop = HeaderHeight +
+                   (ShowDynamicLegend ? LegendHeight + fieldHeader : 0) + 10;
         _dataBottom = height - 10;
         _scheduleLeft = 6;
         var columns = BuildActorColumns();
@@ -1720,7 +1724,9 @@ public sealed class TraceViewerBox : Control
 
     private void DrawVerticalLegend(Graphics g, List<ActorColumn> columns)
     {
-        int top = HeaderHeight;
+        int headerTop = HeaderHeight;
+        bool hasFieldHeader = _fieldConfigs.Count > 0;
+        int top = headerTop + (hasFieldHeader ? FieldHeaderHeight : 0);
         int bottom = top + LegendHeight;
         using var axis = new Pen(AxisColor);
         using var grid = new Pen(GridColor);
@@ -1775,7 +1781,39 @@ public sealed class TraceViewerBox : Control
                 x + StateColumnWidth / 2.0, bottom - 24);
         }
 
+        if (hasFieldHeader)
+        {
+            DrawVerticalFieldHeaders(g, columns, headerTop);
+        }
         g.DrawLine(axis, 0, bottom, SurfaceWidth, bottom);
+    }
+
+    private void DrawVerticalFieldHeaders(Graphics g,
+        List<ActorColumn> columns, int headerTop)
+    {
+        var groups = BuildFieldGroups(includeHidden: false);
+        int index = 0;
+        using var back = new SolidBrush(Color.FromArgb(0xEE, 0xF2, 0xF6));
+        using var text = new SolidBrush(TextColor);
+        using var line = new Pen(AxisColor);
+        foreach (FieldGroup group in groups)
+        {
+            int count = group.Actors.Count;
+            if (count <= 0) continue;
+            int start = index;
+            index += count;
+            if (start >= columns.Count) continue;
+            int end = Math.Min(index, columns.Count) - 1;
+            float x1 = (float)columns[start].X;
+            float x2 = (float)(columns[end].X +
+                               columns[end].Width);
+            g.FillRectangle(back, x1, headerTop,
+                Math.Max(0f, x2 - x1), FieldHeaderHeight);
+            g.DrawString(group.Name, _fontBold, text, x1 + 3,
+                headerTop + 1);
+            g.DrawLine(line, x1, headerTop + FieldHeaderHeight,
+                x2, headerTop + FieldHeaderHeight);
+        }
     }
 
     private void DrawRotatedText(Graphics g, string text, Font font,
