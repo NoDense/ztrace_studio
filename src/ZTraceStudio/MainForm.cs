@@ -31,8 +31,21 @@ public sealed class MainForm : Form
     private readonly ServiceCallIntensityDocument _serviceBlockDoc = new(
         "Service Call Block Time", "ServiceCallBlockTime",
         ServiceCallMetric.BlockTime);
+    private readonly IntensityGraphDocument _eventIntensityDoc = new(
+        "Event Intensity", "EventIntensity", IntensityGraphMode.Events);
+    private readonly IntensityGraphDocument _contextSwitchDoc = new(
+        "Context Switch Intensity", "ContextSwitchIntensity",
+        IntensityGraphMode.ContextSwitches);
+    private readonly CommunicationFlowDocument _communicationDoc = new();
     private readonly ObjectUtilizationDocument _objectUtilizationDoc = new();
+    private readonly HeapUtilizationDocument _heapDoc = new();
+    private readonly PriorityChangesDocument _priorityDoc = new();
+    private readonly UserEventSignalDocument _signalDoc = new();
+    private readonly UserEventSignalStore _signalStore =
+        new UserEventSignalStore();
     private readonly TraceWarningsDocument _warningsDoc = new();
+    private readonly TraceDetailsDocument _traceDetailsDoc = new();
+    private readonly ViewPortOverviewDocument _viewPortDoc = new();
     private readonly UserEventLogDocument _userEventLog = new();
     private readonly ObjectListDocument _objectListDoc = new();
     private readonly ObjectHistoryDocument _objectHistoryDoc = new();
@@ -123,6 +136,8 @@ public sealed class MainForm : Form
         _traceDoc.Viewer.Filter = _filter.Filter;
         _eventLog.Filter = _filter.Filter;
         _traceDoc.Viewer.Bookmarks = _bookmarks;
+        _signalDoc.SetStore(_signalStore);
+        _viewPortDoc.Provider = BuildViewPorts;
 
         // Restore the per-user display options before the menus/toolbars are
         // built so their initial check marks match the viewer state.
@@ -616,14 +631,29 @@ public sealed class MainForm : Form
             "Blocking Time Graph", null,
             (_, _) => ShowPanel(_blockingDoc)));
         views.DropDownItems.Add(new ToolStripMenuItem(
+            "Priority Changes", null,
+            (_, _) => ShowPanel(_priorityDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
             "Service Call Intensity", null,
             (_, _) => ShowPanel(_serviceCallDoc)));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Service Call Block Time", null,
             (_, _) => ShowPanel(_serviceBlockDoc)));
         views.DropDownItems.Add(new ToolStripMenuItem(
+            "Event Intensity", null,
+            (_, _) => ShowPanel(_eventIntensityDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Context Switch Intensity", null,
+            (_, _) => ShowPanel(_contextSwitchDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Communication Flow", null,
+            (_, _) => ShowPanel(_communicationDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
             "Object Utilization", null,
             (_, _) => ShowPanel(_objectUtilizationDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Memory Heap Utilization", null,
+            (_, _) => ShowPanel(_heapDoc)));
         views.DropDownItems.Add(new ToolStripSeparator());
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Event Log", null, (_, _) => ShowPanel(_eventLog)));
@@ -633,9 +663,17 @@ public sealed class MainForm : Form
             "User Events (custom)", null,
             (_, _) => ShowPanel(_userEventLog)));
         views.DropDownItems.Add(new ToolStripMenuItem(
+            "User Event Signal Plot", null,
+            (_, _) => ShowPanel(_signalDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
             "Object List", null, (_, _) => ShowPanel(_objectListDoc)));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Object History", null, (_, _) => ShowPanel(_objectHistoryDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Trace Details", null, (_, _) => ShowPanel(_traceDetailsDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "View Port Overview", null,
+            (_, _) => ShowPanel(_viewPortDoc)));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Trace Overview", null, (_, _) => ShowTraceOverview()));
         views.DropDownItems.Add(new ToolStripMenuItem(
@@ -1006,8 +1044,11 @@ public sealed class MainForm : Form
     private DockContent[] AllPanels() => new DockContent[]
     {
         _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _blockingDoc,
-        _serviceCallDoc, _serviceBlockDoc, _objectUtilizationDoc,
-        _warningsDoc, _userEventLog, _objectListDoc, _objectHistoryDoc,
+        _serviceCallDoc, _serviceBlockDoc, _eventIntensityDoc,
+        _contextSwitchDoc, _communicationDoc, _objectUtilizationDoc,
+        _heapDoc, _priorityDoc, _signalDoc, _warningsDoc,
+        _traceDetailsDoc, _viewPortDoc, _userEventLog, _objectListDoc,
+        _objectHistoryDoc,
         _performedEvents, _eventLog, _selection, _actorInfo, _filter,
         _dockedLegend,
     };
@@ -1023,11 +1064,15 @@ public sealed class MainForm : Form
             panel.Activate();
             return;
         }
-        DockState state = panel == _traceDoc || panel == _graphsDoc
+        DockState state = panel == _traceDoc || panel == _graphsDoc ||
+                          panel == _heapDoc || panel == _priorityDoc ||
+                          panel == _signalDoc || panel == _eventIntensityDoc ||
+                          panel == _contextSwitchDoc ||
+                          panel == _communicationDoc
             ? DockState.Document
             : panel == _eventLog ? DockState.DockBottom
             : panel == _userEventLog || panel == _objectListDoc ||
-              panel == _objectHistoryDoc
+              panel == _objectHistoryDoc || panel == _viewPortDoc
                 ? DockState.Float
             : DockState.DockRight;
         panel.Show(_dock, state);
@@ -1045,8 +1090,16 @@ public sealed class MainForm : Form
             case "BlockingTimeGraph": return _blockingDoc;
             case "ServiceCallIntensity": return _serviceCallDoc;
             case "ServiceCallBlockTime": return _serviceBlockDoc;
+            case "EventIntensity": return _eventIntensityDoc;
+            case "ContextSwitchIntensity": return _contextSwitchDoc;
+            case "CommunicationFlow": return _communicationDoc;
             case "ObjectUtilization": return _objectUtilizationDoc;
+            case "MemoryHeapUtilization": return _heapDoc;
+            case "PriorityChanges": return _priorityDoc;
+            case "UserEventSignalPlot": return _signalDoc;
             case "TraceWarnings": return _warningsDoc;
+            case "TraceDetails": return _traceDetailsDoc;
+            case "ViewPortOverview": return _viewPortDoc;
             case "UserEventLog": return _userEventLog;
             case "ObjectList": return _objectListDoc;
             case "ObjectHistory": return _objectHistoryDoc;
@@ -1376,9 +1429,14 @@ public sealed class MainForm : Form
         _cpuDoc.Panel.SetViewer(_traceDoc.Viewer);
         _stackDoc.Panel.SetViewer(_traceDoc.Viewer);
         _graphsDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _heapDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _priorityDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _signalDoc.Panel.SetViewer(_traceDoc.Viewer);
         _blockingDoc.SetViewer(_traceDoc.Viewer);
         _serviceCallDoc.SetViewer(_traceDoc.Viewer);
         _serviceBlockDoc.SetViewer(_traceDoc.Viewer);
+        _eventIntensityDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _contextSwitchDoc.Panel.SetViewer(_traceDoc.Viewer);
         _dockedLegend.SetViewer(_traceDoc.Viewer);
         _dockedLegend.ActorColorChanged += (_, actor) =>
         {
@@ -1411,19 +1469,63 @@ public sealed class MainForm : Form
             _traceDoc.Viewer.GoToTime(time);
             _traceDoc.Viewer.SetTimeSelection(time, time);
         };
-        _userEventLog.EventActivated += (_, entry) =>
+        _objectUtilizationDoc.TimeActivated += (_, time) =>
         {
-            TraceEventLabel label = entry.SourceId == 0 || _trace == null
+            _traceDoc.Viewer.GoToTime(time);
+            _traceDoc.Viewer.SetTimeSelection(time, time);
+        };
+        _communicationDoc.ObjectActivated += (_, obj) =>
+        {
+            ShowPanel(_objectHistoryDoc);
+            _objectHistoryDoc.SelectObject(obj.Name);
+        };
+        _communicationDoc.ActorActivated += (_, ev) =>
+        {
+            TraceEventLabel label = ev.SourceId == 0 || _trace == null
                 ? null
-                : _trace.Events.FirstOrDefault(ev =>
-                    ev.SourceId == entry.SourceId);
+                : _trace.Events.FirstOrDefault(item =>
+                    item.SourceId == ev.SourceId);
             if (label != null)
             {
                 _traceDoc.Viewer.SelectEvent(label);
             }
             else
             {
-                _traceDoc.Viewer.GoToTime(entry.Time);
+                _traceDoc.Viewer.GoToTime(ev.Time);
+            }
+        };
+        _userEventLog.EventActivated += (_, entry) =>
+            ActivateLogEntry(entry);
+        _signalDoc.EventActivated += (_, entry) =>
+            ActivateLogEntry(entry);
+        _heapDoc.HeapSampleActivated += (_, sample) =>
+        {
+            TraceEventLabel label = sample.SourceId == 0 || _trace == null
+                ? null
+                : _trace.Events.FirstOrDefault(ev =>
+                    ev.SourceId == sample.SourceId);
+            if (label != null)
+            {
+                _traceDoc.Viewer.SelectEvent(label);
+            }
+            else
+            {
+                _traceDoc.Viewer.GoToTime(sample.Time);
+            }
+        };
+        _priorityDoc.PriorityChangeActivated += (_, change) =>
+        {
+            TraceEventLabel label = change.SourceId == 0 || _trace == null
+                ? null
+                : _trace.Events.FirstOrDefault(ev =>
+                    ev.SourceId == change.SourceId);
+            if (label != null)
+            {
+                _traceDoc.Viewer.SelectEvent(label);
+            }
+            else
+            {
+                _traceDoc.Viewer.GoToTime(change.Time);
             }
         };
         _performedEvents.EventActivated += (_, entry) =>
@@ -1493,6 +1595,11 @@ public sealed class MainForm : Form
                 _finder.SyncSelection(e);
             }
             _userEventLog.SyncSelection(e);
+            _signalDoc.Panel.HighlightEvent(
+                e != null && e.Source == TraceSelectionSource.Event &&
+                e.Label != null
+                    ? e.Label.SourceId
+                    : 0);
         };
         _traceDoc.Viewer.TimeSelectionChanged += (_, _) =>
             _selection.UpdateTimeSelection(_traceDoc.Viewer.TimeSelection,
@@ -1594,6 +1701,27 @@ public sealed class MainForm : Form
         SyncHideInactiveMenu();
         SyncDisplayMenus();
         SyncTimeMenus();
+    }
+
+    /// <summary>
+    /// Selects the canvas label for a log/user-event row, falling back to
+    /// the timestamp when the event is outside the retained label budget.
+    /// </summary>
+    private void ActivateLogEntry(TraceLogEntry entry)
+    {
+        if (entry == null) return;
+        TraceEventLabel label = entry.SourceId == 0 || _trace == null
+            ? null
+            : _trace.Events.FirstOrDefault(ev =>
+                ev.SourceId == entry.SourceId);
+        if (label != null)
+        {
+            _traceDoc.Viewer.SelectEvent(label);
+        }
+        else
+        {
+            _traceDoc.Viewer.GoToTime(entry.Time);
+        }
     }
 
     private void NewWindow()
@@ -1735,14 +1863,22 @@ public sealed class MainForm : Form
         _traceDoc.Viewer.SetFieldConfig(_layoutSettings.Fields);
         _traceDoc.NavigationBar.SetTrace(_trace);
         _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
-        _stackDoc.Panel.UpdateTrace(_trace);
+        _stackDoc.Panel.UpdateTrace(_trace, live);
         _graphsDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _blockingDoc.UpdateTrace(_trace, preserveState: live);
         _serviceCallDoc.UpdateTrace(_trace, preserveState: live);
         _serviceBlockDoc.UpdateTrace(_trace, preserveState: live);
+        _eventIntensityDoc.UpdateTrace(_trace, preserveState: live);
+        _contextSwitchDoc.UpdateTrace(_trace, preserveState: live);
+        _communicationDoc.UpdateTrace(_trace);
         _objectUtilizationDoc.UpdateTrace(_trace, preserveState: live);
+        _heapDoc.UpdateTrace(_trace, preserveState: live);
+        _priorityDoc.UpdateTrace(_trace, preserveState: live);
+        _signalDoc.UpdateTrace(_trace, preserveState: live);
         _dockedLegend.SetTrace(_trace);
         _warningsDoc.SetTrace(_trace);
+        _traceDetailsDoc.SetTrace(_trace, _bookmarks);
+        _viewPortDoc.SetTrace(_trace);
         _userEventLog.SetTrace(_trace);
         _objectListDoc.SetTrace(_trace);
         _objectHistoryDoc.SetTrace(_trace);
@@ -2705,13 +2841,21 @@ public sealed class MainForm : Form
         _traceDoc.Viewer.Invalidate();
         _traceDoc.NavigationBar.Invalidate();
         _cpuDoc.Panel.Invalidate();
-        _stackDoc.Panel.Invalidate();
+        _stackDoc.RefreshTimeFormat();
         _graphsDoc.RefreshTimeFormat();
         _blockingDoc.RefreshTimeFormat();
         _serviceCallDoc.RefreshTimeFormat();
         _serviceBlockDoc.RefreshTimeFormat();
+        _eventIntensityDoc.RefreshTimeFormat();
+        _contextSwitchDoc.RefreshTimeFormat();
+        _communicationDoc.RefreshTimeFormat();
         _objectUtilizationDoc.RefreshTimeFormat();
+        _heapDoc.RefreshTimeFormat();
+        _priorityDoc.RefreshTimeFormat();
+        _signalDoc.RefreshTimeFormat();
         _warningsDoc.RefreshTimeFormat();
+        _traceDetailsDoc.RefreshTimeFormat();
+        _viewPortDoc.RefreshPorts();
         _objectHistoryDoc.RefreshTimeFormat();
         _userEventLog.RefreshTimeFormat();
         _performedEvents.RefreshTimeFormat();
@@ -2745,6 +2889,118 @@ public sealed class MainForm : Form
         }
     }
 
+    private static readonly Color[] ViewPortPalette =
+    {
+        Color.FromArgb(0x19, 0x3B, 0x8A),
+        Color.FromArgb(0x6A, 0x1B, 0x9A),
+        Color.FromArgb(0x00, 0x7A, 0x8A),
+        Color.FromArgb(0xC6, 0x4A, 0x00),
+        Color.FromArgb(0xB7, 0x1C, 0x1C),
+        Color.FromArgb(0x2E, 0x7D, 0x32),
+    };
+
+    /// <summary>
+    /// Collects the visible time range of every view for View Port
+    /// Overview. Views sharing the same range are merged into one port.
+    /// </summary>
+    private IReadOnlyList<ViewPortInfo> BuildViewPorts()
+    {
+        var ports = new List<ViewPortInfo>();
+        if (_trace == null) return ports;
+
+        var entries = new List<PortEntry>();
+        var traceRange = _traceDoc.Viewer.ViewRange;
+        AddPort(entries, "Trace View", traceRange.Start, traceRange.End);
+        AddPort(entries, "CPU Load Graphs", _cpuDoc.Panel.RangeStart,
+            _cpuDoc.Panel.RangeEnd);
+        AddPort(entries, "Stack Usage", _stackDoc.Panel.RangeStart,
+            _stackDoc.Panel.RangeEnd);
+        AddPort(entries, "Actor Instance Graphs",
+            _graphsDoc.Panel.RangeStart, _graphsDoc.Panel.RangeEnd);
+        AddPort(entries, "Blocking Time Graph",
+            _blockingDoc.Panel.RangeStart, _blockingDoc.Panel.RangeEnd);
+        AddPort(entries, "Service Call Intensity",
+            _serviceCallDoc.Panel.RangeStart,
+            _serviceCallDoc.Panel.RangeEnd);
+        AddPort(entries, "Service Call Block Time",
+            _serviceBlockDoc.Panel.RangeStart,
+            _serviceBlockDoc.Panel.RangeEnd);
+        AddPort(entries, "Event Intensity",
+            _eventIntensityDoc.Panel.RangeStart,
+            _eventIntensityDoc.Panel.RangeEnd);
+        AddPort(entries, "Context Switch Intensity",
+            _contextSwitchDoc.Panel.RangeStart,
+            _contextSwitchDoc.Panel.RangeEnd);
+        AddPort(entries, "Priority Changes", _priorityDoc.Panel.RangeStart,
+            _priorityDoc.Panel.RangeEnd);
+        AddPort(entries, "Memory Heap Utilization",
+            _heapDoc.Panel.RangeStart, _heapDoc.Panel.RangeEnd);
+        AddPort(entries, "User Event Signal Plot",
+            _signalDoc.Panel.RangeStart, _signalDoc.Panel.RangeEnd);
+
+        var groups = new List<PortEntry>();
+        foreach (PortEntry entry in entries)
+        {
+            PortEntry group = groups.FirstOrDefault(candidate =>
+                Math.Abs(candidate.Start - entry.Start) < 1e-9 &&
+                Math.Abs(candidate.End - entry.End) < 1e-9);
+            if (group == null)
+            {
+                group = new PortEntry
+                {
+                    Start = entry.Start,
+                    End = entry.End,
+                };
+                groups.Add(group);
+            }
+            group.Names.Add(entry.Name);
+        }
+
+        for (int i = 0; i < groups.Count; i++)
+        {
+            PortEntry group = groups[i];
+            string name = group.Names[0];
+            if (group.Names.Count > 1)
+            {
+                name += " +" + (group.Names.Count - 1).ToString(
+                    CultureInfo.InvariantCulture);
+            }
+            ports.Add(new ViewPortInfo
+            {
+                Name = name,
+                Start = group.Start,
+                End = group.End,
+                Color = ViewPortPalette[i % ViewPortPalette.Length],
+            });
+        }
+        return ports;
+    }
+
+    private static void AddPort(List<PortEntry> ports, string name,
+        double start, double end)
+    {
+        if (double.IsNaN(start) || double.IsNaN(end) ||
+            double.IsInfinity(start) || double.IsInfinity(end) ||
+            end <= start)
+        {
+            return;
+        }
+        ports.Add(new PortEntry
+        {
+            Name = name,
+            Start = start,
+            End = end,
+        });
+    }
+
+    private sealed class PortEntry
+    {
+        public string Name = "";
+        public double Start;
+        public double End;
+        public readonly List<string> Names = new();
+    }
+
     /// <summary>
     /// Official CPU Load Sync > Reset all views to default View Port:
     /// every analysis view returns to the full trace.
@@ -2754,8 +3010,14 @@ public sealed class MainForm : Form
         if (_trace == null) return;
         _traceDoc.Viewer.Fit();
         _cpuDoc.Panel.FitToFull();
-        _stackDoc.Panel.Invalidate();
+        _stackDoc.Panel.FitToFull();
+        _eventIntensityDoc.Panel.FitToFull();
+        _contextSwitchDoc.Panel.FitToFull();
+        _communicationDoc.Panel.Fit();
         _graphsDoc.Panel.FitToFull();
+        _heapDoc.Panel.FitToFull();
+        _priorityDoc.Panel.FitToFull();
+        _signalDoc.Panel.FitToFull();
         _status.Text = "All views reset to default View Port";
     }
 
@@ -3092,6 +3354,7 @@ public sealed class MainForm : Form
         {
             _statisticsReport.SetTrace(_trace, _bookmarks);
         }
+        _traceDetailsDoc.SetTrace(_trace, _bookmarks);
     }
 
     /// <summary>
@@ -3250,6 +3513,7 @@ public sealed class MainForm : Form
         {
             _overviewForm.SetTrace(_trace, _bookmarks);
         }
+        _traceDetailsDoc.SetTrace(_trace, _bookmarks);
     }
 
     private void ShowSessionDescription()

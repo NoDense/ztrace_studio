@@ -18,6 +18,12 @@ public sealed class PsfObject
     public uint EntryOptions;
     /// <summary>Object/priority events for Object History.</summary>
     public List<ZTraceStudio.Model.TraceObjectEvent> History = new();
+    /// <summary>StateAfter samples for Object Utilization.</summary>
+    public List<ZTraceStudio.Model.TraceObjectStateChange> StateChanges =
+        new();
+    /// <summary>Actor operations for Communication Flow.</summary>
+    public List<ZTraceStudio.Model.TraceCommunicationEvent>
+        Communications = new();
 
     public bool IsActor =>
         Kind == PsfObjectKind.Thread || Kind == PsfObjectKind.Isr;

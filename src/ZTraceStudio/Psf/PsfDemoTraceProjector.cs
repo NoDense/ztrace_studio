@@ -125,6 +125,11 @@ public sealed class PsfDemoTraceProjector
         var isrStack = new Stack<ulong>();
         var fragmentStart = new Dictionary<ulong, double>();
         var formatter = new PsfEventFormatter(objects, doc.Header.WordWidth);
+        var heaps = new TraceHeapTracker();
+        foreach (PsfEntry entry in doc.Entries)
+        {
+            heaps.ObserveEntry(entry);
+        }
 
         foreach (var record in records)
         {
@@ -152,6 +157,9 @@ public sealed class PsfDemoTraceProjector
             HandleSwitch(record, t, ref current, isrStack, fragmentStart,
                 actorsByHandle, trace, tracker);
             RecordHistory(record, t, objects, formatter, actorsByHandle);
+            RecordCommunication(record, t, current, actorsByHandle,
+                objects);
+            heaps.Observe(record, t, objects, formatter);
 
             // Thread switches are already represented by the synthesized
             // Context switch rows; every other record goes to the Event Log.
@@ -176,6 +184,8 @@ public sealed class PsfDemoTraceProjector
             actorsByHandle, 0);
         tracker.OnFragmentClosed(current, lastFragment);
         tracker.Finish(maxTime);
+        heaps.Finish(trace.Start);
+        trace.Heaps.AddRange(heaps.Heaps);
 
         trace.Events.Sort((a, b) => a.Time.CompareTo(b.Time));
         trace.Log.Sort((a, b) => a.Time.CompareTo(b.Time));
@@ -192,6 +202,9 @@ public sealed class PsfDemoTraceProjector
                 Priority = obj.Priority,
                 StackSize = obj.StackSize,
                 History = obj.History.OrderBy(e => e.Time).ToList(),
+                States = obj.StateChanges.OrderBy(e => e.Time).ToList(),
+                Communications = obj.Communications
+                    .OrderBy(e => e.Time).ToList(),
             });
         }
         result.Trace = trace;
@@ -229,6 +242,7 @@ public sealed class PsfDemoTraceProjector
                     {
                         Time = t,
                         Priority = priority,
+                        SourceId = record.Offset,
                     });
                 }
                 actor.Priority = priority;
@@ -276,8 +290,100 @@ public sealed class PsfDemoTraceProjector
                     Text = text,
                 });
             }
+            if (TryReadStateAfter(record, ev, words, out int state) &&
+                obj.StateChanges.Count < 5000)
+            {
+                obj.StateChanges.Add(new TraceObjectStateChange
+                {
+                    Time = t,
+                    Value = state,
+                    Text = text,
+                    SourceId = record.Offset,
+                });
+            }
             break;
         }
+    }
+
+    /// <summary>
+    /// Records actor operations on communication objects for Communication
+    /// Flow: successful send/receive on queues/semaphores and mutex
+    /// lock/unlock. Blocked/timeout attempts are not communication edges.
+    /// </summary>
+    private static void RecordCommunication(PsfRecord record, double t,
+        ulong current, Dictionary<ulong, TraceActor> actors,
+        PsfObjectTable objects)
+    {
+        TraceCommunicationKind kind;
+        switch (record.Code)
+        {
+            case 0x051: // k_sem_give
+            case 0x0DE: // k_msgq_put
+            case 0x0C2: // k_queue_append
+            case 0x0C3: // k_queue_alloc_append
+            case 0x0C5: // k_queue_prepend
+            case 0x0C6: // k_queue_alloc_prepend
+            case 0x0BC: // queue_insert
+            case 0x105: // k_fifo_put
+            case 0x117: // k_lifo_put
+                kind = TraceCommunicationKind.Send;
+                break;
+            case 0x061: // k_sem_take
+            case 0x0E1: // k_msgq_get
+            case 0x0CD: // k_queue_get
+            case 0x0D0: // k_queue_remove
+            case 0x10D: // k_fifo_get
+            case 0x11B: // k_lifo_get
+                kind = TraceCommunicationKind.Receive;
+                break;
+            case 0x062: // k_mutex_lock
+                kind = TraceCommunicationKind.Lock;
+                break;
+            case 0x052: // k_mutex_unlock
+                kind = TraceCommunicationKind.Unlock;
+                break;
+            default:
+                return;
+        }
+        if (record.Params.Length < 1) return;
+        if (!objects.TryGet(record.Params[0], out PsfObject obj) ||
+            obj.IsActor)
+        {
+            return;
+        }
+        if (!actors.TryGetValue(current, out TraceActor actor) ||
+            actor == null)
+        {
+            return;
+        }
+        if (obj.Communications.Count >= 5000) return;
+        obj.Communications.Add(new TraceCommunicationEvent
+        {
+            Time = t,
+            ActorName = actor.Name,
+            ActorColor = actor.Color,
+            Kind = kind,
+            SourceId = record.Offset,
+        });
+    }
+
+    /// <summary>
+    /// Reads the StateAfter PSF parameter (semaphore count, slab free
+    /// blocks, ...) when the event table declares one.
+    /// </summary>
+    private static bool TryReadStateAfter(PsfRecord record, Ev ev,
+        int words, out int value)
+    {
+        value = 0;
+        for (int i = 0; i < words; i++)
+        {
+            ParamSpec spec = ev.Params[i];
+            if (spec.Virtual || spec.Use != PsfParamUsage.StateAfter)
+                continue;
+            value = unchecked((int)(uint)record.Params[i]);
+            return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -405,6 +511,7 @@ public sealed class PsfDemoTraceProjector
                 Name = actorName,
                 Color = color,
                 Priority = obj.Priority ?? 0,
+                InitialPriority = obj.Priority,
                 IsIsr = obj.Kind == PsfObjectKind.Isr,
                 StackSize = obj.StackSize,
             };

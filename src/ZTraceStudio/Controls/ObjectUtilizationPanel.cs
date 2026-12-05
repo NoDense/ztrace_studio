@@ -2,33 +2,61 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
 using System.Windows.Forms;
 using ZTraceStudio.Model;
 
 namespace ZTraceStudio.Controls;
 
 /// <summary>
-/// Object Utilization: activity of the selected kernel object over time,
-/// derived from its object-history event count per slice. The official view
-/// charts object state/utilization; this internal view is an activity
-/// approximation built from the events the projector already records.
+/// Object Utilization: state of the selected kernel object over time.
+/// Objects that report StateAfter values (semaphores, memory slabs) use the
+/// official step chart; other objects fall back to the documented
+/// object-history activity histogram.
 /// </summary>
 public sealed class ObjectUtilizationPanel : Control
 {
+    private static readonly Color StateColor =
+        Color.FromArgb(0xC6, 0x28, 0x28);
+
+    private readonly ToolTip _tooltip = new()
+    {
+        InitialDelay = 0,
+        ReshowDelay = 0,
+        AutoPopDelay = 6000,
+    };
+    private readonly Timer _tooltipTimer = new() { Interval = 400 };
+    private readonly List<StateHit> _hits = new();
+
     private DemoTrace _trace;
     private TraceObject _object;
     private int _slices = 50;
     private double[] _counts = Array.Empty<double>();
     private double _maxCount = 1;
+    private StateHit _hover;
+    private Point _hoverClient;
+
+    public event EventHandler<double> TimeRequested;
 
     public ObjectUtilizationPanel()
     {
         DoubleBuffered = true;
         ResizeRedraw = true;
         BackColor = Color.White;
+        Cursor = Cursors.Cross;
+        _tooltipTimer.Tick += (_, _) => ShowTooltip();
     }
 
     public TraceObject SelectedObject => _object;
+
+    /// <summary>True when the selected object has StateAfter samples.</summary>
+    public bool IsStateMode =>
+        _object != null && _object.States.Count > 0;
+
+    public int StateCount => _object?.States.Count ?? 0;
+
+    /// <summary>State changes drawn by the last paint (state mode).</summary>
+    public int VisibleStateCount => _hits.Count;
 
     public int Slices
     {
@@ -61,6 +89,7 @@ public sealed class ObjectUtilizationPanel : Control
         {
             _object = null;
         }
+        ResetHover();
         Recompute();
         Invalidate();
     }
@@ -68,8 +97,17 @@ public sealed class ObjectUtilizationPanel : Control
     public void SetObject(TraceObject obj)
     {
         _object = obj;
+        ResetHover();
         Recompute();
         Invalidate();
+    }
+
+    private void ResetHover()
+    {
+        _hover = null;
+        _hits.Clear();
+        _tooltipTimer.Stop();
+        _tooltip.Hide(this);
     }
 
     public void RefreshTimeFormat() => Invalidate();
@@ -108,13 +146,12 @@ public sealed class ObjectUtilizationPanel : Control
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Color.White);
-        if (_trace == null || _object == null || _counts.Length == 0)
+        _hits.Clear();
+        if (_trace == null || _object == null)
         {
             using var empty = new SolidBrush(Color.Gray);
-            g.DrawString(_object == null
-                ? "Select an object with recorded history"
-                : "No object activity in this trace", Font, empty,
-                20, 20);
+            g.DrawString("Select an object with recorded history",
+                Font, empty, 20, 20);
             return;
         }
 
@@ -125,15 +162,31 @@ public sealed class ObjectUtilizationPanel : Control
         using var axis = new Pen(Color.FromArgb(0xB8, 0xC0, 0xC8));
         using var grid = new Pen(Color.FromArgb(0xE8, 0xEC, 0xF0));
         using var ink = new SolidBrush(Color.FromArgb(0x33, 0x33, 0x33));
-        using var fill = new SolidBrush(Color.FromArgb(0x4A, 0x7E, 0xB8));
         using var font = new Font("Segoe UI", 8f);
 
+        if (IsStateMode)
+        {
+            DrawStateChart(g, left, right, top, bottom, axis, grid,
+                ink, font);
+            return;
+        }
+
+        if (_counts.Length == 0)
+        {
+            using var empty = new SolidBrush(Color.Gray);
+            g.DrawString("No object activity in this trace", Font,
+                empty, 20, 20);
+            return;
+        }
+
+        using var fill = new SolidBrush(Color.FromArgb(0x4A, 0x7E, 0xB8));
         for (int i = 0; i <= 4; i++)
         {
             double value = _maxCount * i / 4.0;
             float y = (float)(bottom - (bottom - top) * i / 4.0);
             g.DrawLine(grid, left, y, right, y);
-            string label = ((int)Math.Round(value)).ToString();
+            string label = ((int)Math.Round(value)).ToString(
+                System.Globalization.CultureInfo.InvariantCulture);
             SizeF size = g.MeasureString(label, font);
             g.DrawString(label, font, ink, left - size.Width - 6,
                 y - size.Height / 2);
@@ -152,6 +205,93 @@ public sealed class ObjectUtilizationPanel : Control
                 Math.Max(1f, (float)barWidth - 2), height);
         }
 
+        DrawTimeLabels(g, left, right, bottom, ink, font);
+        g.DrawString("Object activity per slice · " + _object.Type +
+            ": " + _object.Name + " (" + _object.History.Count +
+            " events, " + _slices + " slices)", Font, ink, left, 2);
+    }
+
+    /// <summary>
+    /// Official Object Utilization chart: StateAfter values are drawn as a
+    /// step curve with change markers (state at the trace start is assumed
+    /// to be the first recorded value).
+    /// </summary>
+    private void DrawStateChart(Graphics g, int left, int right, int top,
+        int bottom, Pen axis, Pen grid, Brush ink, Font font)
+    {
+        List<TraceObjectStateChange> states = _object.States;
+        int maxValue = 0;
+        foreach (TraceObjectStateChange state in states)
+        {
+            if (state.Value > maxValue) maxValue = state.Value;
+        }
+        int rawStep = Math.Max(1,
+            (int)Math.Ceiling((maxValue + 1) / 5.0));
+        int step = NiceStep(rawStep);
+        int yMax = Math.Max(step, (maxValue + step) / step * step);
+        int ticks = Math.Min(8, yMax / step);
+        for (int i = 0; i <= ticks; i++)
+        {
+            int value = i * step;
+            float y = (float)(bottom -
+                (bottom - top) * (value / (double)yMax));
+            g.DrawLine(grid, left, y, right, y);
+            string label = value.ToString(
+                System.Globalization.CultureInfo.InvariantCulture);
+            SizeF size = g.MeasureString(label, font);
+            g.DrawString(label, font, ink, left - size.Width - 6,
+                y - size.Height / 2);
+        }
+        g.DrawLine(axis, left, top, left, bottom);
+        g.DrawLine(axis, left, bottom, right, bottom);
+
+        double timeSpan = Math.Max(1e-12, _trace.End - _trace.Start);
+        Func<double, float> xAt = time => (float)(left +
+            (time - _trace.Start) / timeSpan * (right - left));
+        Func<int, float> yAt = value => (float)(bottom -
+            (bottom - top) * (value / (double)yMax));
+        using var pen = new Pen(StateColor, 1.4f);
+        using var brush = new SolidBrush(StateColor);
+        float previousX = xAt(states[0].Time);
+        float previousY = yAt(states[0].Value);
+        g.DrawLine(pen, xAt(_trace.Start), previousY, previousX,
+            previousY);
+        foreach (TraceObjectStateChange state in states)
+        {
+            float x = xAt(state.Time);
+            float y = yAt(state.Value);
+            if (x > previousX + 0.01f)
+                g.DrawLine(pen, previousX, previousY, x, previousY);
+            if (Math.Abs(y - previousY) > 0.01f)
+                g.DrawLine(pen, x, previousY, x, y);
+            bool hovered = ReferenceEquals(state, _hover?.State);
+            var rect = hovered
+                ? new RectangleF(x - 3, y - 3, 6, 6)
+                : new RectangleF(x - 1.5f, y - 1.5f, 3, 3);
+            g.FillRectangle(brush, rect);
+            if (hovered)
+                g.DrawRectangle(Pens.Black, (int)x - 3, (int)y - 3,
+                    6, 6);
+            _hits.Add(new StateHit
+            {
+                State = state,
+                Rect = new RectangleF(x - 4, y - 4, 8, 8),
+            });
+            previousX = x;
+            previousY = y;
+        }
+        g.DrawLine(pen, previousX, previousY, xAt(_trace.End),
+            previousY);
+
+        DrawTimeLabels(g, left, right, bottom, ink, font);
+        g.DrawString("Object state · " + _object.Type + ": " +
+            _object.Name + " (" + states.Count + " changes)",
+            Font, ink, left, 2);
+    }
+
+    private void DrawTimeLabels(Graphics g, int left, int right,
+        int bottom, Brush ink, Font font)
+    {
         int labels = Math.Min(6, Math.Max(2,
             (right - left) / 120));
         for (int i = 0; i <= labels; i++)
@@ -166,9 +306,108 @@ public sealed class ObjectUtilizationPanel : Control
                 x - size.Width / 2));
             g.DrawString(label, font, ink, drawX, bottom + 4);
         }
+    }
 
-        g.DrawString("Object activity per slice · " + _object.Type +
-            ": " + _object.Name + " (" + _object.History.Count +
-            " events, " + _slices + " slices)", Font, ink, left, 2);
+    private static int NiceStep(int raw)
+    {
+        if (raw <= 1) return 1;
+        int exponent = 1;
+        while (exponent * 10 < raw) exponent *= 10;
+        int fraction = (raw + exponent - 1) / exponent;
+        int nice = fraction <= 1 ? 1
+            : fraction <= 2 ? 2
+            : fraction <= 5 ? 5 : 10;
+        return nice * exponent;
+    }
+
+    private StateHit HitTest(Point location)
+    {
+        StateHit best = null;
+        double bestDistance = 7 * 7;
+        foreach (StateHit hit in _hits)
+        {
+            double dx = hit.Rect.X + hit.Rect.Width / 2.0 - location.X;
+            double dy = hit.Rect.Y + hit.Rect.Height / 2.0 - location.Y;
+            double distance = dx * dx + dy * dy;
+            if (distance <= bestDistance)
+            {
+                bestDistance = distance;
+                best = hit;
+            }
+        }
+        return best;
+    }
+
+    public TraceObjectStateChange HitTestState(Point location) =>
+        HitTest(location)?.State;
+
+    public void ActivateStateAt(Point location)
+    {
+        StateHit hit = HitTest(location);
+        if (hit == null) return;
+        TimeRequested?.Invoke(this, hit.State.Time);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (!IsStateMode) return;
+        StateHit hover = HitTest(e.Location);
+        if (ReferenceEquals(hover, _hover)) return;
+        _hover = hover;
+        _tooltipTimer.Stop();
+        _tooltip.Hide(this);
+        if (hover != null)
+        {
+            _hoverClient = e.Location;
+            _tooltipTimer.Start();
+        }
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hover == null) return;
+        _hover = null;
+        _tooltipTimer.Stop();
+        _tooltip.Hide(this);
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left && IsStateMode)
+            ActivateStateAt(e.Location);
+    }
+
+    private void ShowTooltip()
+    {
+        _tooltipTimer.Stop();
+        if (_hover == null) return;
+        TraceObjectStateChange state = _hover.State;
+        _tooltip.Show("State: " + state.Value + "\nTime: " +
+            TraceFormat.Clock(state.Time) +
+            (string.IsNullOrEmpty(state.Text)
+                ? "" : "\n" + state.Text),
+            this, _hoverClient.X + 15, _hoverClient.Y - 5);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _tooltipTimer.Stop();
+            _tooltipTimer.Dispose();
+            _tooltip.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    private sealed class StateHit
+    {
+        public TraceObjectStateChange State;
+        public RectangleF Rect;
     }
 }

@@ -107,8 +107,18 @@ public sealed class PsfEventFormatter
         }
         if (returnValue != null)
         {
-            builder.Append(" returned ");
-            builder.Append(returnValue);
+            // Some UInt32 return specs already carry the official
+            // " returned {0}" text in their format; avoid duplicating it.
+            if (returnValue.Length > 0 &&
+                char.IsWhiteSpace(returnValue[0]))
+            {
+                builder.Append(returnValue);
+            }
+            else
+            {
+                builder.Append(" returned ");
+                builder.Append(returnValue);
+            }
         }
         return builder.ToString();
     }

@@ -21,6 +21,8 @@ public sealed class ObjectUtilizationDocument : DockContent
     private DemoTrace _trace;
     private bool _updatingObjects;
 
+    public event EventHandler<double> TimeActivated;
+
     public ObjectUtilizationDocument()
     {
         Text = "Object Utilization";
@@ -68,6 +70,8 @@ public sealed class ObjectUtilizationDocument : DockContent
         tools.Items.Add(_slices);
 
         Panel = new ObjectUtilizationPanel { Dock = DockStyle.Fill };
+        Panel.TimeRequested += (_, time) =>
+            TimeActivated?.Invoke(this, time);
         Controls.Add(Panel);
         Controls.Add(tools);
     }

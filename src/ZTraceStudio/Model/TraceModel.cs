@@ -33,12 +33,41 @@ public sealed class TraceActor
     public int? MinUnusedStack;
     /// <summary>PriorityChange / priority_set history for Selection Details.</summary>
     public List<TraceActorPriorityChange> PriorityHistory = new();
+    /// <summary>
+    /// Scheduling priority at trace start (PSF entry state / THREAD_INIT),
+    /// before PriorityChange events; used by Priority Changes.
+    /// </summary>
+    public int? InitialPriority;
 }
 
 public sealed class TraceActorPriorityChange
 {
     public double Time;
     public int Priority;
+    /// <summary>PSF record offset for Trace View selection (0 = unknown).</summary>
+    public long SourceId;
+}
+
+public enum TraceCommunicationKind
+{
+    Send,
+    Receive,
+    Lock,
+    Unlock,
+}
+
+/// <summary>
+/// One actor operation on a kernel communication object (queue, semaphore,
+/// mutex, ...) for the Communication Flow graph.
+/// </summary>
+public sealed class TraceCommunicationEvent
+{
+    public double Time;
+    public string ActorName = "";
+    public Color ActorColor;
+    public TraceCommunicationKind Kind;
+    /// <summary>PSF record offset for Trace View selection (0 = unknown).</summary>
+    public long SourceId;
 }
 
 /// <summary>One object event/state entry for Object History.</summary>
@@ -46,6 +75,20 @@ public sealed class TraceObjectEvent
 {
     public double Time;
     public string Text = "";
+}
+
+/// <summary>
+/// Kernel-object state sampled after a service call (StateAfter PSF
+/// parameter), e.g. a semaphore count or memory-slab free blocks. Used by
+/// Object Utilization for the official state step chart.
+/// </summary>
+public sealed class TraceObjectStateChange
+{
+    public double Time;
+    public int Value;
+    public string Text = "";
+    /// <summary>PSF record offset for Trace View selection (0 = unknown).</summary>
+    public long SourceId;
 }
 
 public sealed class TraceStackSample
@@ -157,6 +200,37 @@ public sealed class TraceObject
     public int? StackSize;
     /// <summary>Chronological object/priority events for Object History.</summary>
     public List<TraceObjectEvent> History = new();
+    /// <summary>StateAfter samples for Object Utilization (semaphore, slab).</summary>
+    public List<TraceObjectStateChange> States = new();
+    /// <summary>Actor send/receive/lock operations for Communication Flow.</summary>
+    public List<TraceCommunicationEvent> Communications = new();
+}
+
+/// <summary>
+/// One heap's allocation over time, from heap entry states and heap API
+/// events. Used by Memory Heap Utilization.
+/// </summary>
+public sealed class TraceHeap
+{
+    public string Name = "";
+    public ulong Handle;
+    /// <summary>Maximum heap size in bytes when known (entry state[2]).</summary>
+    public long MaxSize;
+    public long InitialCurrent;
+    public long Current;
+    public long HighWaterMark;
+    public Color Color;
+    public List<TraceHeapSample> Samples = new();
+}
+
+public sealed class TraceHeapSample
+{
+    public double Time;
+    public long Current;
+    public long HighWaterMark;
+    public string Text = "";
+    /// <summary>PSF record offset for Trace View selection (0 = initial).</summary>
+    public long SourceId;
 }
 
 public sealed class DemoTrace
@@ -178,6 +252,8 @@ public sealed class DemoTrace
     public List<TraceActor> Actors = new();
     /// <summary>PSF kernel objects for the Object List view.</summary>
     public List<TraceObject> Objects = new();
+    /// <summary>Heap allocation series for Memory Heap Utilization.</summary>
+    public List<TraceHeap> Heaps = new();
     /// <summary>Record time/index pairs for the Event Index time format.</summary>
     public List<TraceRecordStamp> RecordStamps = new();
     public List<TraceEventLabel> Events = new();

@@ -55,6 +55,10 @@ public sealed class CpuLoadPanel : Control
     private int _resolution = 50;
     private double _ownStart;
     private double _ownEnd;
+
+    public double RangeStart => _rangeStart;
+    public double RangeEnd => _rangeEnd;
+
     private double _rangeStart;
     private double _rangeEnd;
     private double _autoYMaxPercent = 100;

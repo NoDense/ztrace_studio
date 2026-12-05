@@ -356,14 +356,16 @@ internal static class BookmarkProbe
                 var mapX = typeof(TraceViewerBox).GetMethod("MapX", Flags);
                 double scheduleLeft = (double)Field(viewer,
                     "_scheduleLeft");
-                var surface = typeof(TraceViewerBox).GetProperty(
-                    "SurfaceWidth", Flags);
-                int surfaceWidth = (int)surface.GetValue(viewer);
+                // The horizontal dynamic legend reserves the right-side
+                // actor field; hit testing uses _scheduleRight, not the
+                // raw surface edge.
+                double scheduleRight = (double)Field(viewer,
+                    "_scheduleRight");
                 double dataTop = (double)Field(viewer, "_dataTop");
                 double x = (double)mapX.Invoke(viewer, new object[]
                 {
                     mark.Time, viewer.ViewRange.Start,
-                    viewer.ViewRange.End, scheduleLeft, surfaceWidth - 12,
+                    viewer.ViewRange.End, scheduleLeft, scheduleRight,
                 });
                 var horizontalPoint = new Point((int)Math.Round(x),
                     (int)Math.Round(dataTop + 3));

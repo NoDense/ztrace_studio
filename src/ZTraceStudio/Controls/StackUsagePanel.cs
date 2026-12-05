@@ -31,7 +31,29 @@ public sealed class StackUsagePanel : Control
     private DemoTrace _trace;
     private TraceViewerBox _viewer;
     private bool _syncToView = true;
+    private double _ownStart;
+    private double _ownEnd;
     private Rectangle _plot;
+
+    public event EventHandler RangeChanged;
+
+    public double RangeStart
+    {
+        get
+        {
+            ComputeRange(out double start, out _);
+            return start;
+        }
+    }
+
+    public double RangeEnd
+    {
+        get
+        {
+            ComputeRange(out _, out double end);
+            return end;
+        }
+    }
     private double _plotStart;
     private double _plotEnd;
     private int _plotMax;
@@ -65,13 +87,102 @@ public sealed class StackUsagePanel : Control
             if (_syncToView == value) return;
             _syncToView = value;
             Invalidate();
+            RangeChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
-    public void UpdateTrace(DemoTrace trace)
+    public void UpdateTrace(DemoTrace trace, bool preserveState = false)
     {
         _trace = trace;
+        if (trace != null &&
+            (!preserveState || _ownEnd <= _ownStart))
+        {
+            _ownStart = trace.Start;
+            _ownEnd = trace.End;
+        }
         Invalidate();
+        RangeChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void FitToFull()
+    {
+        if (_trace == null) return;
+        if (_syncToView && _viewer != null)
+        {
+            _viewer.Fit();
+            return;
+        }
+        _ownStart = _trace.Start;
+        _ownEnd = _trace.End;
+        Invalidate();
+        RangeChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ZoomIn() => Zoom(0.5);
+
+    public void ZoomOut() => Zoom(2.0);
+
+    private void Zoom(double factor)
+    {
+        if (_trace == null) return;
+        if (_syncToView && _viewer != null)
+        {
+            if (factor < 1) _viewer.ZoomIn();
+            else _viewer.ZoomOut();
+            return;
+        }
+        ComputeRange(out double start, out double end);
+        double minSpan = Math.Max(1e-9, _trace.TickSeconds * 10);
+        double span = Math.Max(minSpan, end - start);
+        double newSpan = Math.Max(minSpan, span * factor);
+        double full = Math.Max(minSpan, _trace.End - _trace.Start);
+        newSpan = Math.Min(newSpan, full);
+        double center = (start + end) / 2.0;
+        start = center - newSpan / 2.0;
+        end = center + newSpan / 2.0;
+        if (start < _trace.Start)
+        {
+            end += _trace.Start - start;
+            start = _trace.Start;
+        }
+        if (end > _trace.End)
+        {
+            start -= end - _trace.End;
+            end = _trace.End;
+        }
+        _ownStart = Math.Max(_trace.Start, start);
+        _ownEnd = Math.Min(_trace.End, end);
+        Invalidate();
+        RangeChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ComputeRange(out double start, out double end)
+    {
+        if (_trace == null)
+        {
+            start = 0;
+            end = 0;
+            return;
+        }
+        if (_syncToView && _viewer != null)
+        {
+            start = _viewer.ViewStart;
+            end = start + _viewer.WindowSeconds;
+        }
+        else
+        {
+            start = _ownStart;
+            end = _ownEnd;
+        }
+        start = Math.Max(_trace.Start, start);
+        end = Math.Min(_trace.End, end);
+        if (end <= start)
+        {
+            start = _trace.Start;
+            end = _trace.End;
+        }
+        if (end <= start)
+            end = start + Math.Max(1e-9, _trace.TickSeconds * 10);
     }
 
     public void SetViewer(TraceViewerBox viewer)
@@ -90,7 +201,9 @@ public sealed class StackUsagePanel : Control
 
     private void Viewer_ViewChanged(object sender, EventArgs e)
     {
-        if (_syncToView) Invalidate();
+        if (!_syncToView) return;
+        Invalidate();
+        RangeChanged?.Invoke(this, EventArgs.Empty);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -120,18 +233,7 @@ public sealed class StackUsagePanel : Control
             return;
         }
 
-        double start, end;
-        if (_syncToView && _viewer != null)
-        {
-            start = _viewer.ViewStart;
-            end = start + _viewer.WindowSeconds;
-        }
-        else
-        {
-            start = _trace.Start;
-            end = _trace.End;
-        }
-        if (end <= start) end = start + 1e-6;
+        ComputeRange(out double start, out double end);
 
         int yMax = 0;
         foreach (TraceActor actor in actors)

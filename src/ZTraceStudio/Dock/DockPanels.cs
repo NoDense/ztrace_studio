@@ -10,6 +10,7 @@ using Newtonsoft.Json;
 using WeifenLuo.WinFormsUI.Docking;
 using ZTraceStudio.Controls;
 using ZTraceStudio.Model;
+using ZTraceStudio.Theme;
 
 namespace ZTraceStudio.Dock;
 
@@ -164,6 +165,9 @@ public sealed class StackUsageDocument : DockContent
 {
     public StackUsagePanel Panel { get; }
 
+    private readonly ToolStripTextBox _range = new();
+    private readonly ToolStripButton _sync = new();
+
     public StackUsageDocument()
     {
         Text = "Stack Usage - Unused Stack";
@@ -174,31 +178,87 @@ public sealed class StackUsageDocument : DockContent
         BackColor = Color.White;
         Padding = new Padding(2);
 
-        var header = new Panel
+        var tools = new ToolStrip
         {
             Dock = DockStyle.Top,
-            Height = 27,
+            GripStyle = ToolStripGripStyle.Hidden,
             BackColor = Color.White,
+            Padding = new Padding(2, 2, 2, 2),
+            ImageScalingSize = new Size(16, 16),
+            RenderMode = ToolStripRenderMode.System,
         };
-        var sync = new CheckBox
+        var zoomOut = new ToolStripButton(null,
+            IconFactory.Create(IconFactory.Kind.ZoomOut))
         {
-            Text = "Sync",
-            Checked = true,
-            AutoSize = true,
-            Location = new Point(6, 5),
-            Font = new Font("Segoe UI", 8.5f),
+            ToolTipText = "Zoom Out",
         };
-        var tip = new ToolTip();
-        tip.SetToolTip(sync, "Sync the time range with the Trace View");
-        sync.CheckedChanged += (_, _) => Panel.SyncToView = sync.Checked;
-        header.Controls.Add(sync);
+        zoomOut.Click += (_, _) => Panel.ZoomOut();
+        var zoomIn = new ToolStripButton(null,
+            IconFactory.Create(IconFactory.Kind.ZoomIn))
+        {
+            ToolTipText = "Zoom In",
+        };
+        zoomIn.Click += (_, _) => Panel.ZoomIn();
+        _range.ReadOnly = true;
+        _range.AutoSize = false;
+        _range.Width = 230;
+        _range.ToolTipText = "Visible time range";
+        _sync.Text = "Sync";
+        _sync.CheckOnClick = true;
+        _sync.Checked = true;
+        _sync.ToolTipText = "Sync the time range with the Trace View";
+        _sync.CheckedChanged += (_, _) =>
+        {
+            Panel.SyncToView = _sync.Checked;
+            UpdateRange();
+        };
+        var view = new ToolStripDropDownButton("View");
+        var fit = new ToolStripMenuItem("Fit Full Trace");
+        fit.Click += (_, _) => Panel.FitToFull();
+        var syncItem = new ToolStripMenuItem("Sync with Trace View")
+        {
+            CheckOnClick = true,
+            Checked = true,
+        };
+        syncItem.Click += (_, _) => _sync.Checked = syncItem.Checked;
+        view.DropDownItems.Add(fit);
+        view.DropDownItems.Add(new ToolStripSeparator());
+        view.DropDownItems.Add(syncItem);
+        view.DropDownOpening += (_, _) =>
+            syncItem.Checked = _sync.Checked;
+        tools.Items.Add(zoomOut);
+        tools.Items.Add(zoomIn);
+        tools.Items.Add(_range);
+        tools.Items.Add(_sync);
+        tools.Items.Add(view);
 
         Panel = new StackUsagePanel { Dock = DockStyle.Fill };
+        Panel.RangeChanged += (_, _) => UpdateRange();
         Controls.Add(Panel);
-        Controls.Add(header);
+        Controls.Add(tools);
+        UpdateRange();
     }
 
     protected override string GetPersistString() => "StackUsage";
+
+    public void RefreshTimeFormat()
+    {
+        UpdateRange();
+        Panel.Invalidate();
+    }
+
+    private void UpdateRange()
+    {
+        if (Panel.RangeEnd > Panel.RangeStart)
+        {
+            _range.Text = TraceFormat.Clock(Panel.RangeStart) +
+                          " - " + TraceFormat.Clock(Panel.RangeEnd);
+        }
+        else
+        {
+            _range.Text = "";
+        }
+    }
 }
 
 public sealed class EventLogPanel : DockContent
