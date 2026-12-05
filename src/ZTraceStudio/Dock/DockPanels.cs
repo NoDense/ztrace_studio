@@ -1606,6 +1606,11 @@ public sealed class SelectionDetailsPanel : DockContent
             if (root == null) continue;
             if (shown == 0) root.ExpandAll();
             else root.Collapse();
+            if (selection.Actor != null &&
+                selection.Source != TraceSelectionSource.Event)
+            {
+                AddPriorityHistory(root, selection.Actor);
+            }
             shown++;
         }
         if (shown == 0) _tree.Nodes.Add("(Nothing Selected)");
@@ -1639,6 +1644,7 @@ public sealed class SelectionDetailsPanel : DockContent
             var fallback = _tree.Nodes.Add(_actor.Name);
             fallback.Nodes.Add("Priority: " + _actor.Priority);
             fallback.ExpandAll();
+            AddPriorityHistory(fallback, _actor);
             return;
         }
 
@@ -1727,8 +1733,32 @@ public sealed class SelectionDetailsPanel : DockContent
         }
 
         root.ExpandAll();
+        AddPriorityHistory(root, _actor);
         _previous.Enabled = previous != null;
         _next.Enabled = next != null;
+    }
+
+    /// <summary>
+    /// Priority-change history from the projector (TraceActor.PriorityHistory).
+    /// The node itself starts collapsed so a long history does not swamp the
+    /// instance tree; each entry navigates to its timestamp on activation.
+    /// </summary>
+    private static TreeNode AddPriorityHistory(TreeNode root,
+        TraceActor actor)
+    {
+        if (actor == null || actor.PriorityHistory.Count == 0) return null;
+        var node = root.Nodes.Add("Priority Changes: " +
+            actor.PriorityHistory.Count);
+        int start = Math.Max(0, actor.PriorityHistory.Count - 50);
+        for (int i = start; i < actor.PriorityHistory.Count; i++)
+        {
+            TraceActorPriorityChange change = actor.PriorityHistory[i];
+            var child = node.Nodes.Add(TraceFormat.Clock(change.Time) +
+                ": " + change.Priority);
+            child.Tag = change.Time;
+        }
+        node.Collapse();
+        return node;
     }
 
     private void AddNeighbor(TreeNode parent, string prefix,
