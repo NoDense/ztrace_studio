@@ -638,6 +638,23 @@ internal static class UserEventSignalProbe
             grid.Rows[0].Cells[0].Value);
         SaveForm(form, "D:/CrawlerLab/output/signal-templates.png");
 
+        grid.Rows.Clear();
+        Application.DoEvents();
+        var reset = (Button)Field(form, "_reset");
+        reset.PerformClick();
+        Application.DoEvents();
+        List<UserEventSignalTemplate> savedTemplates =
+            UserEventSignalTemplateStore.Load();
+        Check("templates reset",
+            grid.Rows.Count >= 4 &&
+            grid.Rows[0].Cells[0].Value?.ToString() ==
+                "First value after channel ID" &&
+            grid.Rows[1].Cells[0].Value?.ToString() == "Last value" &&
+            savedTemplates.Count >= 3 &&
+            savedTemplates[0].Name == "First value after channel ID",
+            "rows=" + grid.Rows.Count + " saved=" +
+            savedTemplates.Count);
+
         grid.CurrentCell = grid.Rows[0].Cells[0];
         Call(form, "ApplySelected");
         Application.DoEvents();

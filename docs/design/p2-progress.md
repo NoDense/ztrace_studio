@@ -52,8 +52,9 @@ small, probe-verified increments; update this file after every increment.
 - [ ] Heap Utilization: Per Heap grouping, xTraceHeap events, official
       EntryOptions.Heap fixture.
 - [ ] Report Viewer exact layout/PDF.
-- [ ] User Event Signal: Signal Templates Reset/grid, official channels
-      page, per-view filtering, legend geometry.
+- [ ] User Event Signal: official standalone channels page, per-view
+      filtering, exact grid/keyboard behavior, legend geometry.
+- [x] Signal Templates Reset Templates (restores defaults and saves).
 - [ ] Application Warnings data source.
 - [ ] Event Log: official User/Service/Info/Raw/Log categories, Raw
       events, quick-filter Apply semantics, per-view/sync filter state.
@@ -92,3 +93,5 @@ small, probe-verified increments; update this file after every increment.
       `HiddenChannels` JSON roundtrip, EventLog + channel filter tests.
 - [x] Batch 5: Layout `.layout` ZIP export/import (official entry name),
       `LayoutArchiveProbe` 5/5, `System.IO.Compression` reference.
+- [x] Batch 6: Signal Templates Reset Templates button + persistence,
+      `UserEventSignalProbe` templates 4/4.

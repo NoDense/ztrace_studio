@@ -19,6 +19,7 @@ public sealed class SignalTemplateForm : Form
 
     private readonly DataGridView _grid = new();
     private readonly List<UserEventSignalTemplate> _templates;
+    private Button _reset;
 
     public UserEventSignalTemplate SelectedTemplate { get; private set; }
 
@@ -105,6 +106,14 @@ public sealed class SignalTemplateForm : Form
             Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
         };
         delete.Click += (_, _) => DeleteSelected();
+        _reset = new Button
+        {
+            Text = "Reset Templates",
+            Location = new Point(8, 345),
+            Size = new Size(110, 25),
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
+        };
+        _reset.Click += (_, _) => ResetTemplates();
         var apply = new Button
         {
             Text = "Apply Selected",
@@ -115,6 +124,7 @@ public sealed class SignalTemplateForm : Form
         apply.Click += (_, _) => ApplySelected();
 
         Controls.Add(_grid);
+        Controls.Add(_reset);
         Controls.Add(delete);
         Controls.Add(apply);
     }
@@ -229,6 +239,15 @@ public sealed class SignalTemplateForm : Form
     {
         if (_grid.CurrentRow == null || _grid.CurrentRow.IsNewRow) return;
         _grid.Rows.Remove(_grid.CurrentRow);
+    }
+
+    private void ResetTemplates()
+    {
+        _templates.Clear();
+        _templates.AddRange(UserEventSignalTemplateStore.CreateDefaults());
+        LoadRows();
+        UserEventSignalTemplateStore.Save(
+            UserEventSignalTemplateStore.DefaultPath, _templates);
     }
 
     private void ApplySelected()
