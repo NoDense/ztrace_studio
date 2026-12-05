@@ -286,8 +286,10 @@ public sealed class EventLogPanel : DockContent
     private readonly CheckBox _userEventsButton = new();
     private readonly CheckBox _serviceButton = new();
     private readonly CheckBox _infoButton = new();
+    private readonly Button _applyFilterButton = new();
     private readonly ToolTip _categoryTip = new();
     private bool _syncingCategoryButtons;
+    private string _appliedQuickText = "";
 
     public event EventHandler<TraceEventLabel> EventActivated;
 
@@ -341,7 +343,29 @@ public sealed class EventLogPanel : DockContent
         _filter.Width = 220;
         _filter.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _filter.Location = new Point(Width - 370, 5);
-        _filter.TextChanged += (_, _) => ApplyFilter();
+        _filter.TextChanged += (_, _) =>
+        {
+            // Official quick filter is applied explicitly (Apply button or
+            // Enter), not on every keystroke.
+            _applyFilterButton.Enabled = !string.Equals(
+                _filter.Text.Trim(), _appliedQuickText,
+                StringComparison.Ordinal);
+        };
+        _filter.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            ApplyQuickFilter();
+        };
+
+        _applyFilterButton.Text = "Apply";
+        _applyFilterButton.Width = 56;
+        _applyFilterButton.Height = 24;
+        _applyFilterButton.Anchor = AnchorStyles.Top |
+                                    AnchorStyles.Right;
+        _applyFilterButton.Location = new Point(Width - 140, 3);
+        _applyFilterButton.Enabled = false;
+        _applyFilterButton.Click += (_, _) => ApplyQuickFilter();
 
         var advanced = new Button
         {
@@ -371,6 +395,7 @@ public sealed class EventLogPanel : DockContent
         header.Controls.Add(_serviceButton);
         header.Controls.Add(_infoButton);
         header.Controls.Add(_filter);
+        header.Controls.Add(_applyFilterButton);
         header.Controls.Add(_kind);
         header.Controls.Add(advanced);
         header.Resize += (_, _) =>
@@ -379,8 +404,10 @@ public sealed class EventLogPanel : DockContent
                 header.Width - 8 - advanced.Width);
             _kind.Left = Math.Max(120,
                 advanced.Left - 10 - _kind.Width);
+            _applyFilterButton.Left = Math.Max(120,
+                _kind.Left - 6 - _applyFilterButton.Width);
             _filter.Left = Math.Max(120,
-                _kind.Left - 10 - _filter.Width);
+                _applyFilterButton.Left - 4 - _filter.Width);
             // The official quick category buttons sit between the title and
             // the right-hand search controls; hide them when the dock is too
             // narrow to avoid overlapping the filter box.
@@ -897,6 +924,14 @@ public sealed class EventLogPanel : DockContent
     /// </summary>
     public void RefreshView() => ApplyFilter();
 
+    /// <summary>Applies the pending quick text filter (official Apply).</summary>
+    public void ApplyQuickFilter()
+    {
+        _appliedQuickText = _filter.Text.Trim();
+        _applyFilterButton.Enabled = false;
+        ApplyFilter();
+    }
+
     /// <summary>
     /// Selects and reveals the row backing a Trace View event. Rows that are
     /// filtered out or no longer retained leave the current selection alone
@@ -963,7 +998,7 @@ public sealed class EventLogPanel : DockContent
 
     private void ApplyFilter()
     {
-        string text = _filter.Text.Trim();
+        string text = _appliedQuickText;
         string kind = _kind.SelectedItem as string ?? "All events";
         int top = _grid.RowCount > 0
             ? _grid.FirstDisplayedScrollingRowIndex

@@ -57,8 +57,10 @@ small, probe-verified increments; update this file after every increment.
 - [x] Signal Templates Reset Templates (restores defaults and saves).
 - [ ] Application Warnings data source.
 - [ ] Event Log: official User/Service/Info/Raw/Log categories, Raw
-      events, quick-filter Apply semantics, per-view/sync filter state.
+      events, per-view/sync filter state.
 - [x] Event Log Sources user-event channel hierarchy (`HiddenChannels`).
+- [x] Event Log quick filter Apply semantics (button/Enter; no live
+      keystroke filtering).
 - [ ] Filter: official Heap/EventGroup/MessageBuffer/StreamBuffer/Task
       groups, Filter for View/sync groups, per-view state.
 - [ ] Layouts installed with the app.
@@ -97,3 +99,5 @@ small, probe-verified increments; update this file after every increment.
       `UserEventSignalProbe` templates 4/4.
 - [x] Batch 7: Object Utilization All State Objects multi-curve + legend,
       `ObjectUtilizationMultiProbe` 7/7, screenshot `object-states-all.png`.
+- [x] Batch 8: Event Log quick filter Apply button/Enter semantics,
+      `EventLogProbe` pending/apply counts; screenshots `eventlog-apply.png`.

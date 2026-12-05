@@ -56,9 +56,17 @@ internal static class EventLogProbe
         Console.WriteLine("with boundaries=" + panel.VisibleRowCount);
 
         var filter = (TextBox)Field(panel, "_filter");
+        int beforePending = panel.VisibleRowCount;
+        filter.Text = "queue";
+        Console.WriteLine("pending queue=" + panel.VisibleRowCount +
+                          " (before=" + beforePending + ")");
+        panel.ApplyQuickFilter();
+        Console.WriteLine("apply queue=" + panel.VisibleRowCount);
         filter.Text = "thread";
+        panel.ApplyQuickFilter();
         Console.WriteLine("include thread=" + panel.VisibleRowCount);
         filter.Text = "";
+        panel.ApplyQuickFilter();
         Console.WriteLine("reset=" + panel.VisibleRowCount);
 
         string error;
