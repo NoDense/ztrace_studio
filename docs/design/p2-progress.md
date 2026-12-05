@@ -25,7 +25,8 @@ small, probe-verified increments; update this file after every increment.
 - [ ] Interval channels/sets, state-machine fields, Add Interval, interval
       highlighting, Compress State Machines.
 - [ ] Field types: Actor Names / Metrics / Async Event / External Data,
-      actor ordering, Write Fields to Log.
+      Write Fields to Log.
+- [x] Field actor ordering (Move Up/Move Down in Field Setup).
 - [ ] Overlays: Data Event Markers, Activated By.
 - [ ] Canvas object views: Instance Details / Actor Overview /
       Object Statistics; instance overlap and activation commands.
@@ -80,3 +81,5 @@ small, probe-verified increments; update this file after every increment.
 - [x] Batch 0: progress tracker (this file).
 - [x] Batch 1: Select Legend Layout dialog, MainForm + canvas View menu
       entries, `LegendLayoutProbe` 6/6, screenshot `legend-layout.png`.
+- [x] Batch 2: Field Setup actor ordering (Move Up/Move Down),
+      `FieldSetupProbe` 16/16, lanes follow persisted actor order.

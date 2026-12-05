@@ -95,6 +95,36 @@ internal static class FieldSetupProbe
                 "field=" + Convert.ToString(fieldList.Items[1]) +
                 " checked=" + actorList.CheckedItems.Count);
 
+            var actorUp = (Button)Field(dialog, "_actorUp");
+            var actorDown = (Button)Field(dialog, "_actorDown");
+            actorList.SelectedIndex =
+                actorList.Items.IndexOf("Philosopher 0");
+            Application.DoEvents();
+            bool downEnabled = actorDown.Enabled;
+            actorDown.PerformClick();
+            Application.DoEvents();
+            Check("move actor down",
+                downEnabled &&
+                Convert.ToString(actorList.Items[0]) ==
+                    "Philosopher 1" &&
+                Convert.ToString(actorList.Items[1]) ==
+                    "Philosopher 0" &&
+                actorList.SelectedIndex == 1,
+                "items=" + Convert.ToString(actorList.Items[0]) + "/" +
+                Convert.ToString(actorList.Items[1]) + " selected=" +
+                actorList.SelectedIndex);
+            actorUp.PerformClick();
+            Application.DoEvents();
+            Check("move actor up",
+                Convert.ToString(actorList.Items[0]) ==
+                    "Philosopher 0" &&
+                Convert.ToString(actorList.Items[1]) ==
+                    "Philosopher 1" &&
+                actorList.SelectedIndex == 0,
+                "items=" + Convert.ToString(actorList.Items[0]) + "/" +
+                Convert.ToString(actorList.Items[1]) + " selected=" +
+                actorList.SelectedIndex);
+
             up.PerformClick();
             Application.DoEvents();
             Check("move field up",
@@ -139,11 +169,18 @@ internal static class FieldSetupProbe
                 dialog.Result[0].Actors.Contains("main") &&
                 dialog.Result[1].Name == "Philosophers" &&
                 dialog.Result[1].Actors.Contains("Philosopher 0") &&
-                dialog.Result[1].Actors.Contains("Philosopher 1"),
+                dialog.Result[1].Actors.Contains("Philosopher 1") &&
+                dialog.Result[1].Actors.SequenceEqual(new[]
+                {
+                    "Philosopher 0", "Philosopher 1",
+                }),
                 "fields=" + (dialog.Result != null
                     ? dialog.Result.Count : -1) + " firstActors=" +
                 (dialog.Result != null && dialog.Result.Count > 0
                     ? string.Join(",", dialog.Result[0].Actors.ToArray())
+                    : "-") + " secondActors=" +
+                (dialog.Result != null && dialog.Result.Count > 1
+                    ? string.Join(",", dialog.Result[1].Actors.ToArray())
                     : "-"));
         }
 

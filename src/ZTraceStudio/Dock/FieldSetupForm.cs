@@ -23,6 +23,8 @@ public sealed class FieldSetupForm : Form
     private readonly Button _remove;
     private readonly Button _up;
     private readonly Button _down;
+    private readonly Button _actorUp;
+    private readonly Button _actorDown;
     private bool _updating;
 
     public List<TraceFieldConfig> Result { get; private set; }
@@ -130,7 +132,35 @@ public sealed class FieldSetupForm : Form
         _actorList.CheckOnClick = true;
         _actorList.IntegralHeight = false;
         _actorList.ItemCheck += ActorList_ItemCheck;
+        _actorList.SelectedIndexChanged += (_, _) => UpdateActorButtons();
+        _actorUp = new Button
+        {
+            Text = "Move Up",
+            Dock = DockStyle.Fill,
+        };
+        _actorDown = new Button
+        {
+            Text = "Move Down",
+            Dock = DockStyle.Fill,
+        };
+        _actorUp.Click += (_, _) => MoveActor(-1);
+        _actorDown.Click += (_, _) => MoveActor(1);
+        var actorTools = new TableLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 30,
+            ColumnCount = 2,
+            RowCount = 1,
+            Padding = new Padding(0, 4, 0, 0),
+        };
+        actorTools.ColumnStyles.Add(new ColumnStyle(
+            SizeType.Percent, 50f));
+        actorTools.ColumnStyles.Add(new ColumnStyle(
+            SizeType.Percent, 50f));
+        actorTools.Controls.Add(_actorUp, 0, 0);
+        actorTools.Controls.Add(_actorDown, 1, 0);
         right.Controls.Add(_actorList);
+        right.Controls.Add(actorTools);
 
         var body = new Panel { Dock = DockStyle.Fill };
         body.Controls.Add(right);
@@ -246,10 +276,23 @@ public sealed class FieldSetupForm : Form
         {
             _name.Text = field.Name;
             _actorList.Items.Clear();
+            var ordered = new List<string>();
+            foreach (string name in field.Actors)
+            {
+                if (_actors.Any(actor => string.Equals(actor.Name,
+                        name, StringComparison.Ordinal)))
+                {
+                    ordered.Add(name);
+                }
+            }
             foreach (TraceActor actor in _actors)
             {
-                _actorList.Items.Add(actor.Name,
-                    field.Actors.Contains(actor.Name));
+                if (!ordered.Contains(actor.Name)) ordered.Add(actor.Name);
+            }
+            foreach (string name in ordered)
+            {
+                _actorList.Items.Add(name,
+                    field.Actors.Contains(name));
             }
             _up.Enabled = index > 0;
             _down.Enabled = index < _fields.Count - 1;
@@ -259,6 +302,7 @@ public sealed class FieldSetupForm : Form
         {
             _updating = false;
         }
+        UpdateActorButtons();
     }
 
     private void ActorList_ItemCheck(object sender,
@@ -284,6 +328,51 @@ public sealed class FieldSetupForm : Form
             current.Actors.RemoveAll(n => string.Equals(n, actor,
                 StringComparison.Ordinal));
         }
+        UpdateActorButtons();
+    }
+
+    private void MoveActor(int delta)
+    {
+        int fieldIndex = _fieldList.SelectedIndex;
+        if (fieldIndex < 0 || fieldIndex >= _fields.Count) return;
+        int itemIndex = _actorList.SelectedIndex;
+        if (itemIndex < 0 || itemIndex >= _actorList.Items.Count) return;
+        string name = Convert.ToString(_actorList.Items[itemIndex]);
+        TraceFieldConfig field = _fields[fieldIndex];
+        int position = field.Actors.IndexOf(name);
+        int target = position + delta;
+        if (position < 0 || target < 0 || target >= field.Actors.Count)
+            return;
+        field.Actors.RemoveAt(position);
+        field.Actors.Insert(target, name);
+        LoadSelectedField();
+        int newIndex = _actorList.Items.IndexOf(name);
+        if (newIndex >= 0)
+        {
+            _actorList.SelectedIndex = newIndex;
+            _actorList.SetItemChecked(newIndex, true);
+        }
+        UpdateActorButtons();
+    }
+
+    private void UpdateActorButtons()
+    {
+        if (_actorUp == null || _actorDown == null) return;
+        int fieldIndex = _fieldList.SelectedIndex;
+        int itemIndex = _actorList.SelectedIndex;
+        if (fieldIndex < 0 || fieldIndex >= _fields.Count ||
+            itemIndex < 0 || itemIndex >= _actorList.Items.Count)
+        {
+            _actorUp.Enabled = false;
+            _actorDown.Enabled = false;
+            return;
+        }
+        string name = Convert.ToString(_actorList.Items[itemIndex]);
+        List<string> actors = _fields[fieldIndex].Actors;
+        int position = actors.IndexOf(name);
+        _actorUp.Enabled = position > 0;
+        _actorDown.Enabled = position >= 0 &&
+                             position < actors.Count - 1;
     }
 
     private void Accept()
