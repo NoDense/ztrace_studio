@@ -41,6 +41,8 @@ public sealed class CommunicationFlowPanel : Control
     private string _connectedNodeKey;
     private int _connectedSteps;
     private bool _connectedOnly;
+    private double? _rangeStart;
+    private double? _rangeEnd;
 
     public event EventHandler<TraceObject> ObjectActivated;
     public event EventHandler<TraceCommunicationEvent> ActorActivated;
@@ -72,6 +74,43 @@ public sealed class CommunicationFlowPanel : Control
     public int AllNodeCount => _allNodes.Count;
     public IReadOnlyList<GraphNode> Nodes => _nodes;
     public IReadOnlyList<GraphNode> AllNodes => _allNodes;
+    public (double Start, double End)? Range =>
+        _rangeStart.HasValue && _rangeEnd.HasValue
+            ? (_rangeStart.Value, _rangeEnd.Value)
+            : ((double, double)?)null;
+
+    /// <summary>
+    /// Restricts the graph to communications inside [start, end]. Passing
+    /// nulls restores the full-trace graph. Values are clamped to the trace.
+    /// </summary>
+    public void SetRange(double? start, double? end)
+    {
+        if (_trace == null || !start.HasValue || !end.HasValue ||
+            !IsFinite(start.Value) || !IsFinite(end.Value))
+        {
+            _rangeStart = null;
+            _rangeEnd = null;
+        }
+        else
+        {
+            double low = Math.Max(_trace.Start,
+                Math.Min(start.Value, end.Value));
+            double high = Math.Min(_trace.End,
+                Math.Max(start.Value, end.Value));
+            if (high < low)
+            {
+                _rangeStart = null;
+                _rangeEnd = null;
+            }
+            else
+            {
+                _rangeStart = low;
+                _rangeEnd = high;
+            }
+        }
+        Rebuild();
+        Invalidate();
+    }
 
     public void UpdateTrace(DemoTrace trace, bool preserveState = false)
     {
@@ -84,6 +123,18 @@ public sealed class CommunicationFlowPanel : Control
             _connectedNodeKey = null;
             _connectedSteps = 0;
             _connectedOnly = false;
+            _rangeStart = null;
+            _rangeEnd = null;
+        }
+        else if (_trace != null && _rangeStart.HasValue)
+        {
+            _rangeStart = Math.Max(_trace.Start, _rangeStart.Value);
+            _rangeEnd = Math.Min(_trace.End, _rangeEnd.Value);
+            if (_rangeEnd < _rangeStart)
+            {
+                _rangeStart = null;
+                _rangeEnd = null;
+            }
         }
         _hover = null;
         Rebuild();
@@ -196,15 +247,21 @@ public sealed class CommunicationFlowPanel : Control
             return;
         }
 
-        List<TraceObject> objects = _trace.Objects
-            .Where(obj => obj.Communications.Count > 0)
-            .ToList();
+        var objects = new List<(TraceObject Object,
+            List<TraceCommunicationEvent> Events)>();
+        foreach (TraceObject candidate in _trace.Objects)
+        {
+            List<TraceCommunicationEvent> events =
+                CommunicationsInRange(candidate);
+            if (events.Count > 0)
+                objects.Add((candidate, events));
+        }
 
         var actorNodes = new Dictionary<string, GraphNode>(
             StringComparer.Ordinal);
-        foreach (TraceObject obj in objects)
+        foreach (var entry in objects)
         {
-            foreach (TraceCommunicationEvent ev in obj.Communications)
+            foreach (TraceCommunicationEvent ev in entry.Events)
             {
                 if (string.IsNullOrEmpty(ev.ActorName)) continue;
                 if (!actorNodes.TryGetValue(ev.ActorName,
@@ -229,12 +286,13 @@ public sealed class CommunicationFlowPanel : Control
             var used = new HashSet<string>(StringComparer.Ordinal);
             var flows = new List<(string Sender, string Receiver,
                 Color Color)>();
-            foreach (TraceObject obj in objects)
+            foreach (var entry in objects)
             {
+                TraceObject obj = entry.Object;
                 if (IsBidirectional(obj.Type)) continue;
                 var senders = new HashSet<string>(StringComparer.Ordinal);
                 var receivers = new HashSet<string>(StringComparer.Ordinal);
-                foreach (TraceCommunicationEvent ev in obj.Communications)
+                foreach (TraceCommunicationEvent ev in entry.Events)
                 {
                     if (ev.Kind == TraceCommunicationKind.Send)
                         senders.Add(ev.ActorName);
@@ -276,8 +334,9 @@ public sealed class CommunicationFlowPanel : Control
         else
         {
             foreach (GraphNode actor in actorNodes.Values) _allNodes.Add(actor);
-            foreach (TraceObject obj in objects)
+            foreach (var entry in objects)
             {
+                TraceObject obj = entry.Object;
                 var objectNode = new GraphNode
                 {
                     Kind = IsBidirectional(obj.Type)
@@ -297,7 +356,7 @@ public sealed class CommunicationFlowPanel : Control
                     TraceCommunicationEvent>(StringComparer.Ordinal);
                 var users = new Dictionary<string, TraceCommunicationEvent>(
                     StringComparer.Ordinal);
-                foreach (TraceCommunicationEvent ev in obj.Communications)
+                foreach (TraceCommunicationEvent ev in entry.Events)
                 {
                     if (ev.Kind == TraceCommunicationKind.Send)
                         senders[ev.ActorName] = ev;
@@ -343,6 +402,20 @@ public sealed class CommunicationFlowPanel : Control
         }
 
         ApplyVisibility();
+    }
+
+    private static bool IsFinite(double value) =>
+        !double.IsNaN(value) && !double.IsInfinity(value);
+
+    private List<TraceCommunicationEvent> CommunicationsInRange(
+        TraceObject obj)
+    {
+        if (!_rangeStart.HasValue || !_rangeEnd.HasValue)
+            return obj.Communications;
+        double start = _rangeStart.Value;
+        double end = _rangeEnd.Value;
+        return obj.Communications.Where(ev =>
+            ev.Time >= start && ev.Time <= end).ToList();
     }
 
     private void AddEdge(GraphNode from, GraphNode to, Color color,

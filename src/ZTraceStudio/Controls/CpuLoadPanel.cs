@@ -128,6 +128,10 @@ public sealed class CpuLoadPanel : Control
     /// <summary>Raised when a stacked slice segment is selected.</summary>
     public event EventHandler<TraceSelectionEventArgs> SelectionChanged;
 
+    /// <summary>Requests Communication Flow for the selected interval.</summary>
+    public event EventHandler<TraceRangeEventArgs>
+        CommunicationFlowRequested;
+
     public CpuLoadPanel()
     {
         DoubleBuffered = true;
@@ -911,6 +915,18 @@ public sealed class CpuLoadPanel : Control
         };
         menu.Items.Add(intervals);
 
+        var showFlow = new ToolStripMenuItem("Show Communication Flow");
+        showFlow.Click += (_, _) =>
+        {
+            if (_viewer?.TimeSelection is { } range)
+            {
+                CommunicationFlowRequested?.Invoke(this,
+                    new TraceRangeEventArgs(range.Start, range.End));
+            }
+        };
+        menu.Items.Add(showFlow);
+        menu.Items.Add(new ToolStripSeparator());
+
         var display = new ToolStripMenuItem("Display Mode");
         var histogram = new ToolStripMenuItem("Histogram")
         {
@@ -985,6 +1001,8 @@ public sealed class CpuLoadPanel : Control
         });
         menu.Items.Add(dataSource);
 
+        menu.Opening += (_, _) =>
+            showFlow.Enabled = _viewer?.TimeSelection != null;
         ContextMenuStrip = menu;
     }
 

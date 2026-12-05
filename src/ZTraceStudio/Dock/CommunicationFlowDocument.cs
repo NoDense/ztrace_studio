@@ -18,6 +18,7 @@ public sealed class CommunicationFlowDocument : DockContent
 
     private readonly ToolStripMenuItem _actorsAndObjects;
     private readonly ToolStripMenuItem _actorsOnly;
+    private readonly ToolStripLabel _rangeLabel;
 
     public event EventHandler<TraceObject> ObjectActivated;
     public event EventHandler<TraceCommunicationEvent> ActorActivated;
@@ -67,16 +68,26 @@ public sealed class CommunicationFlowDocument : DockContent
         fit.Click += (_, _) => Panel.Fit();
         var selectObjects = new ToolStripMenuItem("Select Objects...");
         selectObjects.Click += (_, _) => Panel.SelectObjects();
+        var fullRange = new ToolStripMenuItem("Full Trace Range");
+        fullRange.Click += (_, _) => SetRange(null, null);
         view.DropDownItems.Add(_actorsAndObjects);
         view.DropDownItems.Add(_actorsOnly);
         view.DropDownItems.Add(new ToolStripSeparator());
         view.DropDownItems.Add(selectObjects);
+        view.DropDownItems.Add(fullRange);
         view.DropDownItems.Add(fit);
         view.DropDownOpening += (_, _) => SyncViewMenu();
+
+        _rangeLabel = new ToolStripLabel("Full trace")
+        {
+            ForeColor = Color.FromArgb(0x55, 0x5F, 0x6B),
+            Margin = new Padding(8, 0, 0, 0),
+        };
 
         tools.Items.Add(zoomOut);
         tools.Items.Add(zoomIn);
         tools.Items.Add(view);
+        tools.Items.Add(_rangeLabel);
 
         Panel = new CommunicationFlowPanel { Dock = DockStyle.Fill };
         Panel.ObjectActivated += (_, obj) =>
@@ -101,12 +112,34 @@ public sealed class CommunicationFlowDocument : DockContent
         _actorsOnly.Checked = Panel.ActorsOnly;
     }
 
-    public void UpdateTrace(DemoTrace trace, bool preserveState = false) =>
+    public void UpdateTrace(DemoTrace trace, bool preserveState = false)
+    {
         Panel.UpdateTrace(trace, preserveState);
+        UpdateRangeLabel();
+    }
+
+    public void SetRange(double? start, double? end)
+    {
+        Panel.SetRange(start, end);
+        UpdateRangeLabel();
+    }
+
+    private void UpdateRangeLabel()
+    {
+        if (Panel.Range is { } range)
+        {
+            _rangeLabel.Text = TraceFormat.Clock(range.Start) + " - " +
+                TraceFormat.Clock(range.End);
+        }
+        else
+        {
+            _rangeLabel.Text = "Full trace";
+        }
+    }
 
     public void RefreshTimeFormat()
     {
-        // Node labels contain no timestamps; layout is trace-independent.
+        UpdateRangeLabel();
         Panel.Invalidate();
     }
 }

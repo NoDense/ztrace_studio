@@ -1088,6 +1088,14 @@ public sealed class MainForm : Form
         EnableTraceFileDrop(_dock);
     }
 
+    private void ShowCommunicationFlowRange(double start, double end)
+    {
+        ShowPanel(_communicationDoc);
+        _communicationDoc.SetRange(start, end);
+        _status.Text = "Communication Flow: " +
+            TraceFormat.Clock(start) + " - " + TraceFormat.Clock(end);
+    }
+
     private IDockContent ResolveContent(string persistString)
     {
         switch (persistString)
@@ -1556,6 +1564,10 @@ public sealed class MainForm : Form
         };
         _cpuDoc.Panel.SelectionChanged += (_, e) =>
             _traceDoc.Viewer.SelectSelection(e);
+        _cpuDoc.Panel.CommunicationFlowRequested += (_, e) =>
+            ShowCommunicationFlowRange(e.Start, e.End);
+        _traceDoc.Viewer.CommunicationFlowRequested += (_, e) =>
+            ShowCommunicationFlowRange(e.Start, e.End);
         _cpuDoc.ResetAllViewsRequested += (_, _) => ResetAllViewPorts();
         _traceDoc.Viewer.AddFieldRequested += (_, _) =>
             ShowFieldSetup(addField: true);

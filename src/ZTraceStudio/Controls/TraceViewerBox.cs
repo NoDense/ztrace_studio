@@ -577,6 +577,10 @@ public sealed class TraceViewerBox : Control
 
     public event EventHandler TimeSelectionChanged;
 
+    /// <summary>Requests Communication Flow for the selected interval.</summary>
+    public event EventHandler<TraceRangeEventArgs>
+        CommunicationFlowRequested;
+
     /// <summary>
     /// Time used by Add Bookmark: playhead, selected event, interval start,
     /// or the center of the current window.
@@ -3755,6 +3759,19 @@ public sealed class TraceViewerBox : Control
                 "Remove Bookmark " + bookmark.Name, null,
                 (_, _) => BookmarkRemoveRequested?.Invoke(this, bookmark)));
         }
+        var showFlow = new ToolStripMenuItem("Show Communication Flow",
+            null, (_, _) =>
+            {
+                if (TimeSelection is { } range)
+                {
+                    CommunicationFlowRequested?.Invoke(this,
+                        new TraceRangeEventArgs(range.Start, range.End));
+                }
+            })
+        {
+            Enabled = TimeSelection.HasValue,
+        };
+        timeMenu.DropDownItems.Add(showFlow);
         timeMenu.DropDownItems.Add(new ToolStripSeparator());
         timeMenu.DropDownItems.Add(new ToolStripMenuItem(
             "Measure...", null,

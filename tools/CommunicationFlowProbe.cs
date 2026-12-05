@@ -148,6 +148,46 @@ internal static class CommunicationFlowProbe
             panel.EdgeCount);
         panel.ShowAll();
 
+        var allCommunications = trace.Objects
+            .SelectMany(obj => obj.Communications)
+            .OrderBy(ev => ev.Time).ToList();
+        double rangeStart = allCommunications[0].Time;
+        double rangeEnd = rangeStart;
+        int rangeActors = allCommunications.Where(ev =>
+                ev.Time >= rangeStart && ev.Time <= rangeEnd)
+            .Select(ev => ev.ActorName).Distinct().Count();
+        int rangeObjects = trace.Objects.Count(obj =>
+            obj.Communications.Any(ev => ev.Time >= rangeStart &&
+                ev.Time <= rangeEnd));
+        panel.SetRange(rangeStart, rangeEnd);
+        Check("demo interval graph", panel.Range.HasValue &&
+            panel.NodeCount == rangeActors + rangeObjects &&
+            panel.NodeCount == panel.AllNodeCount &&
+            panel.NodeCount < 12,
+            "range=" + panel.Range + " nodes=" + panel.NodeCount +
+            " expected=" + (rangeActors + rangeObjects));
+        int intervalNodes = panel.NodeCount;
+        panel.UpdateTrace(trace, preserveState: true);
+        Check("demo live preserves interval", panel.Range.HasValue &&
+            panel.NodeCount == intervalNodes,
+            "range=" + panel.Range + " nodes=" + panel.NodeCount);
+        panel.SetRange(null, null);
+        Check("demo full range restores graph",
+            panel.NodeCount == 12 && panel.EdgeCount == 12 &&
+            !panel.Range.HasValue,
+            "nodes=" + panel.NodeCount + " range=" + panel.Range);
+        panel.SetRange(trace.End, trace.End);
+        Check("demo empty interval", panel.NodeCount == 0 &&
+            panel.AllNodeCount == 0,
+            "nodes=" + panel.NodeCount + " all=" +
+            panel.AllNodeCount);
+        panel.SetRange(null, null);
+        panel.SetRange(double.NaN, trace.Start + 1.0);
+        Check("demo invalid range ignored", panel.NodeCount == 12 &&
+            !panel.Range.HasValue,
+            "nodes=" + panel.NodeCount + " range=" + panel.Range);
+        panel.SetRange(null, null);
+
         var menu = (ContextMenuStrip)Field(panel, "_nodeMenu");
         Call(panel, "BuildNodeMenu", mutex);
         string[] texts = menu.Items.OfType<ToolStripMenuItem>()
@@ -427,6 +467,59 @@ internal static class CommunicationFlowProbe
             Check("mainform select objects menu", hasSelectObjects,
                 "view=" + (viewButton != null) + " select=" +
                 hasSelectObjects);
+
+            var cpuDoc = (CpuLoadDocument)Field(form, "_cpuDoc");
+            bool cpuFlowMenu = cpuDoc.Panel.ContextMenuStrip != null &&
+                cpuDoc.Panel.ContextMenuStrip.Items
+                    .OfType<ToolStripMenuItem>().Any(entry =>
+                        entry.Text == "Show Communication Flow");
+            Check("cpu load flow menu", cpuFlowMenu,
+                "menu=" + cpuFlowMenu);
+
+            var traceDoc = (TraceViewDocument)Field(form, "_traceDoc");
+            traceDoc.Viewer.SetTimeSelection(trace.Start + 1.0,
+                trace.Start + 2.0);
+            ToolStripMenuItem viewerFlowItem = null;
+            using (var viewerMenu = (ContextMenuStrip)Call(
+                       traceDoc.Viewer, "BuildViewContextMenu",
+                       new Point(20, 20)))
+            {
+                ToolStripMenuItem timeMenu = viewerMenu?.Items
+                    .OfType<ToolStripMenuItem>().FirstOrDefault(entry =>
+                        entry.Text == "Time");
+                viewerFlowItem = timeMenu?.DropDownItems
+                    .OfType<ToolStripMenuItem>().FirstOrDefault(entry =>
+                        entry.Text == "Show Communication Flow");
+                Check("viewer flow menu", viewerFlowItem != null &&
+                    viewerFlowItem.Enabled,
+                    "item=" + (viewerFlowItem != null) + " enabled=" +
+                    viewerFlowItem?.Enabled);
+            }
+            traceDoc.Viewer.ClearTimeSelection();
+
+            Call(form, "ShowCommunicationFlowRange",
+                trace.Start + 1.0, trace.Start + 2.5);
+            var rangeLabel = (ToolStripLabel)Field(document, "_rangeLabel");
+            Check("mainform flow range", document.Panel.Range.HasValue &&
+                rangeLabel.Text != "Full trace",
+                "range=" + document.Panel.Range + " label=" +
+                rangeLabel.Text);
+            string rangeOutput =
+                "D:/CrawlerLab/output/communication-flow-range.png";
+            using (var bitmap = new Bitmap(document.Width,
+                       document.Height))
+            {
+                document.DrawToBitmap(bitmap,
+                    new Rectangle(Point.Empty, document.Size));
+                bitmap.Save(rangeOutput, ImageFormat.Png);
+            }
+            Check("mainform flow range screenshot",
+                File.Exists(rangeOutput), rangeOutput);
+            document.SetRange(null, null);
+            Check("mainform flow range reset",
+                !document.Panel.Range.HasValue &&
+                rangeLabel.Text == "Full trace",
+                "label=" + rangeLabel.Text);
 
             document.SetActorsOnly(true);
             Check("mainform actors only", document.Panel.NodeCount == 0,

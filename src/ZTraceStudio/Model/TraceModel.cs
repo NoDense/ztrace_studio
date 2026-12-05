@@ -322,6 +322,19 @@ public sealed class TraceSelectionEventArgs : EventArgs
     public double SliceUsageSeconds;
 }
 
+/// <summary>Time interval used by "Show Communication Flow" requests.</summary>
+public sealed class TraceRangeEventArgs : EventArgs
+{
+    public double Start { get; }
+    public double End { get; }
+
+    public TraceRangeEventArgs(double start, double end)
+    {
+        Start = start;
+        End = end;
+    }
+}
+
 /// <summary>Official View > Time Format modes (Application TimeFormatMode).</summary>
 public enum TimeFormatMode
 {
