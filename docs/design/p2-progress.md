@@ -45,8 +45,8 @@ small, probe-verified increments; update this file after every increment.
 - [ ] Actor Overview: complete actor selector, official wide layout,
       shared Instance Details tree builder.
 - [ ] CPU Load: per-CPU / All CPUs, multi-target sync.
-- [ ] Object Utilization: multi-object legend/state chart, official
-      state-machine/raw-state semantics.
+- [x] Object Utilization: multi-object state chart + right-side legend
+      (All State Objects); state-machine/raw-state semantics remain.
 - [x] Communication Flow: semaphore-as-lock hexagon rule (same actor
       give+take); exact geometry remains.
 - [ ] Heap Utilization: Per Heap grouping, xTraceHeap events, official
@@ -95,3 +95,5 @@ small, probe-verified increments; update this file after every increment.
       `LayoutArchiveProbe` 5/5, `System.IO.Compression` reference.
 - [x] Batch 6: Signal Templates Reset Templates button + persistence,
       `UserEventSignalProbe` templates 4/4.
+- [x] Batch 7: Object Utilization All State Objects multi-curve + legend,
+      `ObjectUtilizationMultiProbe` 7/7, screenshot `object-states-all.png`.

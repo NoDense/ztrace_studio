@@ -18,6 +18,7 @@ public sealed class ObjectUtilizationDocument : DockContent
 
     private readonly ToolStripComboBox _object = new();
     private readonly ToolStripComboBox _slices = new();
+    private readonly ToolStripMenuItem _allStateObjectsItem;
     private DemoTrace _trace;
     private bool _updatingObjects;
 
@@ -72,6 +73,17 @@ public sealed class ObjectUtilizationDocument : DockContent
         tools.Items.Add(new ToolStripLabel("Slices"));
         tools.Items.Add(_slices);
 
+        _allStateObjectsItem = new ToolStripMenuItem("All State Objects")
+        {
+            CheckOnClick = true,
+            ToolTipText = "Draw every object with state samples",
+        };
+        _allStateObjectsItem.Click += (_, _) =>
+            Panel.AllStateObjects = _allStateObjectsItem.Checked;
+        var view = new ToolStripDropDownButton("View");
+        view.DropDownItems.Add(_allStateObjectsItem);
+        tools.Items.Add(view);
+
         Panel = new ObjectUtilizationPanel { Dock = DockStyle.Fill };
         Panel.TimeRequested += (_, time) =>
             TimeActivated?.Invoke(this, time);
@@ -83,6 +95,16 @@ public sealed class ObjectUtilizationDocument : DockContent
 
     public TraceObject SelectedObject =>
         (_object.SelectedItem as ObjectItem)?.Object;
+
+    public bool AllStateObjects
+    {
+        get => Panel.AllStateObjects;
+        set
+        {
+            Panel.AllStateObjects = value;
+            _allStateObjectsItem.Checked = value;
+        }
+    }
 
     public void SetTrace(DemoTrace trace) => UpdateTrace(trace, false);
 
