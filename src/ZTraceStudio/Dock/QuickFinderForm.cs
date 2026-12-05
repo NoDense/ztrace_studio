@@ -231,6 +231,8 @@ public sealed class QuickFinderForm : Form
 
     public int ResultCount => _response.Results.Count;
 
+    public int TotalMatches => _response.Total;
+
     /// <summary>Positions and shows the bar over the supplied view bounds.</summary>
     public void ShowBar(Form owner, Rectangle anchor)
     {

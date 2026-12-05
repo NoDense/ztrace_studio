@@ -50,11 +50,11 @@ public sealed class TraceSearchResponse
 
 /// <summary>
 /// Trace Finder search. This is the model half of the official Finder:
-/// keyword prefixes (event / actor / instance / time) and a result cap,
-/// while the docked/floating window and Quick Help live in the UI.
-///
-/// Official TQL "where" clauses are not implemented; queries containing a
-/// where clause return an explanatory note instead of wrong hits.
+/// keyword prefixes (event / actor / instance / time) and TQL where
+/// clauses (TraceSearchWhere), while the docked/floating window and Quick
+/// Help live in the UI. Callers may cap the materialized result list; the
+/// full Finder passes int.MaxValue and renders a virtual list, while Quick
+/// Finder keeps DefaultMaxResults.
 /// </summary>
 public static class TraceSearchEngine
 {

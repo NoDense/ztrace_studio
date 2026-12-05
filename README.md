@@ -12,7 +12,7 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 - **时间显示**：Trace Time / Native Ticks / Event Index 格式；相对最早/最后事件、绝对偏移与自定义 Relative Time Zero，统一作用于所有视图与时间输入。
 - **事件视图**：事件标签、Event Log、事件类型与 Actor 过滤（Tasks/ISRs 分组树）、高级过滤（正则 include/exclude、时间范围、Sources 树）、Trace Start/End 边界行、事件类型/Actor 色条标记、列显隐（Timestamp/Actor/CPU）与 CSV/TAB 导出，日志与画布双向选择联动。
 - **User Events (custom)**：用户事件文本日志，Timestamp / Actor Name / Tab Separated 格式、文本/正则/大小写过滤、Export / Export All，点击与 Trace View 双向选择。
-- **查找**：Quick Finder（Ctrl+F）在活动视图顶部浮动搜索，实时显示匹配计数与 Time/Text/Description 下拉，支持 pin、D 分离到完整 Finder、cheat sheet 与 F3/Shift+F3 导航；完整 Finder（Views > Finder）提供 Quick Help、事件/实例/时间戳/区间搜索，并与画布/日志选择联动。
+- **查找**：Quick Finder（Ctrl+F）在活动视图顶部浮动搜索，实时显示匹配计数与 Time/Text/Description 下拉，支持 pin、D 分离到完整 Finder、cheat sheet 与 F3/Shift+F3 导航；完整 Finder（Views > Finder）提供 Quick Help、事件/实例/时间戳/区间搜索与全量虚拟结果列表，并与画布/日志选择联动。
 - **Bookmarks**：添加命名/注释书签、绿色画布标记、Selection Details 树、右键 Remove、Bookmark Organizer 跳转，支持自有 JSON 与官方 `fmt-abs` `.bmkxml` 导入/导出，并按 trace 保存。
 - **选择详情**：实例指标（Execution/Response/Fragmentation/CPU Usage、Separation/Period）、上一/下一实例导航、区间用量、Bookmark / Selected Interval / Selected Time 节点。
 - **Actor Overview**：Actor 选择器、实例表、Instance Details、Performed Events。
