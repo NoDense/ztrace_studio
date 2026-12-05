@@ -24,6 +24,8 @@ public sealed class EventLogFilterState
         new(StringComparer.OrdinalIgnoreCase);
     public readonly HashSet<string> HiddenActors =
         new(StringComparer.OrdinalIgnoreCase);
+    public readonly HashSet<string> HiddenChannels =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public EventLogFilterState Clone()
     {
@@ -36,6 +38,7 @@ public sealed class EventLogFilterState
         };
         copy.HiddenCategories.UnionWith(HiddenCategories);
         copy.HiddenActors.UnionWith(HiddenActors);
+        copy.HiddenChannels.UnionWith(HiddenChannels);
         return copy;
     }
 
@@ -50,6 +53,8 @@ public sealed class EventLogFilterState
         HiddenCategories.UnionWith(other.HiddenCategories);
         HiddenActors.Clear();
         HiddenActors.UnionWith(other.HiddenActors);
+        HiddenChannels.Clear();
+        HiddenChannels.UnionWith(other.HiddenChannels);
     }
 }
 
@@ -65,6 +70,7 @@ public sealed class EventLogFilterFile
     public string ExcludeAfter { get; set; } = "";
     public List<string> HiddenCategories { get; set; } = new();
     public List<string> HiddenActors { get; set; } = new();
+    public List<string> HiddenChannels { get; set; } = new();
 }
 
 /// <summary>
@@ -317,6 +323,72 @@ public sealed class EventLogFilterForm : Form
             _sources.EndUpdate();
             _updatingTree = false;
         }
+        RefreshChannels();
+    }
+
+    private void RefreshChannels()
+    {
+        var names = new HashSet<string>(
+            _panel.UserEventChannels, StringComparer.OrdinalIgnoreCase);
+        TreeNode root = null;
+        foreach (TreeNode node in _sources.Nodes)
+        {
+            if (string.Equals(node.Text, "User event channels",
+                    StringComparison.Ordinal))
+            {
+                root = node;
+                break;
+            }
+        }
+        if (names.Count == 0)
+        {
+            if (root != null) _sources.Nodes.Remove(root);
+            return;
+        }
+        if (root == null)
+        {
+            root = new TreeNode("User event channels");
+            _sources.Nodes.Add(root);
+        }
+        EventLogFilterState state = _panel.AdvancedFilterState;
+        _updatingTree = true;
+        _sources.BeginUpdate();
+        try
+        {
+            for (int i = root.Nodes.Count - 1; i >= 0; i--)
+            {
+                if (!names.Contains(root.Nodes[i].Text))
+                    root.Nodes.RemoveAt(i);
+            }
+            foreach (string name in names.OrderBy(
+                         n => n, StringComparer.OrdinalIgnoreCase))
+            {
+                bool exists = false;
+                foreach (TreeNode child in root.Nodes)
+                {
+                    if (string.Equals(child.Text, name,
+                            StringComparison.Ordinal))
+                    {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists)
+                {
+                    root.Nodes.Add(new TreeNode(name)
+                    {
+                        Checked = !state.HiddenChannels.Contains(name),
+                    });
+                }
+            }
+            root.Checked = AllChecked(root);
+            root.Expand();
+        }
+        finally
+        {
+            _sources.EndUpdate();
+            _updatingTree = false;
+        }
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -389,8 +461,23 @@ public sealed class EventLogFilterForm : Form
             actors.Checked = AllChecked(actors);
             _sources.Nodes.Add(actors);
 
+            var channels = new TreeNode("User event channels");
+            foreach (string channel in _panel.UserEventChannels)
+            {
+                channels.Nodes.Add(new TreeNode(channel)
+                {
+                    Checked = !state.HiddenChannels.Contains(channel),
+                });
+            }
+            if (channels.Nodes.Count > 0)
+            {
+                channels.Checked = AllChecked(channels);
+                _sources.Nodes.Add(channels);
+            }
+
             types.Expand();
             actors.Expand();
+            if (channels.Nodes.Count > 0) channels.Expand();
         }
         finally
         {
@@ -460,6 +547,12 @@ public sealed class EventLogFilterForm : Form
                 {
                     state.HiddenCategories.Add(child.Text);
                 }
+                else if (string.Equals(root.Text,
+                             "User event channels",
+                             StringComparison.Ordinal))
+                {
+                    state.HiddenChannels.Add(child.Text);
+                }
                 else
                 {
                     state.HiddenActors.Add(child.Text);
@@ -521,6 +614,9 @@ public sealed class EventLogFilterForm : Form
             HiddenActors = state.HiddenActors
                 .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
                 .ToList(),
+            HiddenChannels = state.HiddenChannels
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
         };
         string json = JsonConvert.SerializeObject(file,
             Formatting.Indented);
@@ -551,6 +647,8 @@ public sealed class EventLogFilterForm : Form
                 state.HiddenCategories.UnionWith(file.HiddenCategories);
             if (file.HiddenActors != null)
                 state.HiddenActors.UnionWith(file.HiddenActors);
+            if (file.HiddenChannels != null)
+                state.HiddenChannels.UnionWith(file.HiddenChannels);
 
             SetState(state);
             if (!ApplyState())

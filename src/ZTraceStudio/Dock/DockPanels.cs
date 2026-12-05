@@ -572,6 +572,17 @@ public sealed class EventLogPanel : DockContent
     public List<TraceActor> ActorList =>
         _trace?.Actors ?? new List<TraceActor>();
 
+    /// <summary>User-event channels in the retained log for Sources tree.</summary>
+    public IEnumerable<string> UserEventChannels =>
+        _trace == null
+            ? Enumerable.Empty<string>()
+            : _trace.Log
+                .Where(entry => entry.Kind == EventKind.UserEvent &&
+                    !string.IsNullOrEmpty(entry.Channel))
+                .Select(entry => entry.Channel)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Snapshot of the applied advanced filter for the dialog.</summary>
     public EventLogFilterState AdvancedFilterState =>
         _advancedState.Clone();
@@ -1061,6 +1072,13 @@ public sealed class EventLogPanel : DockContent
         string actor = AdvancedActor(row);
         if (!string.IsNullOrEmpty(actor) &&
             _advancedState.HiddenActors.Contains(actor))
+        {
+            return true;
+        }
+        string channel = row.Entry?.Channel ??
+            row.Event?.Channel ?? "";
+        if (!string.IsNullOrEmpty(channel) &&
+            _advancedState.HiddenChannels.Contains(channel))
         {
             return true;
         }

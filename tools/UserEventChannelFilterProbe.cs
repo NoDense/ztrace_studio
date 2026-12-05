@@ -100,6 +100,30 @@ internal static class UserEventChannelFilterProbe
             filteredRows);
         logPanel.Dispose();
 
+        var advancedPanel = new EventLogPanel();
+        advancedPanel.SetTrace(trace);
+        var advanced = new EventLogFilterForm(advancedPanel);
+        var sources = (TreeView)Field(advanced, "_sources");
+        TreeNode channelRoot = sources.Nodes.Cast<TreeNode>()
+            .FirstOrDefault(node => node.Text == "User event channels");
+        Check("event log sources channels", channelRoot != null &&
+            channelRoot.Nodes.Count == 2,
+            "channels=" + channelRoot?.Nodes.Count);
+        int advancedBefore = advancedPanel.VisibleRowCount;
+        if (channelRoot != null)
+        {
+            channelRoot.Nodes[0].Checked = false;
+        }
+        bool applied = (bool)Call(advanced, "ApplyState");
+        Check("event log advanced channel filter", applied &&
+            advancedPanel.VisibleRowCount == advancedBefore - 10 &&
+            advanced.CurrentState.HiddenChannels.Contains(
+                channelRoot?.Nodes[0].Text),
+            "filtered=" + advancedPanel.VisibleRowCount + " of " +
+            advancedBefore);
+        advanced.Dispose();
+        advancedPanel.Dispose();
+
         var signalPanel = new UserEventSignalPanel { Filter = panel.Filter };
         var host = new Form { ClientSize = new Size(900, 420) };
         signalPanel.Dock = DockStyle.Fill;

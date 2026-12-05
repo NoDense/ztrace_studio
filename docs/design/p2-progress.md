@@ -56,8 +56,8 @@ small, probe-verified increments; update this file after every increment.
       page, per-view filtering, legend geometry.
 - [ ] Application Warnings data source.
 - [ ] Event Log: official User/Service/Info/Raw/Log categories, Raw
-      events, quick-filter Apply semantics, Sources channel hierarchy,
-      per-view/sync filter state.
+      events, quick-filter Apply semantics, per-view/sync filter state.
+- [x] Event Log Sources user-event channel hierarchy (`HiddenChannels`).
 - [ ] Filter: official Heap/EventGroup/MessageBuffer/StreamBuffer/Task
       groups, Filter for View/sync groups, per-view state.
 - [ ] Layouts installed with the app, official .layout ZIP.
@@ -86,3 +86,5 @@ small, probe-verified increments; update this file after every increment.
       `FieldSetupProbe` 16/16, lanes follow persisted actor order.
 - [x] Batch 3: Communication Flow semaphore signal/lock shape semantics,
       `CommunicationFlowProbe` 43/43.
+- [x] Batch 4: Event Log advanced Sources "User event channels" root,
+      `HiddenChannels` JSON roundtrip, EventLog + channel filter tests.

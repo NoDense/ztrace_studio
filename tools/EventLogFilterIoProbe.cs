@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 using ZTraceStudio.Dock;
 using ZTraceStudio.Model;
@@ -26,14 +27,17 @@ internal static class EventLogFilterIoProbe
                   actual.ExcludeAfter == expected.ExcludeAfter &&
                   actual.HiddenCategories.SetEquals(
                       expected.HiddenCategories) &&
-                  actual.HiddenActors.SetEquals(expected.HiddenActors);
+                  actual.HiddenActors.SetEquals(expected.HiddenActors) &&
+                  actual.HiddenChannels.SetEquals(
+                      expected.HiddenChannels);
         Check(label, ok, actual == null
             ? "actual=null"
             : "include='" + actual.IncludePatterns.Replace("\n", "\\n") +
               "' exclude='" + actual.ExcludePatterns + "' before='" +
               actual.ExcludeBefore + "' after='" + actual.ExcludeAfter +
               "' categories=" + actual.HiddenCategories.Count +
-              " actors=" + actual.HiddenActors.Count);
+              " actors=" + actual.HiddenActors.Count +
+              " channels=" + actual.HiddenChannels.Count);
     }
 
     [STAThread]
@@ -44,6 +48,18 @@ internal static class EventLogFilterIoProbe
             "D:/ztrace_studio/src/ZTraceStudio/assets/demo_zephyr.psf");
         DemoTrace trace = loaded.Trace;
         TraceFormat.Configure(trace.Start, trace.End, trace.TickSeconds);
+        trace.Log.Add(new TraceLogEntry
+        {
+            Time = trace.End,
+            Kind = EventKind.UserEvent,
+            Category = "User events",
+            ActorName = "main",
+            Actor = trace.Actors.FirstOrDefault(actor =>
+                actor.Name == "main"),
+            Channel = "probe-channel",
+            ChannelValue = 42,
+            Text = "[probe-channel] 42",
+        });
 
         var panel = new EventLogPanel();
         panel.SetTrace(trace);
@@ -57,6 +73,7 @@ internal static class EventLogFilterIoProbe
         };
         expected.HiddenCategories.Add("User events");
         expected.HiddenActors.Add("Philosopher 0");
+        expected.HiddenChannels.Add("probe-channel");
 
         string path = Path.Combine(Path.GetTempPath(),
             "ztrace_event_log_filter_probe.json");
