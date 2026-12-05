@@ -111,6 +111,7 @@ public sealed class TraceViewerBox : Control
     private bool _horizontalFieldVisible;
     private double _horizontalBandTop;
     private double _horizontalBandHeight;
+    private List<TraceFieldConfig> _fieldConfigs = new();
 
     private bool _dragging;
     private Point _dragStart;
@@ -190,6 +191,10 @@ public sealed class TraceViewerBox : Control
     public event EventHandler<TraceSelectionEventArgs> SelectionChanged;
     public event EventHandler ViewChanged;
     public event EventHandler VisibilityChanged;
+
+    /// <summary>View > Add Field... / Setup Fields... requested.</summary>
+    public event EventHandler AddFieldRequested;
+    public event EventHandler FieldsSetupRequested;
     public event EventHandler ViewOptionsChanged;
 
     /// <summary>Add Bookmark from the canvas context menu (time).</summary>
@@ -1255,6 +1260,10 @@ public sealed class TraceViewerBox : Control
             DrawVerticalLegend(g, columns);
         }
         DrawVerticalBackground(g, columns, start, end);
+        if (_fieldConfigs.Count > 0)
+        {
+            DrawVerticalFieldSeparators(g, columns);
+        }
         DrawVerticalStates(g, start, end);
         if (columns.Count > 0)
         {
@@ -1393,14 +1402,114 @@ public sealed class TraceViewerBox : Control
         DrawWindowLabels(g);
     }
 
+    /// <summary>Field groups configured by View > Setup Fields...</summary>
+    public IReadOnlyList<TraceFieldConfig> FieldConfig =>
+        _fieldConfigs.Select(f => f.Clone()).ToList();
+
+    public void SetFieldConfig(IEnumerable<TraceFieldConfig> fields)
+    {
+        _fieldConfigs = fields == null
+            ? new List<TraceFieldConfig>()
+            : fields.Select(f => f.Clone()).ToList();
+        _paintVisibleActors = null;
+        Invalidate();
+    }
+
+    private sealed class FieldGroup
+    {
+        public string Name;
+        public readonly List<TraceActor> Actors = new();
+    }
+
+    /// <summary>
+    /// Orders actors by the configured fields, then appends unassigned
+    /// actors by priority. With no configuration the historical priority
+    /// order is used.
+    /// </summary>
+    private List<TraceActor> OrderActors(IEnumerable<TraceActor> source)
+    {
+        var list = source.ToList();
+        if (_fieldConfigs.Count == 0)
+        {
+            return list.OrderByDescending(a => a.Priority).ToList();
+        }
+        var assigned = new HashSet<TraceActor>();
+        var result = new List<TraceActor>();
+        foreach (TraceFieldConfig field in _fieldConfigs)
+        {
+            foreach (string name in field.Actors)
+            {
+                foreach (TraceActor actor in list)
+                {
+                    if (assigned.Contains(actor)) continue;
+                    if (!string.Equals(actor.Name, name,
+                            StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    assigned.Add(actor);
+                    result.Add(actor);
+                }
+            }
+        }
+        foreach (TraceActor actor in list
+                     .OrderByDescending(a => a.Priority))
+        {
+            if (assigned.Add(actor)) result.Add(actor);
+        }
+        return result;
+    }
+
+    private List<FieldGroup> BuildFieldGroups(bool includeHidden)
+    {
+        var source = _trace.Actors
+            .Where(a => includeHidden || a.Visible).ToList();
+        var groups = new List<FieldGroup>();
+        if (_fieldConfigs.Count == 0)
+        {
+            var all = new FieldGroup { Name = "Actors" };
+            all.Actors.AddRange(OrderActors(source));
+            groups.Add(all);
+            return groups;
+        }
+        var assigned = new HashSet<TraceActor>();
+        foreach (TraceFieldConfig field in _fieldConfigs)
+        {
+            var group = new FieldGroup { Name = field.Name };
+            foreach (string name in field.Actors)
+            {
+                foreach (TraceActor actor in source)
+                {
+                    if (assigned.Contains(actor)) continue;
+                    if (!string.Equals(actor.Name, name,
+                            StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    assigned.Add(actor);
+                    group.Actors.Add(actor);
+                }
+            }
+            groups.Add(group);
+        }
+        var remaining = source.Where(a => !assigned.Contains(a))
+            .OrderByDescending(a => a.Priority).ToList();
+        if (remaining.Count > 0)
+        {
+            var other = new FieldGroup { Name = "Unassigned" };
+            other.Actors.AddRange(remaining);
+            groups.Add(other);
+        }
+        return groups;
+    }
+
     private List<TraceActor> VisibleActors()
     {
-        // Lowest priority on the left, highest priority on the right.
         // During paint this is the cache prepared for the visible window
         // (which may hide inactive lanes); outside paint it is user-only.
-        return _paintVisibleActors ??
-            _trace.Actors.Where(a => a.Visible)
-                .OrderByDescending(a => a.Priority).ToList();
+        if (_paintVisibleActors != null) return _paintVisibleActors;
+        return BuildFieldGroups(includeHidden: false)
+            .SelectMany(g => g.Actors).ToList();
     }
 
     /// <summary>
@@ -1412,8 +1521,7 @@ public sealed class TraceViewerBox : Control
     /// </summary>
     private void PrepareActorVisibility(double start, double end)
     {
-        var all = _trace.Actors.Where(a => a.Visible)
-            .OrderByDescending(a => a.Priority).ToList();
+        var all = OrderActors(_trace.Actors.Where(a => a.Visible));
         if (_mode != TraceViewMode.Gantt ||
             _hideInactive == HideInactiveMode.Never)
         {
@@ -2543,6 +2651,35 @@ public sealed class TraceViewerBox : Control
             (float)_dataBottom);
         g.DrawLine(axis, (float)_scheduleLeft, (float)_dataTop,
             (float)_scheduleLeft, (float)bottom);
+
+        if (_fieldConfigs.Count > 0)
+        {
+            var groups = BuildFieldGroups(includeHidden: false);
+            int index = 0;
+            using var fieldPen = new Pen(AxisColor, 1.5f);
+            foreach (FieldGroup group in groups)
+            {
+                index += group.Actors.Count;
+                if (index <= 0 || index >= actors.Count) continue;
+                float y = (float)(_dataTop + index * laneHeight);
+                g.DrawLine(fieldPen, 0, y, SurfaceWidth, y);
+            }
+        }
+    }
+
+    private void DrawVerticalFieldSeparators(Graphics g,
+        List<ActorColumn> columns)
+    {
+        var groups = BuildFieldGroups(includeHidden: false);
+        int index = 0;
+        using var pen = new Pen(AxisColor, 1.5f);
+        foreach (FieldGroup group in groups)
+        {
+            index += group.Actors.Count;
+            if (index <= 0 || index >= columns.Count) continue;
+            float x = (float)(columns[index].X - 1);
+            g.DrawLine(pen, x, (float)_dataTop, x, (float)_dataBottom);
+        }
     }
 
     /// <summary>
@@ -2803,55 +2940,82 @@ public sealed class TraceViewerBox : Control
         if (legendX <= 0 || bottom <= top) return;
 
         int rowHeight = 26;
-        var all = _trace.Actors.OrderByDescending(a => a.Priority).ToList();
+        const int headerHeight = 18;
+        bool grouped = _fieldConfigs.Count > 0;
+        var groups = BuildFieldGroups(includeHidden: true);
         using var axis = new Pen(AxisColor);
         using var separator = new Pen(GridColor);
-        for (int i = 0; i < all.Count; i++)
+        int y = top;
+        int actorRow = 0;
+        bool full = false;
+        foreach (FieldGroup group in groups)
         {
-            int y = top + i * rowHeight;
-            if (y + rowHeight > bottom) break;
-            var actor = all[i];
-            bool selected = ReferenceEquals(_selection?.Actor, actor);
-            using var back = new SolidBrush(selected
-                ? Color.LightYellow
-                : (i & 1) == 0
-                    ? Color.FromArgb(0xF7, 0xF8, 0xFA)
-                    : Color.White);
-            g.FillRectangle(back, legendX, y, legendWidth, rowHeight);
-
-            using var chip = new SolidBrush(actor.Color);
-            g.FillRectangle(chip, legendX + 8, y + 7, 10, 10);
-            if (_showActorNames)
+            if (full) break;
+            if (grouped)
             {
-                using var text = new SolidBrush(actor.Visible
-                    ? TextColor : MutedColor);
-                g.DrawString(actor.Name, _fontBold, text,
-                    legendX + 24, y + 1);
-                using var prio = new SolidBrush(Color.DimGray);
-                g.DrawString($"prio {actor.Priority}", _fontTiny,
-                    prio, legendX + 24, y + 13);
+                if (y + headerHeight > bottom) break;
+                using var headerBack = new SolidBrush(
+                    Color.FromArgb(0xEC, 0xF0, 0xF5));
+                g.FillRectangle(headerBack, legendX, y, legendWidth,
+                    headerHeight);
+                using var headerText = new SolidBrush(TextColor);
+                g.DrawString(group.Name, _fontBold, headerText,
+                    legendX + 8, y + 2);
+                g.DrawLine(separator, legendX, y + headerHeight,
+                    legendX + legendWidth, y + headerHeight);
+                y += headerHeight;
             }
-
-            var check = new Rectangle(legendX + legendWidth - 22,
-                y + 7, 11, 11);
-            g.DrawRectangle(Pens.DimGray, check);
-            if (actor.Visible)
+            foreach (TraceActor actor in group.Actors)
             {
-                using var checkPen = new Pen(
-                    Color.FromArgb(0x1A, 0x73, 0xE8), 1.6f);
-                g.DrawLines(checkPen, new[]
+                if (y + rowHeight > bottom)
                 {
-                    new PointF(check.Left + 2, check.Top + 6),
-                    new PointF(check.Left + 4, check.Top + 9),
-                    new PointF(check.Left + 10, check.Top + 1),
-                });
+                    full = true;
+                    break;
+                }
+                bool selected = ReferenceEquals(_selection?.Actor, actor);
+                using var back = new SolidBrush(selected
+                    ? Color.LightYellow
+                    : (actorRow & 1) == 0
+                        ? Color.FromArgb(0xF7, 0xF8, 0xFA)
+                        : Color.White);
+                g.FillRectangle(back, legendX, y, legendWidth, rowHeight);
+
+                using var chip = new SolidBrush(actor.Color);
+                g.FillRectangle(chip, legendX + 8, y + 7, 10, 10);
+                if (_showActorNames)
+                {
+                    using var text = new SolidBrush(actor.Visible
+                        ? TextColor : MutedColor);
+                    g.DrawString(actor.Name, _fontBold, text,
+                        legendX + 24, y + 1);
+                    using var prio = new SolidBrush(Color.DimGray);
+                    g.DrawString($"prio {actor.Priority}", _fontTiny,
+                        prio, legendX + 24, y + 13);
+                }
+
+                var check = new Rectangle(legendX + legendWidth - 22,
+                    y + 7, 11, 11);
+                g.DrawRectangle(Pens.DimGray, check);
+                if (actor.Visible)
+                {
+                    using var checkPen = new Pen(
+                        Color.FromArgb(0x1A, 0x73, 0xE8), 1.6f);
+                    g.DrawLines(checkPen, new[]
+                    {
+                        new PointF(check.Left + 2, check.Top + 6),
+                        new PointF(check.Left + 4, check.Top + 9),
+                        new PointF(check.Left + 10, check.Top + 1),
+                    });
+                }
+                _checkHits.Add(new CheckHit(check, actor));
+                _actorHits.Add(new ActorHit(
+                    new Rectangle(legendX, y, legendWidth - 26,
+                        rowHeight), actor));
+                g.DrawLine(separator, legendX, y + rowHeight,
+                    legendX + legendWidth, y + rowHeight);
+                y += rowHeight;
+                actorRow++;
             }
-            _checkHits.Add(new CheckHit(check, actor));
-            _actorHits.Add(new ActorHit(
-                new Rectangle(legendX, y, legendWidth - 26, rowHeight),
-                actor));
-            g.DrawLine(separator, legendX, y + rowHeight,
-                legendX + legendWidth, y + rowHeight);
         }
 
         g.DrawLine(axis, legendX, top, legendX, bottom);
@@ -3461,15 +3625,24 @@ public sealed class TraceViewerBox : Control
         }
         viewMenu.DropDownItems.Add(hide);
         viewMenu.DropDownItems.Add(new ToolStripSeparator());
-        foreach (string label in new[]
-                 {
-                     "Vertical Looping View", "Add Field...",
-                     "Setup Fields...", "Write Fields to Log...",
-                 })
-        {
-            viewMenu.DropDownItems.Add(
-                new ToolStripMenuItem(label) { Enabled = false });
-        }
+        viewMenu.DropDownItems.Add(
+            new ToolStripMenuItem("Vertical Looping View")
+            {
+                Enabled = false,
+            });
+        var addField = new ToolStripMenuItem("Add Field...");
+        addField.Click += (_, _) =>
+            AddFieldRequested?.Invoke(this, EventArgs.Empty);
+        viewMenu.DropDownItems.Add(addField);
+        var setupFields = new ToolStripMenuItem("Setup Fields...");
+        setupFields.Click += (_, _) =>
+            FieldsSetupRequested?.Invoke(this, EventArgs.Empty);
+        viewMenu.DropDownItems.Add(setupFields);
+        viewMenu.DropDownItems.Add(
+            new ToolStripMenuItem("Write Fields to Log...")
+            {
+                Enabled = false,
+            });
         menu.Items.Add(viewMenu);
 
         var context = _selection ?? HitTestSelection(point);

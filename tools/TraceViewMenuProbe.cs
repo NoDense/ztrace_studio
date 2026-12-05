@@ -164,13 +164,15 @@ internal static class TraceViewMenuProbe
             ToolStripMenuItem looping =
                 Item(viewMenu, "Vertical Looping View");
             ToolStripMenuItem addField = Item(viewMenu, "Add Field...");
-            Check("unimplemented view items disabled",
+            Check("field setup enabled, looping/write disabled",
                 looping != null && !looping.Enabled &&
-                addField != null && !addField.Enabled &&
-                !Item(viewMenu, "Setup Fields...").Enabled &&
+                addField != null && addField.Enabled &&
+                Item(viewMenu, "Setup Fields...").Enabled &&
                 !Item(viewMenu, "Write Fields to Log...").Enabled,
                 "looping=" + (looping == null ? "missing" :
-                    looping.Enabled.ToString()));
+                    looping.Enabled.ToString()) + " add=" +
+                (addField == null ? "missing" :
+                    addField.Enabled.ToString()));
 
             // Toggle Show Bookmarks off and confirm it is not drawn or hit.
             var bookmark = new TraceBookmark

@@ -222,6 +222,11 @@ public sealed class MainForm : Form
         displayMode.DropDownItems.Add(_compactDisplayItem);
         displayMode.DropDownItems.Add(_mergedDisplayItem);
         view.DropDownItems.Add(displayMode);
+        view.DropDownItems.Add(new ToolStripSeparator());
+        view.DropDownItems.Add(new ToolStripMenuItem(
+            "Add Field...", null, (_, _) => ShowFieldSetup(true)));
+        view.DropDownItems.Add(new ToolStripMenuItem(
+            "Setup Fields...", null, (_, _) => ShowFieldSetup(false)));
 
         // Official View > Time Format / Time Offset. Event Index maps a
         // timestamp to the last PSF record index at or before it; Wall Clock
@@ -1371,6 +1376,10 @@ public sealed class MainForm : Form
         _cpuDoc.Panel.SelectionChanged += (_, e) =>
             _traceDoc.Viewer.SelectSelection(e);
         _cpuDoc.ResetAllViewsRequested += (_, _) => ResetAllViewPorts();
+        _traceDoc.Viewer.AddFieldRequested += (_, _) =>
+            ShowFieldSetup(addField: true);
+        _traceDoc.Viewer.FieldsSetupRequested += (_, _) =>
+            ShowFieldSetup(addField: false);
         _traceDoc.Viewer.SelectionChanged += (_, e) =>
         {
             _selection.UpdateSelections(
@@ -1645,6 +1654,7 @@ public sealed class MainForm : Form
         // refresh; only the first live snapshot initializes the view.
         _traceDoc.Viewer.UpdateTrace(_trace,
             preserveView: live && _liveViewInitialized);
+        _traceDoc.Viewer.SetFieldConfig(_layoutSettings.Fields);
         _traceDoc.NavigationBar.SetTrace(_trace);
         _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _stackDoc.Panel.UpdateTrace(_trace);
@@ -3144,6 +3154,20 @@ public sealed class MainForm : Form
             _statisticsReport.SetTrace(_trace, _bookmarks);
             _statisticsReport.Activate();
         }
+    }
+
+    private void ShowFieldSetup(bool addField)
+    {
+        if (_trace == null) return;
+        using var dialog = new FieldSetupForm(_layoutSettings.Fields,
+            _trace.Actors);
+        if (addField) dialog.AddField();
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        _layoutSettings.Fields = dialog.Result;
+        SaveUserSettings();
+        _traceDoc.Viewer.SetFieldConfig(_layoutSettings.Fields);
+        _traceDoc.Viewer.Invalidate();
+        _status.Text = "Trace View fields saved";
     }
 
     private void ShowTraceOverview()

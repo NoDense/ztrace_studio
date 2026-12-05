@@ -70,6 +70,9 @@ public sealed class ZTraceLayoutSettings
 
     /// <summary>Custom actor colors by actor name (ARGB).</summary>
     public Dictionary<string, int> ActorColors { get; set; } = new();
+
+    /// <summary>Trace View field groups (actor names), empty = one field.</summary>
+    public List<TraceFieldConfig> Fields { get; set; } = new();
 }
 
 /// <summary>
@@ -100,6 +103,7 @@ public static class LayoutStore
             settings.RecentTraces ??= new List<string>();
             settings.ZoomPresets ??= new List<string>();
             settings.ActorColors ??= new Dictionary<string, int>();
+            settings.Fields ??= new List<TraceFieldConfig>();
             return settings;
         }
         catch
