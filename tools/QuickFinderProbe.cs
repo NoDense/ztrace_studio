@@ -343,8 +343,55 @@ internal static class QuickFinderProbe
                         ? finder.TotalMatches : -1) +
                     " quickVisible=" + quick.Visible);
 
-                // Reset the saved pin so the probe leaves preferences as
-                // they were even if the file restore below is skipped.
+                // Pin semantics: the bar survives focus loss while the
+                // transient result drop-down closes; an unpinned bar
+                // closes on focus loss.
+                Call(form, "ShowQuickFinder");
+                Application.DoEvents();
+                quick = (QuickFinderForm)Field(form, "_quickFinder");
+                quick.SetQuery("event thread");
+                Application.DoEvents();
+                popup = (Form)Field(quick, "_popup");
+                quick.Pinned = true;
+                Application.DoEvents();
+                using (var dummy = new Form())
+                {
+                    dummy.Show();
+                    dummy.Activate();
+                    Application.DoEvents();
+                    Call(quick, "CheckFocusLoss");
+                    Application.DoEvents();
+                    Check("pinned bar hides drop-down on focus loss",
+                        quick.Visible && !popup.Visible,
+                        "quick=" + quick.Visible + " popup=" +
+                        popup.Visible);
+                    quick.SetTrace((DemoTrace)Field(quick, "_trace"));
+                    Application.DoEvents();
+                    Check("refresh keeps dismissed drop-down",
+                        quick.Visible && !popup.Visible &&
+                        quick.ResultCount == 853 &&
+                        countLabel.Text == "Found 853 matches",
+                        "quick=" + quick.Visible + " popup=" +
+                        popup.Visible + " rows=" + quick.ResultCount +
+                        " label='" + countLabel.Text + "'");
+                    dummy.Close();
+                }
+
+                quick.Pinned = false;
+                Application.DoEvents();
+                using (var dummy = new Form())
+                {
+                    dummy.Show();
+                    dummy.Activate();
+                    Application.DoEvents();
+                    Call(quick, "CheckFocusLoss");
+                    Application.DoEvents();
+                    Check("unpinned bar closes on focus loss",
+                        !quick.Visible,
+                        "quick=" + quick.Visible + " query='" +
+                        quick.Query + "'");
+                    dummy.Close();
+                }
                 quick.Pinned = false;
                 Application.DoEvents();
             }

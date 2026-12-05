@@ -283,7 +283,9 @@ public sealed class QuickFinderForm : Form
         _dirty = true;
         if (Visible && !string.IsNullOrWhiteSpace(_query.Text))
         {
-            RunSearch(preserveSelection: true);
+            // Live refresh keeps the bar's contents current but must not
+            // re-open a drop-down the user has dismissed.
+            RunSearch(preserveSelection: true, showPopup: false);
         }
         else
         {
@@ -311,7 +313,7 @@ public sealed class QuickFinderForm : Form
     {
         if (Visible && !string.IsNullOrWhiteSpace(_query.Text))
         {
-            RunSearch(preserveSelection: true);
+            RunSearch(preserveSelection: true, showPopup: false);
         }
         else
         {
@@ -405,13 +407,16 @@ public sealed class QuickFinderForm : Form
 
     private void CheckFocusLoss()
     {
-        if (IsDisposed || !Visible || _modalOpen || _pin.Checked) return;
+        if (IsDisposed || !Visible || _modalOpen) return;
         if (ContainsFocus) return;
         if (_popup.Visible && _popup.ContainsFocus) return;
+        // The pin keeps the bar open, not the transient result drop-down.
+        _popup.HidePopup();
+        if (_pin.Checked) return;
         HideBar();
     }
 
-    private void RunSearch(bool preserveSelection)
+    private void RunSearch(bool preserveSelection, bool showPopup = true)
     {
         TraceSearchResult previous = preserveSelection
             ? CurrentResult()
@@ -427,6 +432,7 @@ public sealed class QuickFinderForm : Form
             return;
         }
 
+        bool popupWasVisible = _popup.Visible;
         _response = TraceSearchEngine.Search(_trace, _query.Text, MaxResults);
         _dirty = false;
         _current = _popup.SetResults(_response.Results, previous);
@@ -436,7 +442,7 @@ public sealed class QuickFinderForm : Form
         {
             _popup.HidePopup();
         }
-        else
+        else if (showPopup || popupWasVisible)
         {
             ShowPopup();
         }
