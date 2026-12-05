@@ -108,6 +108,108 @@ internal static class CommunicationFlowProbe
         Check("demo node kinds", actor != null && mutex != null,
             "actor=" + (actor != null) + " mutex=" + (mutex != null));
 
+        string actorKey = actor == null ? "" : (string)Field(actor, "Key");
+        string mutexKey = mutex == null ? "" : (string)Field(mutex, "Key");
+        Check("demo node keys",
+            actorKey.StartsWith("Actor/") &&
+            mutexKey.StartsWith("Object/"),
+            "actor=" + actorKey + " mutex=" + mutexKey);
+
+        panel.HideNode(mutexKey);
+        bool mutexStillShown = panel.Nodes.Any(n =>
+            string.Equals(n.Key, mutexKey, StringComparison.Ordinal));
+        Check("demo hide node", panel.NodeCount == 11 &&
+            panel.AllNodeCount == 12 && !mutexStillShown,
+            "nodes=" + panel.NodeCount + " all=" +
+            panel.AllNodeCount);
+        panel.ShowAll();
+        Check("demo show all", panel.NodeCount == 12 &&
+            panel.EdgeCount == 12,
+            "nodes=" + panel.NodeCount + " edges=" +
+            panel.EdgeCount);
+
+        var subset = new[] { actorKey, mutexKey };
+        panel.SelectNodes(subset);
+        Check("demo select objects", panel.NodeCount == 2 &&
+            panel.AllNodeCount == 12 &&
+            panel.Nodes.All(n => subset.Contains(n.Key)),
+            "nodes=" + panel.NodeCount + " all=" +
+            panel.AllNodeCount);
+        panel.SelectNodes(null);
+
+        panel.ShowConnected(actorKey, 1, only: true);
+        bool onlyActorAndMutex = panel.Nodes.All(n =>
+            n.Kind == CommunicationFlowPanel.NodeKind.Actor ||
+            n.Kind == CommunicationFlowPanel.NodeKind.BiObject);
+        Check("demo connected undirected", panel.NodeCount > 1 &&
+            panel.EdgeCount == panel.NodeCount - 1 &&
+            onlyActorAndMutex,
+            "nodes=" + panel.NodeCount + " edges=" +
+            panel.EdgeCount);
+        panel.ShowAll();
+
+        var menu = (ContextMenuStrip)Field(panel, "_nodeMenu");
+        Call(panel, "BuildNodeMenu", mutex);
+        string[] texts = menu.Items.OfType<ToolStripMenuItem>()
+            .Select(item => item.Text).ToArray();
+        ToolStripMenuItem hideItem = menu.Items
+            .OfType<ToolStripMenuItem>().FirstOrDefault(item =>
+                item.Text.StartsWith("Hide "));
+        ToolStripMenuItem connectedItem = menu.Items
+            .OfType<ToolStripMenuItem>().FirstOrDefault(item =>
+                item.Text == "Show All Connected");
+        ToolStripMenuItem connectedOnlyItem = menu.Items
+            .OfType<ToolStripMenuItem>().FirstOrDefault(item =>
+                item.Text == "Show All Connected Only");
+        ToolStripMenuItem showAllItem = menu.Items
+            .OfType<ToolStripMenuItem>().FirstOrDefault(item =>
+                item.Text == "Show All");
+        ToolStripMenuItem selectItem = menu.Items
+            .OfType<ToolStripMenuItem>().FirstOrDefault(item =>
+                item.Text == "Select Objects...");
+        Check("demo context menu", hideItem != null &&
+            connectedItem != null && connectedOnlyItem != null &&
+            showAllItem != null && selectItem != null &&
+            connectedItem.DropDownItems.Count == 3 &&
+            connectedOnlyItem.DropDownItems.Count == 3,
+            string.Join("|", texts));
+        if (hideItem != null)
+        {
+            hideItem.PerformClick();
+            Check("demo menu hide", panel.NodeCount == 11,
+                "nodes=" + panel.NodeCount);
+        }
+        if (showAllItem != null)
+        {
+            showAllItem.PerformClick();
+            Check("demo menu show all", panel.NodeCount == 12,
+                "nodes=" + panel.NodeCount);
+        }
+
+        using (var selectForm = new CommunicationFlowSelectForm(
+                   panel.AllNodes, null))
+        {
+            selectForm.Show();
+            Application.DoEvents();
+            var list = (CheckedListBox)Field(selectForm, "_list");
+            Check("demo select dialog", list.Items.Count == 12 &&
+                list.CheckedItems.Count == 12,
+                "items=" + list.Items.Count + " checked=" +
+                list.CheckedItems.Count);
+            string dialogOutput =
+                "D:/CrawlerLab/output/communication-select.png";
+            using (var bitmap = new Bitmap(selectForm.Width,
+                       selectForm.Height))
+            {
+                selectForm.DrawToBitmap(bitmap,
+                    new Rectangle(Point.Empty, selectForm.Size));
+                bitmap.Save(dialogOutput, ImageFormat.Png);
+            }
+            Check("select dialog screenshot",
+                File.Exists(dialogOutput), dialogOutput);
+            selectForm.Close();
+        }
+
         if (actor != null)
         {
             RectangleF rect = (RectangleF)Field(actor, "Rect");
@@ -213,6 +315,22 @@ internal static class CommunicationFlowProbe
             panel.EdgeCount == 4,
             "nodes=" + panel.NodeCount + " edges=" + panel.EdgeCount);
 
+        CommunicationFlowPanel.GraphNode snapActor = panel.Nodes.First(
+            n => n.Kind == CommunicationFlowPanel.NodeKind.Actor);
+        panel.ShowConnected(snapActor.Key, 1, only: true);
+        int oneStepActors = panel.Nodes.Count(n =>
+            n.Kind == CommunicationFlowPanel.NodeKind.Actor);
+        Check("snapshot connected 1 step", oneStepActors == 1 &&
+            panel.NodeCount < panel.AllNodeCount,
+            "nodes=" + panel.NodeCount + " actors=" + oneStepActors);
+        panel.ShowConnected(snapActor.Key, 2, only: true);
+        int twoStepActors = panel.Nodes.Count(n =>
+            n.Kind == CommunicationFlowPanel.NodeKind.Actor);
+        Check("snapshot connected 2 steps",
+            twoStepActors == 2 && panel.NodeCount == panel.AllNodeCount,
+            "nodes=" + panel.NodeCount + " actors=" + twoStepActors);
+        panel.ShowAll();
+
         TraceObject unnamed = trace.Objects.First(o =>
             o.Type == "Semaphore");
         var history = new ObjectHistoryDocument();
@@ -298,6 +416,17 @@ internal static class CommunicationFlowProbe
                 "visible=" + document.Visible + " nodes=" +
                 document.Panel.NodeCount + " edges=" +
                 document.Panel.EdgeCount);
+            ToolStrip documentTools = document.Controls
+                .OfType<ToolStrip>().FirstOrDefault();
+            ToolStripDropDownButton viewButton = documentTools?.Items
+                .OfType<ToolStripDropDownButton>().FirstOrDefault(button =>
+                    button.Text == "View");
+            bool hasSelectObjects = viewButton != null &&
+                viewButton.DropDownItems.OfType<ToolStripMenuItem>()
+                    .Any(entry => entry.Text == "Select Objects...");
+            Check("mainform select objects menu", hasSelectObjects,
+                "view=" + (viewButton != null) + " select=" +
+                hasSelectObjects);
 
             document.SetActorsOnly(true);
             Check("mainform actors only", document.Panel.NodeCount == 0,

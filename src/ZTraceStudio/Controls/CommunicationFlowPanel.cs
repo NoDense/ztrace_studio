@@ -27,11 +27,20 @@ public sealed class CommunicationFlowPanel : Control
     private readonly Font _fontSmall = new("Segoe UI", 8f);
     private readonly List<GraphNode> _nodes = new();
     private readonly List<GraphEdge> _edges = new();
+    private readonly List<GraphNode> _allNodes = new();
+    private readonly List<GraphEdge> _allEdges = new();
+    private readonly HashSet<string> _hiddenNodeKeys =
+        new(StringComparer.Ordinal);
+    private readonly ContextMenuStrip _nodeMenu = new();
 
     private DemoTrace _trace;
     private bool _actorsOnly;
     private double _zoom = 1.0;
     private GraphNode _hover;
+    private HashSet<string> _selectedNodeKeys;
+    private string _connectedNodeKey;
+    private int _connectedSteps;
+    private bool _connectedOnly;
 
     public event EventHandler<TraceObject> ObjectActivated;
     public event EventHandler<TraceCommunicationEvent> ActorActivated;
@@ -42,6 +51,8 @@ public sealed class CommunicationFlowPanel : Control
         ResizeRedraw = true;
         BackColor = BackgroundColor;
         Cursor = Cursors.Hand;
+        _nodeMenu.ShowImageMargin = false;
+        _nodeMenu.RenderMode = ToolStripRenderMode.System;
     }
 
     public bool ActorsOnly
@@ -58,13 +69,79 @@ public sealed class CommunicationFlowPanel : Control
 
     public int NodeCount => _nodes.Count;
     public int EdgeCount => _edges.Count;
+    public int AllNodeCount => _allNodes.Count;
+    public IReadOnlyList<GraphNode> Nodes => _nodes;
+    public IReadOnlyList<GraphNode> AllNodes => _allNodes;
 
     public void UpdateTrace(DemoTrace trace, bool preserveState = false)
     {
         _trace = trace;
-        if (!preserveState) _zoom = 1.0;
+        if (!preserveState)
+        {
+            _zoom = 1.0;
+            _hiddenNodeKeys.Clear();
+            _selectedNodeKeys = null;
+            _connectedNodeKey = null;
+            _connectedSteps = 0;
+            _connectedOnly = false;
+        }
         _hover = null;
         Rebuild();
+        Invalidate();
+    }
+
+    /// <summary>Clears hidden nodes, the Select Objects filter and the
+    /// connected-node view.</summary>
+    public void ShowAll()
+    {
+        _hiddenNodeKeys.Clear();
+        _selectedNodeKeys = null;
+        _connectedNodeKey = null;
+        _connectedSteps = 0;
+        _connectedOnly = false;
+        ApplyVisibility();
+        Invalidate();
+    }
+
+    public void HideNode(string key)
+    {
+        if (string.IsNullOrEmpty(key)) return;
+        _hiddenNodeKeys.Add(key);
+        if (string.Equals(_connectedNodeKey, key,
+                StringComparison.Ordinal))
+        {
+            _connectedNodeKey = null;
+        }
+        ApplyVisibility();
+        Invalidate();
+    }
+
+    /// <summary>null restores all nodes; an empty set hides everything.</summary>
+    public void SelectNodes(IEnumerable<string> keys)
+    {
+        _selectedNodeKeys = keys == null
+            ? null
+            : new HashSet<string>(keys, StringComparer.Ordinal);
+        if (_selectedNodeKeys != null &&
+            !string.IsNullOrEmpty(_connectedNodeKey) &&
+            !_selectedNodeKeys.Contains(_connectedNodeKey))
+        {
+            _connectedNodeKey = null;
+        }
+        ApplyVisibility();
+        Invalidate();
+    }
+
+    /// <summary>
+    /// Shows the directed-communication neighbourhood of a node. steps=0
+    /// means unlimited; only=true keeps just the traversed edges.
+    /// </summary>
+    public void ShowConnected(string key, int steps, bool only)
+    {
+        _connectedNodeKey = key;
+        _connectedSteps = Math.Max(0, steps);
+        _connectedOnly = only;
+        ApplyVisibility();
         Invalidate();
     }
 
@@ -111,9 +188,13 @@ public sealed class CommunicationFlowPanel : Control
 
     private void Rebuild()
     {
-        _nodes.Clear();
-        _edges.Clear();
-        if (_trace == null) return;
+        _allNodes.Clear();
+        _allEdges.Clear();
+        if (_trace == null)
+        {
+            ApplyVisibility();
+            return;
+        }
 
         List<TraceObject> objects = _trace.Objects
             .Where(obj => obj.Communications.Count > 0)
@@ -132,6 +213,7 @@ public sealed class CommunicationFlowPanel : Control
                     node = new GraphNode
                     {
                         Kind = NodeKind.Actor,
+                        Key = "Actor/" + ev.ActorName,
                         Name = ev.ActorName,
                         Color = ActorColorFor(ev.ActorName,
                             ev.ActorColor),
@@ -179,7 +261,7 @@ public sealed class CommunicationFlowPanel : Control
             }
             foreach (GraphNode actor in actorNodes.Values)
             {
-                if (used.Contains(actor.Name)) _nodes.Add(actor);
+                if (used.Contains(actor.Name)) _allNodes.Add(actor);
             }
             foreach (var flow in flows)
             {
@@ -193,20 +275,21 @@ public sealed class CommunicationFlowPanel : Control
         }
         else
         {
-            foreach (GraphNode actor in actorNodes.Values) _nodes.Add(actor);
+            foreach (GraphNode actor in actorNodes.Values) _allNodes.Add(actor);
             foreach (TraceObject obj in objects)
             {
                 var objectNode = new GraphNode
                 {
                     Kind = IsBidirectional(obj.Type)
                         ? NodeKind.BiObject : NodeKind.DirectionalObject,
+                    Key = "Object/" + obj.Key,
                     Name = string.IsNullOrEmpty(obj.Name)
                         ? obj.Type : obj.Name,
                     Object = obj,
                     Color = Color.White,
                     ObjectType = obj.Type,
                 };
-                _nodes.Add(objectNode);
+                _allNodes.Add(objectNode);
 
                 var senders = new Dictionary<string, TraceCommunicationEvent>(
                     StringComparer.Ordinal);
@@ -259,13 +342,13 @@ public sealed class CommunicationFlowPanel : Control
             }
         }
 
-        AssignLevels();
+        ApplyVisibility();
     }
 
     private void AddEdge(GraphNode from, GraphNode to, Color color,
         bool arrow)
     {
-        foreach (GraphEdge edge in _edges)
+        foreach (GraphEdge edge in _allEdges)
         {
             if (ReferenceEquals(edge.From, from) &&
                 ReferenceEquals(edge.To, to))
@@ -283,7 +366,7 @@ public sealed class CommunicationFlowPanel : Control
                 return;
             }
         }
-        _edges.Add(new GraphEdge
+        _allEdges.Add(new GraphEdge
         {
             From = from,
             To = to,
@@ -309,6 +392,126 @@ public sealed class CommunicationFlowPanel : Control
         string.Equals(type, "Condvar", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(type, "Futex", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(type, "Spinlock", StringComparison.OrdinalIgnoreCase);
+
+    private void ApplyVisibility()
+    {
+        _nodes.Clear();
+        _edges.Clear();
+        var visible = new HashSet<GraphNode>();
+        foreach (GraphNode node in _allNodes)
+        {
+            if (_selectedNodeKeys != null &&
+                !_selectedNodeKeys.Contains(node.Key))
+            {
+                continue;
+            }
+            if (_hiddenNodeKeys.Contains(node.Key)) continue;
+            visible.Add(node);
+        }
+
+        HashSet<GraphEdge> onlyEdges = null;
+        if (!string.IsNullOrEmpty(_connectedNodeKey))
+        {
+            GraphNode start = _allNodes.FirstOrDefault(node =>
+                string.Equals(node.Key, _connectedNodeKey,
+                    StringComparison.Ordinal));
+            if (start == null)
+            {
+                _connectedNodeKey = null;
+            }
+            else if (!visible.Contains(start))
+            {
+                visible.Clear();
+            }
+            else
+            {
+                visible = ComputeConnected(visible, start,
+                    out HashSet<GraphEdge> treeEdges,
+                    out HashSet<GraphEdge> undirectedEdges);
+                if (_connectedOnly)
+                {
+                    onlyEdges = new HashSet<GraphEdge>(treeEdges);
+                    foreach (GraphEdge edge in undirectedEdges)
+                        onlyEdges.Add(edge);
+                }
+            }
+        }
+
+        foreach (GraphNode node in _allNodes)
+        {
+            if (visible.Contains(node)) _nodes.Add(node);
+        }
+        foreach (GraphEdge edge in _allEdges)
+        {
+            if (!visible.Contains(edge.From) ||
+                !visible.Contains(edge.To))
+            {
+                continue;
+            }
+            if (onlyEdges != null && !onlyEdges.Contains(edge)) continue;
+            _edges.Add(edge);
+        }
+        AssignLevels();
+    }
+
+    /// <summary>
+    /// Directed-communication neighbourhood. Undirected mutex edges are
+    /// not traversed, but mutex objects used by reached actors are shown.
+    /// </summary>
+    private HashSet<GraphNode> ComputeConnected(HashSet<GraphNode> allowed,
+        GraphNode start, out HashSet<GraphEdge> treeEdges,
+        out HashSet<GraphEdge> undirectedEdges)
+    {
+        treeEdges = new HashSet<GraphEdge>();
+        undirectedEdges = new HashSet<GraphEdge>();
+        var connected = new HashSet<GraphNode> { start };
+        var frontier = new HashSet<GraphNode> { start };
+        int depth = 0;
+        while (frontier.Count > 0 &&
+               (_connectedSteps <= 0 || depth < _connectedSteps))
+        {
+            var next = new HashSet<GraphNode>();
+            foreach (GraphNode node in frontier)
+            {
+                foreach (GraphEdge edge in _allEdges)
+                {
+                    if (!edge.Arrow) continue;
+                    GraphNode other = Adjacent(edge, node);
+                    if (other == null || !allowed.Contains(other))
+                        continue;
+                    treeEdges.Add(edge);
+                    if (connected.Add(other)) next.Add(other);
+                }
+            }
+            frontier = next;
+            depth++;
+        }
+
+        foreach (GraphNode node in connected.ToList())
+        {
+            if (node.Kind != NodeKind.Actor) continue;
+            foreach (GraphEdge edge in _allEdges)
+            {
+                if (edge.Arrow) continue;
+                GraphNode other = Adjacent(edge, node);
+                if (other == null || other.Kind != NodeKind.BiObject ||
+                    !allowed.Contains(other))
+                {
+                    continue;
+                }
+                undirectedEdges.Add(edge);
+                connected.Add(other);
+            }
+        }
+        return connected;
+    }
+
+    private static GraphNode Adjacent(GraphEdge edge, GraphNode node)
+    {
+        if (ReferenceEquals(edge.From, node)) return edge.To;
+        if (ReferenceEquals(edge.To, node)) return edge.From;
+        return null;
+    }
 
     private void AssignLevels()
     {
@@ -375,9 +578,12 @@ public sealed class CommunicationFlowPanel : Control
         if (_trace == null || _nodes.Count == 0)
         {
             using var gray = new SolidBrush(MutedColor);
-            g.DrawString(_trace == null
+            string message = _trace == null
                 ? "No trace loaded"
-                : "No communication in this trace.", _font, gray, 20, 20);
+                : _allNodes.Count == 0
+                    ? "No communication in this trace."
+                    : "No nodes match the current filter.";
+            g.DrawString(message, _font, gray, 20, 20);
             return;
         }
 
@@ -582,12 +788,85 @@ public sealed class CommunicationFlowPanel : Control
         if (e.Button == MouseButtons.Left) ActivateNodeAt(e.Location);
     }
 
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Right) return;
+        GraphNode node = HitTestNode(e.Location);
+        BuildNodeMenu(node);
+        _nodeMenu.Show(this, e.Location);
+    }
+
+    /// <summary>
+    /// Builds (but does not show) the node context menu. Exposed through
+    /// reflection in the probe so the menu actions can be exercised without
+    /// a UI session.
+    /// </summary>
+    private void BuildNodeMenu(GraphNode node)
+    {
+        _nodeMenu.Items.Clear();
+        if (node != null)
+        {
+            var hide = new ToolStripMenuItem("Hide " + node.Name);
+            hide.Click += (_, _) => HideNode(node.Key);
+            _nodeMenu.Items.Add(hide);
+            _nodeMenu.Items.Add(BuildConnectedMenu(
+                "Show All Connected", node.Key, only: false));
+            _nodeMenu.Items.Add(BuildConnectedMenu(
+                "Show All Connected Only", node.Key, only: true));
+            _nodeMenu.Items.Add(new ToolStripSeparator());
+        }
+        var select = new ToolStripMenuItem("Select Objects...");
+        select.Click += (_, _) => SelectObjects();
+        var showAll = new ToolStripMenuItem("Show All");
+        showAll.Click += (_, _) => ShowAll();
+        _nodeMenu.Items.Add(select);
+        _nodeMenu.Items.Add(showAll);
+    }
+
+    private ToolStripMenuItem BuildConnectedMenu(string text, string key,
+        bool only)
+    {
+        var menu = new ToolStripMenuItem(text);
+        AddConnectedItem(menu, "1 Step", key, 1, only);
+        AddConnectedItem(menu, "2 Steps", key, 2, only);
+        AddConnectedItem(menu, "Unlimited", key, 0, only);
+        return menu;
+    }
+
+    private void AddConnectedItem(ToolStripMenuItem parent, string text,
+        string key, int steps, bool only)
+    {
+        var item = new ToolStripMenuItem(text);
+        item.Click += (_, _) => ShowConnected(key, steps, only);
+        parent.DropDownItems.Add(item);
+    }
+
+    public void SelectObjects()
+    {
+        using var dialog = new CommunicationFlowSelectForm(
+            _allNodes, _selectedNodeKeys);
+        if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+        var allKeys = new HashSet<string>(_allNodes.Select(n => n.Key),
+            StringComparer.Ordinal);
+        if (dialog.Result.Count == allKeys.Count &&
+            allKeys.All(dialog.Result.Contains))
+        {
+            SelectNodes(null);
+        }
+        else
+        {
+            SelectNodes(dialog.Result);
+        }
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
             _font.Dispose();
             _fontSmall.Dispose();
+            _nodeMenu.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -595,6 +874,7 @@ public sealed class CommunicationFlowPanel : Control
     public sealed class GraphNode
     {
         public NodeKind Kind;
+        public string Key = "";
         public string Name = "";
         public string ObjectType = "";
         public Color Color;
@@ -621,5 +901,132 @@ public sealed class CommunicationFlowPanel : Control
         public Color Color;
         public bool Arrow;
         public bool Both;
+    }
+}
+
+/// <summary>
+/// Internal Select Objects dialog for Communication Flow: one check box per
+/// actor/object in the full graph. A null initial selection means all nodes
+/// are checked.
+/// </summary>
+public sealed class CommunicationFlowSelectForm : Form
+{
+    private readonly CheckedListBox _list = new();
+
+    public HashSet<string> Result { get; private set; } =
+        new(StringComparer.Ordinal);
+
+    public CommunicationFlowSelectForm(
+        IEnumerable<CommunicationFlowPanel.GraphNode> nodes,
+        HashSet<string> selected)
+    {
+        Text = "Select Objects";
+        ClientSize = new Size(380, 480);
+        MinimumSize = new Size(300, 320);
+        StartPosition = FormStartPosition.CenterParent;
+        ShowInTaskbar = false;
+        ShowIcon = false;
+        FormBorderStyle = FormBorderStyle.SizableToolWindow;
+
+        _list.Dock = DockStyle.Fill;
+        _list.CheckOnClick = true;
+        _list.IntegralHeight = false;
+        _list.BorderStyle = BorderStyle.FixedSingle;
+        foreach (CommunicationFlowPanel.GraphNode node in (nodes ??
+                     Enumerable.Empty<CommunicationFlowPanel.GraphNode>())
+                 .OrderBy(n => n.Kind)
+                 .ThenBy(Display, StringComparer.Ordinal))
+        {
+            int index = _list.Items.Add(new NodeItem(node.Key,
+                Display(node)));
+            _list.SetItemChecked(index,
+                selected == null || selected.Contains(node.Key));
+        }
+
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false,
+            Height = 38,
+            Padding = new Padding(8, 6, 8, 6),
+        };
+        var cancel = new Button
+        {
+            Text = "Cancel",
+            Size = new Size(78, 26),
+            Margin = new Padding(4, 0, 0, 0),
+        };
+        var ok = new Button
+        {
+            Text = "OK",
+            Size = new Size(78, 26),
+            Margin = new Padding(4, 0, 0, 0),
+        };
+        var clear = new Button
+        {
+            Text = "Clear",
+            Size = new Size(78, 26),
+            Margin = new Padding(4, 0, 0, 0),
+        };
+        var all = new Button
+        {
+            Text = "Select All",
+            Size = new Size(78, 26),
+            Margin = new Padding(4, 0, 0, 0),
+        };
+        cancel.DialogResult = DialogResult.Cancel;
+        ok.Click += (_, _) =>
+        {
+            Result = Collect();
+            DialogResult = DialogResult.OK;
+            Close();
+        };
+        all.Click += (_, _) => SetAll(true);
+        clear.Click += (_, _) => SetAll(false);
+        buttons.Controls.Add(cancel);
+        buttons.Controls.Add(ok);
+        buttons.Controls.Add(clear);
+        buttons.Controls.Add(all);
+
+        Controls.Add(_list);
+        Controls.Add(buttons);
+        AcceptButton = ok;
+        CancelButton = cancel;
+    }
+
+    private void SetAll(bool value)
+    {
+        for (int i = 0; i < _list.Items.Count; i++)
+            _list.SetItemChecked(i, value);
+    }
+
+    private HashSet<string> Collect()
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        foreach (object item in _list.CheckedItems)
+        {
+            if (item is NodeItem node) result.Add(node.Key);
+        }
+        return result;
+    }
+
+    private static string Display(CommunicationFlowPanel.GraphNode node) =>
+        node.Kind == CommunicationFlowPanel.NodeKind.Actor
+            ? node.Name + " (Actor)"
+            : node.ObjectType + ": " + node.Name;
+
+    private sealed class NodeItem
+    {
+        public string Key { get; }
+        public string Text { get; }
+
+        public NodeItem(string key, string text)
+        {
+            Key = key;
+            Text = text;
+        }
+
+        public override string ToString() => Text;
     }
 }

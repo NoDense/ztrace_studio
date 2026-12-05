@@ -65,9 +65,12 @@ public sealed class CommunicationFlowDocument : DockContent
         _actorsOnly.Click += (_, _) => SetActorsOnly(true);
         var fit = new ToolStripMenuItem("Fit Full Trace");
         fit.Click += (_, _) => Panel.Fit();
+        var selectObjects = new ToolStripMenuItem("Select Objects...");
+        selectObjects.Click += (_, _) => Panel.SelectObjects();
         view.DropDownItems.Add(_actorsAndObjects);
         view.DropDownItems.Add(_actorsOnly);
         view.DropDownItems.Add(new ToolStripSeparator());
+        view.DropDownItems.Add(selectObjects);
         view.DropDownItems.Add(fit);
         view.DropDownOpening += (_, _) => SyncViewMenu();
 
