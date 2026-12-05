@@ -109,6 +109,8 @@ public sealed class TraceViewerBox : Control
     private double _eventBottom;
     private int _laneHeight = 24;
     private bool _horizontalFieldVisible;
+    private double _horizontalBandTop;
+    private double _horizontalBandHeight;
 
     private bool _dragging;
     private Point _dragStart;
@@ -1296,6 +1298,29 @@ public sealed class TraceViewerBox : Control
         }
         const int bottomReserve = 34;   // time axis below everything
         int top = HeaderHeight + 4;
+        _horizontalBandTop = top;
+        _horizontalBandHeight = 0;
+
+        // Official horizontal Dynamic Legend includes the rotated Actor
+        // Names field above the scheduling lanes (spec_2.md §3.5). Reserve
+        // its text-width extent, capped so the lanes keep usable height.
+        if (showLegend && _showActorNames)
+        {
+            double maxNameWidth = 0;
+            foreach (var actor in actors)
+            {
+                double nameWidth = g.MeasureString(actor.Name, _fontActor,
+                    1000, StringFormat.GenericTypographic).Width;
+                if (nameWidth > maxNameWidth) maxNameWidth = nameWidth;
+            }
+            int bandHeight = (int)Math.Min(maxNameWidth + 76,
+                Math.Max(60, height / 5));
+            if (bandHeight >= 60) _horizontalBandHeight = bandHeight;
+        }
+
+        int laneTop = top + (_horizontalBandHeight > 0
+            ? (int)_horizontalBandHeight + 4
+            : 0);
 
         // The Event Field is a horizontal strip below the lanes. Rotated
         // labels are as tall as their text is wide, so size it from the
@@ -1315,7 +1340,7 @@ public sealed class TraceViewerBox : Control
         }
 
         int laneTarget = BarThickness + 8;   // 4 px top + bar + 4 px bottom
-        int availableForField = height - top - FieldGap - bottomReserve -
+        int availableForField = height - laneTop - FieldGap - bottomReserve -
                                 actors.Count * laneTarget;
         int eventHeight = actors.Count == 0
             ? 0
@@ -1323,7 +1348,7 @@ public sealed class TraceViewerBox : Control
                 Math.Max(0, availableForField));
         if (eventHeight < 42) eventHeight = 0;   // no room for labels
 
-        int laneArea = height - top - bottomReserve -
+        int laneArea = height - laneTop - bottomReserve -
                        (eventHeight > 0 ? eventHeight + FieldGap : 0);
         int laneHeight = actors.Count == 0
             ? 0
@@ -1332,11 +1357,11 @@ public sealed class TraceViewerBox : Control
 
         _laneHeight = Math.Max(11, laneHeight);
         _horizontalFieldVisible = eventHeight > 0;
-        _dataTop = top;
+        _dataTop = laneTop;
         // Keep a banded background even when every lane is hidden.
         _dataBottom = actors.Count == 0
-            ? top + Math.Max(40, laneArea)
-            : top + actors.Count * laneHeight;
+            ? laneTop + Math.Max(40, laneArea)
+            : laneTop + actors.Count * laneHeight;
         _scheduleLeft = 0;
         _scheduleRight = Math.Max(80,
             width - 12 - legendWidth - legendGap);
@@ -1346,7 +1371,12 @@ public sealed class TraceViewerBox : Control
         _eventBottom = _eventTop + eventHeight;
 
         DrawHorizontalHeader(g, actors, laneHeight, showLegend);
+        if (showLegend && _showActorNames && _horizontalBandHeight > 0)
+        {
+            DrawHorizontalActorBand(g, actors, start, end);
+        }
         DrawHorizontalTimeBands(g, start, end);
+        DrawHorizontalTopRuler(g, start, end);
         DrawHorizontalGrid(g, actors, laneHeight, start, end, showLegend);
         DrawHorizontalFragments(g, actors, laneHeight, start, end);
         if (eventHeight > 0)
@@ -2542,6 +2572,27 @@ public sealed class TraceViewerBox : Control
         }
     }
 
+    /// <summary>
+    /// Official horizontal view draws its time ruler along the top edge
+    /// (Trace View - Horizontal.png). The bottom axis keeps the textual
+    /// clock labels in this implementation.
+    /// </summary>
+    private void DrawHorizontalTopRuler(Graphics g, double start, double end)
+    {
+        double y = _horizontalBandHeight > 0
+            ? _horizontalBandTop : _dataTop;
+        using var pen = new Pen(AxisColor);
+        g.DrawLine(pen, (float)_scheduleLeft, (float)y,
+            (float)_scheduleRight, (float)y);
+        double step = ChooseTimeStep(Math.Max(1e-9, end - start));
+        long first = (long)Math.Ceiling(start / step);
+        for (double t = first * step; t <= end + 1e-12; t += step)
+        {
+            double x = MapX(t, start, end, _scheduleLeft, _scheduleRight);
+            g.DrawLine(pen, (float)x, (float)y, (float)x, (float)y + 5f);
+        }
+    }
+
     private void DrawHorizontalFragments(Graphics g, List<TraceActor> actors,
         int laneHeight, double start, double end)
     {
@@ -2619,6 +2670,120 @@ public sealed class TraceViewerBox : Control
     }
 
     /// <summary>
+    /// Official horizontal Actor Names field (kh, spec_2.md §3.5): rotated
+    /// actor-name boxes placed at each instance time in a band above the
+    /// scheduling lanes, with a leader and colored dot at the band bottom.
+    /// Our model has no per-instance name labels, so instance starts are
+    /// used and the box is centered on the time axis.
+    /// </summary>
+    private void DrawHorizontalActorBand(Graphics g,
+        List<TraceActor> actors, double start, double end)
+    {
+        if (_horizontalBandHeight <= 0) return;
+        int top = (int)_horizontalBandTop;
+        int height = (int)_horizontalBandHeight;
+        int bottom = top + height;
+        int left = (int)_scheduleLeft;
+        int right = (int)_scheduleRight;
+        if (right <= left || height <= 8) return;
+
+        using var back = new SolidBrush(Color.FromArgb(0xF7, 0xF8, 0xFA));
+        g.FillRectangle(back, left, top, right - left, height);
+        using var axis = new Pen(AxisColor);
+        g.DrawLine(axis, left, bottom, right, bottom);
+
+        TraceActor selected = _selection?.Actor;
+        var labels = new List<BandLabel>();
+        foreach (var actor in actors)
+        {
+            var size = g.MeasureString(actor.Name, _fontActor, 1000,
+                StringFormat.GenericTypographic);
+            int boxWidth = (int)Math.Ceiling(size.Height) + 2;
+            int boxHeight = (int)Math.Ceiling(size.Width) + 2;
+            boxHeight = Math.Min(boxHeight, height - 8);
+            if (boxHeight < 10) continue;
+            TraceInstance first = null;
+            foreach (var instance in TraceInstanceQueries.ForActor(actor))
+            {
+                if (instance.Start < start || instance.Start > end) continue;
+                first = instance;
+                break;
+            }
+            if (first == null) continue;
+            double x = MapX(first.Start, start, end, left, right);
+            labels.Add(new BandLabel
+            {
+                X = x,
+                Box = new RectangleF((float)x - boxWidth / 2f,
+                    top + 4, boxWidth, boxHeight),
+                Actor = actor,
+                Instance = first,
+                Selected = ReferenceEquals(selected, actor),
+            });
+        }
+
+        // The official field fans out every instance; that becomes a solid
+        // fence at demo densities. Show one name per actor (its first
+        // visible instance) and spread overlapping boxes along the band,
+        // keeping the leader dot on the instance time.
+        labels.Sort((a, b) => a.X.CompareTo(b.X));
+        float lastRight = -10000f;
+        foreach (BandLabel label in labels)
+        {
+            float boxLeft = label.Box.Left;
+            if (boxLeft < lastRight + 2f) boxLeft = lastRight + 2f;
+            if (boxLeft > right - label.Box.Width)
+            {
+                boxLeft = Math.Max(lastRight + 2f,
+                    right - label.Box.Width);
+            }
+            if (boxLeft + label.Box.Width > right) continue;
+            RectangleF box = new RectangleF(boxLeft, label.Box.Top,
+                label.Box.Width, label.Box.Height);
+            lastRight = box.Right;
+            using var fill = new SolidBrush(label.Selected
+                ? Color.LightYellow : Color.White);
+            using var border = new Pen(
+                label.Selected ? Color.Blue : Color.Gray, 1f);
+            g.FillRectangle(fill, box);
+            g.DrawRectangle(border, box.X, box.Y,
+                box.Width, box.Height);
+
+            DrawRotatedText(g, label.Actor.Name, _fontActor, TextColor,
+                box.Left + box.Width / 2.0, box.Bottom - 2);
+
+            float dotY = bottom - 7;
+            float x = (float)label.X;
+            float boxCenterX = box.Left + box.Width / 2f;
+            using var dot = new SolidBrush(label.Actor.Color);
+            using var leader = new Pen(
+                label.Selected ? Color.Blue : Color.Gray, 1f);
+            g.FillEllipse(dot, x - 3.5f, dotY, 7, 7);
+            g.DrawEllipse(border, x - 3.5f, dotY, 7, 7);
+            g.DrawBezier(leader, boxCenterX, box.Bottom,
+                boxCenterX, box.Bottom + 10f,
+                x, dotY - 10f, x, dotY);
+
+            TraceFragment fragment = label.Instance.Fragments.Count > 0
+                ? label.Instance.Fragments[0] : null;
+            if (fragment != null)
+            {
+                _fragmentHits.Add(new FragmentHit(box, label.Actor,
+                    fragment));
+            }
+        }
+    }
+
+    private sealed class BandLabel
+    {
+        public double X;
+        public RectangleF Box;
+        public TraceActor Actor;
+        public TraceInstance Instance;
+        public bool Selected;
+    }
+
+    /// <summary>
     /// Official horizontal Dynamic Legend: an actor field on the right with
     /// color, name, priority and a visibility check box (the help page
     /// documents selecting displayed actors from this legend). Hidden actors
@@ -2628,9 +2793,11 @@ public sealed class TraceViewerBox : Control
         int legendWidth)
     {
         // Leave the same 12 px right margin as the time plot, so the gap
-        // between the two fields is exactly FieldGap (40 px).
+        // between the two fields is exactly FieldGap (40 px). The legend
+        // starts beside the Actor Names band when it is present.
         int legendX = SurfaceWidth - 12 - legendWidth;
-        int top = (int)_dataTop;
+        int top = (int)(_horizontalBandHeight > 0
+            ? _horizontalBandTop : _dataTop);
         int bottom = (int)(_horizontalFieldVisible
             ? _eventBottom : _dataBottom);
         if (legendX <= 0 || bottom <= top) return;

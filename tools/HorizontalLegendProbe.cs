@@ -111,6 +111,16 @@ internal static class HorizontalLegendProbe
                 " expected=" + expectedRight + " event=" +
                 eventLeft + ".." + eventRight);
 
+            double bandHeight = (double)Field(viewer,
+                "_horizontalBandHeight");
+            double bandTop = (double)Field(viewer, "_horizontalBandTop");
+            double dataTop = (double)Field(viewer, "_dataTop");
+            Check("top actor names band",
+                bandHeight >= 60 && bandHeight <= 200 &&
+                Math.Abs(dataTop - (bandTop + bandHeight + 4)) < 0.5,
+                "band=" + bandHeight + " top=" + bandTop +
+                " dataTop=" + dataTop);
+
             var checkHits = (IList)Field(viewer, "_checkHits");
             var actorHits = (IList)Field(viewer, "_actorHits");
             Check("legend lists every actor",
@@ -209,6 +219,18 @@ internal static class HorizontalLegendProbe
                 new FileInfo(backgroundPng).Length > 0,
                 backgroundPng + " bytes=" +
                 new FileInfo(backgroundPng).Length);
+
+            viewer.ShowDynamicLegend = true;
+            viewer.ShowActorNames = false;
+            Application.DoEvents();
+            bandHeight = (double)Field(viewer,
+                "_horizontalBandHeight");
+            dataTop = (double)Field(viewer, "_dataTop");
+            Check("Show Actor Names hides top band",
+                bandHeight == 0 && Math.Abs(dataTop - bandTop) < 0.5,
+                "band=" + bandHeight + " dataTop=" + dataTop +
+                " bandTop=" + bandTop);
+            viewer.ShowActorNames = true;
         }
 
         Console.WriteLine("RESULT failures=" + _failures);
