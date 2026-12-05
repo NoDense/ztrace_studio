@@ -310,9 +310,18 @@ internal static class QuickFinderProbe
                         ? new FileInfo(png).Length.ToString() : "0"));
 
                 Type helpType = typeof(QuickFinderForm).Assembly.GetType(
-                    "ZTraceStudio.Dock.QuickFinderHelpForm");
+                    "ZTraceStudio.Dock.HelpViewerForm");
+                string syntax = (string)typeof(FinderForm).GetField(
+                    "HelpText", BindingFlags.NonPublic |
+                                BindingFlags.Static |
+                                BindingFlags.Public).GetValue(null);
                 using (var sheet = (Form)Activator.CreateInstance(
-                    helpType, true))
+                    helpType,
+                    BindingFlags.Instance | BindingFlags.Public |
+                    BindingFlags.NonPublic,
+                    null,
+                    new object[] { "Quick Finder Cheat Sheet", syntax },
+                    null))
                 {
                     sheet.Show();
                     Application.DoEvents();

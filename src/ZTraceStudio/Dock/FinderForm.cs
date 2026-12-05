@@ -540,6 +540,11 @@ public sealed class FinderForm : Form
         TraceSearchResult b)
     {
         if (a == null || b == null || a.Kind != b.Kind) return false;
+        if (a.Kind == TraceSearchKind.Help)
+        {
+            return string.Equals(a.HelpTitle, b.HelpTitle,
+                StringComparison.Ordinal);
+        }
         if (a.SourceId != 0 && b.SourceId != 0)
         {
             return a.SourceId == b.SourceId;
@@ -620,9 +625,17 @@ public sealed class FinderForm : Form
 
     private void UpdateHelp(TraceSearchResult result)
     {
-        string details = result == null ? "" : "\r\n\r\nSelected:\r\n" +
-            Describe(result);
-        _help.Text = HelpText + details;
+        if (result != null && result.Kind == TraceSearchKind.Help)
+        {
+            // A help hit shows its topic text instead of the query syntax.
+            _help.Text = Describe(result);
+        }
+        else
+        {
+            string details = result == null
+                ? "" : "\r\n\r\nSelected:\r\n" + Describe(result);
+            _help.Text = HelpText + details;
+        }
         _help.SelectionLength = 0;
     }
 
@@ -692,6 +705,8 @@ public sealed class FinderForm : Form
                        $"{TraceFormat.Clock(result.EndTime)}\r\n" +
                        $"Length: {TraceFormat.Duration(
                            result.EndTime - result.Time)}";
+            case TraceSearchKind.Help:
+                return result.HelpBody;
             default:
                 return "";
         }
@@ -727,6 +742,8 @@ public sealed class FinderForm : Form
             case TraceSearchKind.Interval:
                 return $"[{clock}] - " +
                        $"[{TraceFormat.Clock(result.EndTime)}] Interval";
+            case TraceSearchKind.Help:
+                return result.HelpTitle;
             default:
                 return "";
         }
@@ -739,6 +756,7 @@ public sealed class FinderForm : Form
             TraceSearchKind.Instance => "Instance",
             TraceSearchKind.Timestamp => "Timestamp",
             TraceSearchKind.Interval => "Interval",
+            TraceSearchKind.Help => "Help",
             _ => "",
         };
 
@@ -750,6 +768,8 @@ public sealed class FinderForm : Form
             TraceSearchKind.Instance => "(actor instance)",
             TraceSearchKind.Timestamp => "(time)",
             TraceSearchKind.Interval => "(interval)",
+            TraceSearchKind.Help => result.HelpIsView
+                ? "(view help)" : "(help page)",
             _ => "",
         };
 
@@ -763,31 +783,5 @@ public sealed class FinderForm : Form
         _textColumn.Width = Math.Max(200, width);
     }
 
-    internal const string HelpText =
-        "Events:\r\n" +
-        "  event <text>  Find events containing <text> (at least 3 chars).\r\n" +
-        "  The whole displayed event text and actor name are searched.\r\n\r\n" +
-        "Actor instances:\r\n" +
-        "  actor <name>  Find instances of actors whose name matches.\r\n" +
-        "  instance <name>  Same as actor.\r\n" +
-        "  actor <name> <n>  Restrict to instance number n (1-based).\r\n\r\n" +
-        "Time:\r\n" +
-        "  time <timestamp>  Center the trace at a timestamp.\r\n" +
-        "  time <start> <end>  Select an interval.\r\n" +
-        "  time between <start> and <end>\r\n" +
-        "  Timestamps accept m:ss.fff.uuu, ss.fff.uuu or seconds;\r\n" +
-        "  us / ms / s suffixes are also accepted (\"time 1 ms\").\r\n\r\n" +
-        "Where clauses:\r\n" +
-        "  event <text> where time >= 1 s and time < 2 s\r\n" +
-        "  instance <name> where execution > 1 ms and fragments > 1\r\n" +
-        "  Fields: time/start/end, execution, response, fragments,\r\n" +
-        "  separation, period, index, priority, cpu, actor, text, kind.\r\n" +
-        "  Operators: = != < <= > >=, contains, starts with, ends with,\r\n" +
-        "  between ... and ...; combine with and / or / parentheses.\r\n" +
-        "  Durations accept ns / us / ms / s / ticks.\r\n\r\n" +
-        "Keys:\r\n" +
-        "  F3 / Shift+F3  Next / previous result\r\n" +
-        "  Enter  Go to result\r\n" +
-        "  Ctrl+G  Go to timestamp\r\n" +
-        "  Esc  Close Finder";
+    internal const string HelpText = TraceHelpCatalog.FinderSyntax;
 }

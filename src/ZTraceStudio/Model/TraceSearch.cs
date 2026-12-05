@@ -10,6 +10,7 @@ public enum TraceSearchScope
     Events,
     Instances,
     Time,
+    Help,
 }
 
 public enum TraceSearchKind
@@ -18,6 +19,7 @@ public enum TraceSearchKind
     Instance,
     Timestamp,
     Interval,
+    Help,
 }
 
 /// <summary>
@@ -38,6 +40,11 @@ public sealed class TraceSearchResult
     public long SourceId;
     public string ActorName = "";
     public bool IsContextSwitch;
+
+    // Built-in help results (Kind = Help).
+    public string HelpTitle = "";
+    public string HelpBody = "";
+    public bool HelpIsView;
 }
 
 public sealed class TraceSearchResponse
@@ -93,8 +100,27 @@ public static class TraceSearchEngine
         }
 
         TraceSearchScope scope = TraceSearchScope.All;
+        bool allHelp = false;
+        bool viewHelp = false;
         string term = baseQuery;
-        if (TryKeyword(baseQuery, "event", out term))
+        // Official help providers: "help" searches the built-in help pages,
+        // "helpall" lists them all and "view" searches view help. Check
+        // helpall before help because prefixes require a following space.
+        if (TryKeyword(baseQuery, "helpall", out term))
+        {
+            scope = TraceSearchScope.Help;
+            allHelp = true;
+        }
+        else if (TryKeyword(baseQuery, "help", out term))
+        {
+            scope = TraceSearchScope.Help;
+        }
+        else if (TryKeyword(baseQuery, "view", out term))
+        {
+            scope = TraceSearchScope.Help;
+            viewHelp = true;
+        }
+        else if (TryKeyword(baseQuery, "event", out term))
         {
             scope = TraceSearchScope.Events;
         }
@@ -129,6 +155,9 @@ public static class TraceSearchEngine
             case TraceSearchScope.Time:
                 SearchTime(trace, term, response);
                 break;
+            case TraceSearchScope.Help:
+                SearchHelp(term, allHelp, viewHelp, maxResults, response);
+                break;
             default:
                 // Instances are few; put them in first so a flood of event
                 // hits cannot push actor hits out of the visible cap.
@@ -137,11 +166,15 @@ public static class TraceSearchEngine
                 break;
         }
 
-        response.Results.Sort((a, b) =>
+        // Help results have no timestamp and keep catalog order.
+        if (scope != TraceSearchScope.Help)
         {
-            int byTime = a.Time.CompareTo(b.Time);
-            return byTime != 0 ? byTime : a.Kind.CompareTo(b.Kind);
-        });
+            response.Results.Sort((a, b) =>
+            {
+                int byTime = a.Time.CompareTo(b.Time);
+                return byTime != 0 ? byTime : a.Kind.CompareTo(b.Kind);
+            });
+        }
         return response;
     }
 
@@ -363,6 +396,48 @@ public static class TraceSearchEngine
                     Instance = instance,
                 });
             }
+        }
+    }
+
+    /// <summary>
+    /// Built-in help provider. "helpall" returns every topic, "help" matches
+    /// any whitespace-separated keyword (title or body) and "view" restricts
+    /// the same match to view topics.
+    /// </summary>
+    private static void SearchHelp(string term, bool all, bool viewsOnly,
+        int max, TraceSearchResponse response)
+    {
+        string[] words = (term ?? "").Split(
+            new[] { ' ', '\t' },
+            StringSplitOptions.RemoveEmptyEntries);
+        foreach (TraceHelpTopic topic in TraceHelpCatalog.Topics)
+        {
+            if (viewsOnly && !topic.IsView) continue;
+            bool matches = all || words.Length == 0;
+            if (!matches)
+            {
+                foreach (string word in words)
+                {
+                    if (topic.Title.IndexOf(word,
+                            StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        topic.Body.IndexOf(word,
+                            StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        matches = true;
+                        break;
+                    }
+                }
+            }
+            if (!matches) continue;
+            response.Total++;
+            if (response.Results.Count >= max) continue;
+            response.Results.Add(new TraceSearchResult
+            {
+                Kind = TraceSearchKind.Help,
+                HelpTitle = topic.Title,
+                HelpBody = topic.Body,
+                HelpIsView = topic.IsView,
+            });
         }
     }
 

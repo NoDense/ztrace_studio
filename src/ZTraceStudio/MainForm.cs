@@ -39,6 +39,7 @@ public sealed class MainForm : Form
     private QuickFinderForm _quickFinder;
     private TraceOverviewForm _overviewForm;
     private StatisticsReportForm _statisticsReport;
+    private HelpViewerForm _helpViewer;
     private readonly List<TraceBookmark> _bookmarks = new();
     private string _bookmarkKey;
     private BookmarkOrganizerForm _bookmarkOrganizer;
@@ -3198,6 +3199,25 @@ public sealed class MainForm : Form
                 _traceDoc.Viewer.EnsureTimeRangeVisible(result.Time,
                     result.EndTime);
                 break;
+
+            case TraceSearchKind.Help:
+            {
+                string title = "Help - " + result.HelpTitle;
+                if (_helpViewer == null || _helpViewer.IsDisposed)
+                {
+                    _helpViewer = new HelpViewerForm(title,
+                        result.HelpBody);
+                    _helpViewer.FormClosed += (_, _) =>
+                        _helpViewer = null;
+                    _helpViewer.Show(this);
+                }
+                else
+                {
+                    _helpViewer.SetTopic(title, result.HelpBody);
+                    _helpViewer.Activate();
+                }
+                break;
+            }
 
             case TraceSearchKind.Instance:
                 if (result.Instance != null)

@@ -156,6 +156,11 @@ internal sealed class TraceSearchWhereClause
             error = "where clauses are not supported for time searches.";
             return false;
         }
+        if (scope == TraceSearchScope.Help)
+        {
+            error = "where clauses are not supported for help searches.";
+            return false;
+        }
 
         TraceSearchWhereField? instanceField = null;
         TraceSearchWhereField? eventField = null;

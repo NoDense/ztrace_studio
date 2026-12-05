@@ -631,7 +631,8 @@ public sealed class QuickFinderForm : Form
         _modalOpen = true;
         try
         {
-            using var sheet = new QuickFinderHelpForm();
+            using var sheet = new HelpViewerForm(
+                "Quick Finder Cheat Sheet", FinderForm.HelpText);
             sheet.ShowDialog(this);
         }
         finally
@@ -748,7 +749,8 @@ public sealed class QuickFinderForm : Form
                     {
                         Tag = result,
                     };
-                    item.SubItems.Add(TraceFormat.Clock(result.Time));
+                    item.SubItems.Add(result.Kind == TraceSearchKind.Help
+                        ? "" : TraceFormat.Clock(result.Time));
                     item.SubItems.Add(QuickText(result));
                     item.SubItems.Add(
                         FinderForm.DescriptionText(result));
@@ -855,6 +857,8 @@ public sealed class QuickFinderForm : Form
                     return "Timestamp";
                 case TraceSearchKind.Interval:
                     return "Interval";
+                case TraceSearchKind.Help:
+                    return result.HelpTitle;
                 default:
                     return "";
             }
@@ -863,21 +867,24 @@ public sealed class QuickFinderForm : Form
 }
 
 /// <summary>
-/// Quick Finder cheat sheet. The official "?" button opens a generated help
-/// page; this read-only form carries the same query syntax.
+/// Read-only help page used by the Quick Finder cheat sheet and by Finder
+/// help results. The official Tracealyzer opens generated help pages; this
+/// internal viewer shows the matching built-in topic text instead.
 /// </summary>
-internal sealed class QuickFinderHelpForm : Form
+internal sealed class HelpViewerForm : Form
 {
-    public QuickFinderHelpForm()
+    private readonly TextBox _text;
+
+    public HelpViewerForm(string title, string body)
     {
-        Text = "Quick Finder Cheat Sheet";
+        Text = string.IsNullOrEmpty(title) ? "Help" : title;
         ClientSize = new Size(560, 520);
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
         ShowIcon = false;
         Font = new Font("Segoe UI", 9f);
 
-        var text = new TextBox
+        _text = new TextBox
         {
             Dock = DockStyle.Fill,
             Multiline = true,
@@ -886,7 +893,7 @@ internal sealed class QuickFinderHelpForm : Form
             BorderStyle = BorderStyle.None,
             BackColor = Color.White,
             Font = new Font("Consolas", 9f),
-            Text = FinderForm.HelpText,
+            Text = body ?? "",
         };
         var close = new Button
         {
@@ -902,14 +909,21 @@ internal sealed class QuickFinderHelpForm : Form
             Padding = new Padding(6),
         };
         buttons.Controls.Add(close);
-        Controls.Add(text);
+        Controls.Add(_text);
         Controls.Add(buttons);
         AcceptButton = close;
         CancelButton = close;
         Shown += (_, _) =>
         {
-            text.SelectionLength = 0;
+            _text.SelectionLength = 0;
             close.Focus();
         };
+    }
+
+    public void SetTopic(string title, string body)
+    {
+        Text = string.IsNullOrEmpty(title) ? "Help" : title;
+        _text.Text = body ?? "";
+        _text.SelectionLength = 0;
     }
 }
