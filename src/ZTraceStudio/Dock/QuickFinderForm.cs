@@ -649,11 +649,28 @@ public sealed class QuickFinderForm : Form
     /// </summary>
     private sealed class QuickResultPopup : Form
     {
+        private enum ResultIcon
+        {
+            Call,
+            Block,
+            Return,
+            Timeout,
+            User,
+            Notice,
+            Error,
+            Instance,
+            Timestamp,
+            Interval,
+            Help,
+            ContextSwitch,
+        }
+
         private readonly ListView _list = new();
         private readonly ColumnHeader _iconColumn = new();
         private readonly ColumnHeader _timeColumn = new();
         private readonly ColumnHeader _textColumn = new();
         private readonly ColumnHeader _descColumn = new();
+        private readonly ImageList _icons = BuildIcons();
         private bool _suppressSelection;
 
         public event EventHandler<int> RowActivated;
@@ -679,6 +696,7 @@ public sealed class QuickFinderForm : Form
             _list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
             _list.BorderStyle = BorderStyle.FixedSingle;
             _list.Font = new Font("Segoe UI", 8.5f);
+            _list.SmallImageList = _icons;
             _iconColumn.Text = "";
             _iconColumn.Width = 18;
             _timeColumn.Text = "Time";
@@ -748,6 +766,7 @@ public sealed class QuickFinderForm : Form
                     var item = new ListViewItem("")
                     {
                         Tag = result,
+                        ImageIndex = (int)IconFor(result),
                     };
                     item.SubItems.Add(result.Kind == TraceSearchKind.Help
                         ? "" : TraceFormat.Clock(result.Time));
@@ -814,6 +833,164 @@ public sealed class QuickFinderForm : Form
         public void HidePopup()
         {
             if (Visible) Hide();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _icons.Dispose();
+            base.Dispose(disposing);
+        }
+
+        private static ResultIcon IconFor(TraceSearchResult result)
+        {
+            switch (result.Kind)
+            {
+                case TraceSearchKind.Instance:
+                    return ResultIcon.Instance;
+                case TraceSearchKind.Timestamp:
+                    return ResultIcon.Timestamp;
+                case TraceSearchKind.Interval:
+                    return ResultIcon.Interval;
+                case TraceSearchKind.Help:
+                    return ResultIcon.Help;
+            }
+            if (result.IsContextSwitch) return ResultIcon.ContextSwitch;
+            EventKind kind = result.LogEntry != null
+                ? result.LogEntry.Kind
+                : result.Event != null
+                    ? result.Event.Kind
+                    : EventKind.Notice;
+            switch (kind)
+            {
+                case EventKind.Block: return ResultIcon.Block;
+                case EventKind.Return: return ResultIcon.Return;
+                case EventKind.Timeout: return ResultIcon.Timeout;
+                case EventKind.UserEvent: return ResultIcon.User;
+                case EventKind.Notice: return ResultIcon.Notice;
+                case EventKind.Error: return ResultIcon.Error;
+                default: return ResultIcon.Call;
+            }
+        }
+
+        /// <summary>
+        /// Fifteen-pixel icons for the official 18 px leading column. Colors
+        /// follow the canvas label fills; the shapes are our own
+        /// approximations (no Percepio image assets are used).
+        /// </summary>
+        private static ImageList BuildIcons()
+        {
+            var icons = new ImageList
+            {
+                ImageSize = new Size(16, 16),
+                ColorDepth = ColorDepth.Depth32Bit,
+            };
+            icons.Images.Add(Swatch(Color.White, Color.Gray));
+            icons.Images.Add(Swatch(Color.FromArgb(0xFA, 0x80, 0x72),
+                Color.Red));
+            icons.Images.Add(Swatch(Color.FromArgb(0x98, 0xFB, 0x98),
+                Color.FromArgb(0x22, 0x8B, 0x22)));
+            icons.Images.Add(Swatch(Color.FromArgb(0xFF, 0xA5, 0x00),
+                Color.Orange));
+            icons.Images.Add(Swatch(Color.FromArgb(0xFF, 0xFF, 0x00),
+                Color.Gray));
+            icons.Images.Add(Swatch(Color.FromArgb(0xB4, 0xD2, 0xFF),
+                Color.Gray));
+            icons.Images.Add(Swatch(Color.FromArgb(0xCD, 0x5C, 0x5C),
+                Color.FromArgb(0xCD, 0x5C, 0x5C)));
+            icons.Images.Add(Diamond(Color.FromArgb(0x4A, 0x7E, 0xB8)));
+            icons.Images.Add(Clock());
+            icons.Images.Add(IntervalMark());
+            icons.Images.Add(HelpPage());
+            icons.Images.Add(ContextSwitchMark());
+            return icons;
+        }
+
+        private static Bitmap Swatch(Color fill, Color border)
+        {
+            var bmp = new Bitmap(16, 16);
+            using var g = Graphics.FromImage(bmp);
+            using var brush = new SolidBrush(fill);
+            using var pen = new Pen(border);
+            g.FillRectangle(brush, 3, 3, 10, 10);
+            g.DrawRectangle(pen, 3, 3, 10, 10);
+            return bmp;
+        }
+
+        private static Bitmap Diamond(Color color)
+        {
+            var bmp = new Bitmap(16, 16);
+            using var g = Graphics.FromImage(bmp);
+            var points = new[]
+            {
+                new Point(8, 2), new Point(14, 8),
+                new Point(8, 14), new Point(2, 8),
+            };
+            using var brush = new SolidBrush(color);
+            using var pen = new Pen(color);
+            g.FillPolygon(brush, points);
+            g.DrawPolygon(pen, points);
+            return bmp;
+        }
+
+        private static Bitmap Clock()
+        {
+            var bmp = new Bitmap(16, 16);
+            using var g = Graphics.FromImage(bmp);
+            using var pen = new Pen(Color.FromArgb(0x55, 0x5F, 0x6B),
+                1.4f);
+            g.DrawEllipse(pen, 3, 3, 10, 10);
+            g.DrawLine(pen, 8, 8, 8, 5);
+            g.DrawLine(pen, 8, 8, 10.5f, 9);
+            return bmp;
+        }
+
+        private static Bitmap IntervalMark()
+        {
+            var bmp = new Bitmap(16, 16);
+            using var g = Graphics.FromImage(bmp);
+            using var pen = new Pen(Color.FromArgb(0x55, 0x5F, 0x6B),
+                1.6f);
+            g.DrawLine(pen, 3, 8, 13, 8);
+            g.DrawLine(pen, 3, 5, 3, 11);
+            g.DrawLine(pen, 13, 5, 13, 11);
+            return bmp;
+        }
+
+        private static Bitmap HelpPage()
+        {
+            var bmp = new Bitmap(16, 16);
+            using var g = Graphics.FromImage(bmp);
+            var page = new[]
+            {
+                new Point(4, 2), new Point(10, 2), new Point(13, 5),
+                new Point(13, 14), new Point(4, 14),
+            };
+            using var brush = new SolidBrush(Color.White);
+            using var pen = new Pen(Color.FromArgb(0x4A, 0x7E, 0xB8),
+                1.2f);
+            g.FillPolygon(brush, page);
+            g.DrawPolygon(pen, page);
+            g.DrawLine(pen, 10, 2, 10, 5);
+            g.DrawLine(pen, 10, 5, 13, 5);
+            g.DrawLine(pen, 6, 8, 11, 8);
+            g.DrawLine(pen, 6, 10, 11, 10);
+            g.DrawLine(pen, 6, 12, 9, 12);
+            return bmp;
+        }
+
+        private static Bitmap ContextSwitchMark()
+        {
+            var bmp = new Bitmap(16, 16);
+            using var g = Graphics.FromImage(bmp);
+            using var pen = new Pen(Color.FromArgb(0x55, 0x5F, 0x6B),
+                1.2f);
+            g.DrawLine(pen, 2, 6, 12, 6);
+            g.DrawLine(pen, 12, 6, 9, 3);
+            g.DrawLine(pen, 12, 6, 9, 9);
+            g.DrawLine(pen, 14, 10, 4, 10);
+            g.DrawLine(pen, 4, 10, 7, 7);
+            g.DrawLine(pen, 4, 10, 7, 13);
+            return bmp;
         }
 
         private void ActivateSelected()

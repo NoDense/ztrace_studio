@@ -205,6 +205,15 @@ internal static class QuickFinderProbe
                         ? list.Items[0].SubItems[1].Text + " / " +
                           list.Items[0].SubItems[2].Text
                         : "") + "'");
+                Check("drop-down result icons",
+                    list.SmallImageList != null &&
+                    list.SmallImageList.Images.Count == 12 &&
+                    list.Items.Count > 0 &&
+                    list.Items[0].ImageIndex == 5,
+                    "images=" + (list.SmallImageList != null
+                        ? list.SmallImageList.Images.Count : -1) +
+                    " first=" + (list.Items.Count > 0
+                        ? list.Items[0].ImageIndex : -1));
 
                 TraceSearchResult first =
                     response.Results.Count > 0 ? response.Results[0] : null;
@@ -244,6 +253,16 @@ internal static class QuickFinderProbe
                     first != null && selectedId == first.SourceId,
                     "selected=" + selectedId + " expected=" +
                     (first != null ? first.SourceId : 0));
+
+                quick.SetQuery("event context switch");
+                Application.DoEvents();
+                Check("context switch icon",
+                    quick.TotalMatches == 1648 &&
+                    list.Items.Count > 0 &&
+                    list.Items[0].ImageIndex == 11,
+                    "total=" + quick.TotalMatches + " icon=" +
+                    (list.Items.Count > 0
+                        ? list.Items[0].ImageIndex : -1));
 
                 quick.SetQuery("event zzzzz");
                 Application.DoEvents();
