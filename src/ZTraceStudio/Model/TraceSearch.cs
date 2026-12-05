@@ -344,14 +344,14 @@ public static class TraceSearchEngine
         if (space > 0 &&
             int.TryParse(term.Substring(space + 1),
                 NumberStyles.Integer, CultureInfo.InvariantCulture,
-                out int parsed))
+                out int parsed) && parsed > 0)
         {
             actorTerm = term.Substring(0, space).Trim();
             wantedIndex = parsed;
         }
         else if (term.Length > 0 &&
                  int.TryParse(term, NumberStyles.Integer,
-                     CultureInfo.InvariantCulture, out parsed))
+                     CultureInfo.InvariantCulture, out parsed) && parsed > 0)
         {
             actorTerm = "";
             wantedIndex = parsed;
@@ -550,12 +550,13 @@ public static class TraceSearchEngine
         if (TryTimeUnitScale(text, out double scale, out string numberText))
         {
             if (!double.TryParse(numberText, NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out double amount))
+                    CultureInfo.InvariantCulture, out double amount) ||
+                double.IsNaN(amount) || double.IsInfinity(amount))
             {
                 return false;
             }
             seconds = TraceFormat.OffsetSeconds + amount * scale;
-            return true;
+            return !double.IsNaN(seconds) && !double.IsInfinity(seconds);
         }
 
         if (!TraceFormat.TryParseClock(text, out double value)) return false;

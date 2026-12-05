@@ -378,7 +378,8 @@ internal sealed class TraceSearchWhereClause
         }
 
         if (!double.TryParse(raw, NumberStyles.Float,
-                CultureInfo.InvariantCulture, out double number))
+                CultureInfo.InvariantCulture, out double number) ||
+            double.IsNaN(number) || double.IsInfinity(number))
         {
             error = $"invalid number '{value.Raw}'.";
             return false;
@@ -823,8 +824,11 @@ internal sealed class TraceSearchWhereClause
 
     private sealed class Parser
     {
+        // User-entered nested parentheses must not overflow the stack.
+        private const int MaxDepth = 64;
         private readonly List<Token> _tokens;
         private int _position;
+        private int _depth;
 
         public Parser(List<Token> tokens)
         {
@@ -869,15 +873,27 @@ internal sealed class TraceSearchWhereClause
         {
             if (Peek().Kind == TokenKind.LParen)
             {
-                _position++;
-                WhereNode node = ParseOr();
-                if (Peek().Kind != TokenKind.RParen)
+                if (++_depth > MaxDepth)
                 {
                     throw new FormatException(
-                        $"expected ')' at position {Peek().Position}.");
+                        "where clause is nested too deeply.");
                 }
                 _position++;
-                return node;
+                try
+                {
+                    WhereNode node = ParseOr();
+                    if (Peek().Kind != TokenKind.RParen)
+                    {
+                        throw new FormatException(
+                            $"expected ')' at position {Peek().Position}.");
+                    }
+                    _position++;
+                    return node;
+                }
+                finally
+                {
+                    _depth--;
+                }
             }
             return ParseComparison();
         }

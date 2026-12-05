@@ -150,11 +150,7 @@ public sealed class PerformedEventsDocument : DockContent
     {
         if (ReferenceEquals(_trace, trace)) return;
         _trace = trace;
-        _all.Clear();
-        _view.Clear();
-        _list.Items.Clear();
-        _actor = null;
-        UpdateButtons();
+        ResetState();
     }
 
     public void UpdateSelection(TraceSelectionEventArgs selection,
@@ -162,7 +158,10 @@ public sealed class PerformedEventsDocument : DockContent
     {
         if (!ReferenceEquals(_trace, trace))
         {
+            // A new projection invalidates every TraceActor/TraceLogEntry
+            // reference; do not leave the previous trace's rows on screen.
             _trace = trace;
+            ResetState();
         }
         if (selection?.Actor == null) return;
         if (ReferenceEquals(_actor, selection.Actor) &&
@@ -172,6 +171,15 @@ public sealed class PerformedEventsDocument : DockContent
         }
         _actor = selection.Actor;
         Rebuild();
+    }
+
+    private void ResetState()
+    {
+        _all.Clear();
+        _view.Clear();
+        _list.Items.Clear();
+        _actor = null;
+        UpdateButtons();
     }
 
     /// <summary>Explicitly selects an actor (used by tests and hosts).</summary>

@@ -36,6 +36,7 @@ public sealed class UserEventLogDocument : DockContent
     private DemoTrace _trace;
     private TraceLogEntry _selected;
     private TraceLogEntry _hover;
+    private string _timedOutRegex;
     private bool _showTimestamp = true;
     private bool _showActor;
     private bool _useTabs;
@@ -334,17 +335,30 @@ public sealed class UserEventLogDocument : DockContent
         if (string.IsNullOrEmpty(query)) return true;
         if (_regex.Checked)
         {
+            if (string.Equals(query, _timedOutRegex,
+                    StringComparison.Ordinal))
+            {
+                return false;
+            }
             try
             {
                 return Regex.IsMatch(entry.Text, query,
                     _caseInsensitive.Checked
                         ? RegexOptions.IgnoreCase
-                        : RegexOptions.None);
+                        : RegexOptions.None,
+                    TimeSpan.FromMilliseconds(250));
             }
             catch (ArgumentException)
             {
                 // Official bq: invalid regex behaves as "show everything".
                 return true;
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                // Remember the pathological pattern so filtering the rest
+                // of the log does not pay the same timeout per row.
+                _timedOutRegex = query;
+                return false;
             }
         }
         return _caseInsensitive.Checked

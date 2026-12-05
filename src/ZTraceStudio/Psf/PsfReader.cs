@@ -188,6 +188,14 @@ public static class PsfReader
             throw new InvalidDataException("Invalid PSF symbol size");
         if (stateCount < 0 || stateCount > 64)
             throw new InvalidDataException("Invalid PSF state count");
+        long minEntryBytes = (long)wordWidth * (1 + stateCount) + 4;
+        if (count > 0 && minEntryBytes * count > r.Remaining)
+        {
+            // The announced entry count must fit the remaining bytes;
+            // otherwise a malformed header can force a huge allocation.
+            throw new InvalidDataException(
+                "PSF entry table exceeds the file size");
+        }
 
         var entries = new List<PsfEntry>(count);
         for (int i = 0; i < count; i++)

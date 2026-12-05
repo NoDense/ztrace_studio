@@ -655,7 +655,8 @@ public sealed class EventLogPanel : DockContent
                 regexes.Add(new Regex(pattern,
                     RegexOptions.Compiled |
                     RegexOptions.IgnoreCase |
-                    RegexOptions.CultureInvariant));
+                    RegexOptions.CultureInvariant,
+                    TimeSpan.FromMilliseconds(250)));
             }
             catch (ArgumentException ex)
             {
@@ -1011,7 +1012,17 @@ public sealed class EventLogPanel : DockContent
         string text = row.SearchText;
         foreach (Regex regex in regexes)
         {
-            if (regex.IsMatch(text)) return true;
+            try
+            {
+                if (regex.IsMatch(text)) return true;
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                // Drop only the pathological pattern; leaving it in would
+                // pay the same timeout for every following log row.
+                regexes.Remove(regex);
+                return false;
+            }
         }
         return false;
     }
@@ -1247,6 +1258,12 @@ public sealed class EventLogPanel : DockContent
                 SourceId = row.Entry.SourceId,
             });
         }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _categoryTip.Dispose();
+        base.Dispose(disposing);
     }
 
     private sealed class LogRow
@@ -1795,6 +1812,12 @@ public sealed class SelectionDetailsPanel : DockContent
     {
         if (instance == null) return;
         InstanceRequested?.Invoke(this, instance);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _italic.Dispose();
+        base.Dispose(disposing);
     }
 }
 
@@ -2612,6 +2635,12 @@ public sealed class ActorInformationPanel : DockContent
         public ActorChoice(TraceActor actor) { Actor = actor; }
         public override string ToString() => Actor.Name;
     }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _italic.Dispose();
+        base.Dispose(disposing);
+    }
 }
 
 public sealed class FilterPanel : DockContent
@@ -3142,6 +3171,12 @@ public sealed class FilterPanel : DockContent
         }
     }
 
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _toolTip.Dispose();
+        base.Dispose(disposing);
+    }
 
     private sealed class EventTypeItem
     {

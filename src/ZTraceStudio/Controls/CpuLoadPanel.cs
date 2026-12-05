@@ -158,6 +158,9 @@ public sealed class CpuLoadPanel : Control
     public void UpdateTrace(DemoTrace trace, bool preserveState)
     {
         _trace = trace;
+        _hover = null;
+        _tooltipTimer.Stop();
+        _tooltip.Hide(this);
         if (!preserveState)
         {
             _selection = null;
@@ -669,8 +672,21 @@ public sealed class CpuLoadPanel : Control
     {
         _tooltipTimer.Stop();
         if (_hover == null) return;
+        if (_hover.SliceIndex < 0 || _hover.SliceIndex >= _slices.Count ||
+            _hover.ActorIndex < 0 ||
+            _hover.ActorIndex >= _stackActors.Count)
+        {
+            _hover = null;
+            return;
+        }
         var slice = _slices[_hover.SliceIndex];
         var actor = _stackActors[_hover.ActorIndex];
+        if (slice.Values == null ||
+            _hover.ActorIndex >= slice.Values.Length)
+        {
+            _hover = null;
+            return;
+        }
         double length = Math.Max(1e-12, slice.End - slice.Start);
         double usage = slice.Values[_hover.ActorIndex] * length;
         double percent = 100.0 * slice.Values[_hover.ActorIndex];
@@ -926,6 +942,7 @@ public sealed class CpuLoadPanel : Control
             _tooltip.Dispose();
             _font.Dispose();
             _fontTiny.Dispose();
+            ContextMenuStrip?.Dispose();
         }
         base.Dispose(disposing);
     }

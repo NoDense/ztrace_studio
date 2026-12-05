@@ -96,9 +96,18 @@ public static class PsfSnapshotReader
         uint multiCoreSize = reader.U32();
         int flatStart = parsed.EventDataOffset + 4;
         int cores = Math.Max(1, header.Cores);
-        int perCore = checked((int)((multiCoreSize / (uint)cores / 4u) * 4u));
-        if (perCore <= EventBufferHeaderSize ||
-            flatStart + perCore > payload.Length)
+        long perCoreLong = (multiCoreSize / (uint)cores / 4u) * 4u;
+        if (perCoreLong <= EventBufferHeaderSize ||
+            perCoreLong > int.MaxValue)
+        {
+            throw new InvalidDataException(
+                "Invalid PSF snapshot ring-buffer layout");
+        }
+        int perCore = (int)perCoreLong;
+        // Compare in long: flatStart + perCore can overflow int for a
+        // crafted MultiCoreBufferSize near int.MaxValue, which would make
+        // the payload check pass and then allocate a multi-gigabyte ring.
+        if ((long)flatStart + perCore > payload.Length)
         {
             throw new InvalidDataException(
                 "Invalid PSF snapshot ring-buffer layout");
@@ -125,7 +134,8 @@ public static class PsfSnapshotReader
 
         byte[] linear = UnwrapCore(payload, flatStart, perCore, core);
 
-        TimestampScan scan = ScanRecords(linear, header.Swap);
+        TimestampScan scan = ScanRecords(linear, header.Swap,
+            header.Timestamp.Type);
         if (scan.TrailingNonZero > 0)
         {
             throw new InvalidDataException(
@@ -265,9 +275,16 @@ public static class PsfSnapshotReader
     /// counts timestamp wraps, so the dump-time wraparound count can be
     /// corrected for a window that starts mid-history.
     /// </summary>
-    private static TimestampScan ScanRecords(byte[] data, bool swap)
+    private static TimestampScan ScanRecords(byte[] data, bool swap,
+        uint timestampType)
     {
         var scan = new TimestampScan();
+        // Only free-running raw counters can be corrected from the visible
+        // window. Decreasing counters wrap upward; OS-timer (3/4) and
+        // periodic (5/6) values pack/cycle fields, so their wrap count must
+        // stay at the header/ring value instead of being guessed here.
+        bool countWraps = timestampType == 1 || timestampType == 2;
+        bool decreasing = timestampType == 2;
         int offset = 0;
         uint previous = 0;
         bool seen = false;
@@ -298,7 +315,11 @@ public static class PsfSnapshotReader
             }
             scan.LastSequence = sequence;
 
-            if (seen && raw < previous) scan.Wraps++;
+            if (countWraps && seen &&
+                (decreasing ? raw > previous : raw < previous))
+            {
+                scan.Wraps++;
+            }
             previous = raw;
             seen = true;
 
@@ -315,7 +336,7 @@ public static class PsfSnapshotReader
 
     private static bool LooksLikeHeader(byte[] data, int offset)
     {
-        if (offset + 0x48 > data.Length) return false;
+        if (offset < 0 || (long)offset + 0x48 > data.Length) return false;
         bool swap = ReadU32At(data, offset, false) != 0x50534600;
         if (ReadU32At(data, offset, swap) != 0x50534600) return false;
 
@@ -328,11 +349,20 @@ public static class PsfSnapshotReader
 
         int wordWidth = (ReadU32At(data, offset + 8, swap) & 8) != 0 ? 8 : 4;
         int entryBase = offset + 0x3C;
-        int slots = checked((int)ReadWordAt(data, entryBase, wordWidth, swap));
-        int symbolSize = checked((int)ReadWordAt(data, entryBase + wordWidth,
-            wordWidth, swap));
-        int states = checked((int)ReadWordAt(data, entryBase + 2 * wordWidth,
-            wordWidth, swap));
+        if ((long)entryBase + 3L * wordWidth > data.Length) return false;
+        ulong slotsRaw = ReadWordAt(data, entryBase, wordWidth, swap);
+        ulong symbolSizeRaw = ReadWordAt(data, entryBase + wordWidth,
+            wordWidth, swap);
+        ulong statesRaw = ReadWordAt(data,
+            entryBase + 2 * wordWidth, wordWidth, swap);
+        if (slotsRaw > int.MaxValue || symbolSizeRaw > int.MaxValue ||
+            statesRaw > int.MaxValue)
+        {
+            return false;
+        }
+        int slots = (int)slotsRaw;
+        int symbolSize = (int)symbolSizeRaw;
+        int states = (int)statesRaw;
         return slots > 0 && slots <= 1_000_000 &&
                symbolSize >= 0 && symbolSize <= 4096 &&
                states >= 0 && states <= 64;

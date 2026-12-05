@@ -15,6 +15,10 @@ namespace ZTraceStudio.Psf;
 /// </summary>
 public static class UserEventPrintf
 {
+    // Trace data supplies the format string; cap conversion widths so a
+    // malformed record cannot force a huge allocation or hang the UI.
+    private const int MaxFieldSize = 4096;
+
     public static string Format(string format,
         IReadOnlyList<ulong> args, Func<ulong, string> resolveString,
         int wordWidth)
@@ -67,7 +71,8 @@ public static class UserEventPrintf
             bool hasWidth = false;
             while (i < format.Length && char.IsDigit(format[i]))
             {
-                width = width * 10 + (format[i] - '0');
+                width = Math.Min(MaxFieldSize,
+                    width * 10 + (format[i] - '0'));
                 hasWidth = true;
                 i++;
             }
@@ -87,7 +92,8 @@ public static class UserEventPrintf
                 precision = 0;
                 while (i < format.Length && char.IsDigit(format[i]))
                 {
-                    precision = precision * 10 + (format[i] - '0');
+                    precision = Math.Min(MaxFieldSize,
+                        precision * 10 + (format[i] - '0'));
                     i++;
                 }
                 if (i < format.Length && format[i] == '*') i++;

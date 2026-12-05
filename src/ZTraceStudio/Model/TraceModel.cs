@@ -498,7 +498,7 @@ public static class TraceFormat
                 return false;
             }
             if (index < 0 || index >= _indexTimes.Length ||
-                double.IsNaN(_indexTimes[index]))
+                !IsFinite(_indexTimes[index]))
             {
                 return false;
             }
@@ -511,17 +511,20 @@ public static class TraceFormat
             if (!double.TryParse(text,
                 System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture,
-                out double ticks))
+                out double ticks) || !IsFinite(ticks))
             {
                 return false;
             }
             seconds = ticks * TickSeconds + OffsetSeconds;
-            return true;
+            return IsFinite(seconds);
         }
         if (!TryParseHumanClock(text, out double value)) return false;
         seconds = value + OffsetSeconds;
-        return true;
+        return IsFinite(seconds);
     }
+
+    private static bool IsFinite(double value) =>
+        !double.IsNaN(value) && !double.IsInfinity(value);
 
     private static bool TryParseHumanClock(string text, out double seconds)
     {
@@ -577,18 +580,18 @@ public static class TraceFormat
         {
             // Plain seconds already parsed; dots absent.
             seconds = sign * (minutes * 60 + whole);
-            return true;
+            return IsFinite(seconds);
         }
         if (parts.Length == 2)
         {
             // "4.042" is a decimal fraction of a second.
             seconds = sign * (minutes * 60 + whole + millis / Math.Pow(10,
                 parts[1].Trim().Length));
-            return true;
+            return IsFinite(seconds);
         }
         // "4.042.816" = seconds + milliseconds + microseconds.
         seconds = sign * (minutes * 60 + whole + millis / 1000.0 +
             micros / 1_000_000.0);
-        return true;
+        return IsFinite(seconds);
     }
 }

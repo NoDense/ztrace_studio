@@ -66,6 +66,9 @@ public sealed class MainForm : Form
     private byte[] _rawTraceBytes;
     private bool _traceIsLive;
     private bool _liveViewInitialized;
+    private bool _connecting;
+    private bool _cancelConnect;
+    private ToolStripMenuItem _connectMenuItem;
     private LiveTraceUpdate _pendingLiveUpdate;
     private bool _liveUpdateQueued;
     private LiveSettings _liveSettings = LiveSettingsStore.Load();
@@ -147,9 +150,30 @@ public sealed class MainForm : Form
             SyncWindowCombo();
             ApplyRememberedLayout();
         };
-        _openOcdWatchdog.Tick += async (_, _) => await CheckOpenOcdAsync();
+        _openOcdWatchdog.Tick += async (_, _) =>
+        {
+            try
+            {
+                await CheckOpenOcdAsync();
+            }
+            catch
+            {
+                // The form can be disposed while the restart task is in
+                // flight; async void must not let that reach the UI thread.
+            }
+        };
         FormClosing += (_, _) => SaveLayoutState();
         FormClosed += (_, _) => DisconnectLive();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _openOcdWatchdog.Stop();
+            _openOcdWatchdog.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     private MenuStrip BuildMenu()
@@ -637,8 +661,9 @@ public sealed class MainForm : Form
         trace.DropDownItems.Add(new ToolStripMenuItem("Fit Trace", null,
             (_, _) => FitTrace()));
         trace.DropDownItems.Add(new ToolStripSeparator());
-        trace.DropDownItems.Add(new ToolStripMenuItem("Connect Live RTT...", null,
-            (_, _) => ConnectLiveAsync()));
+        _connectMenuItem = new ToolStripMenuItem("Connect Live RTT...",
+            null, (_, _) => ConnectLiveAsync());
+        trace.DropDownItems.Add(_connectMenuItem);
         trace.DropDownItems.Add(new ToolStripMenuItem("Disconnect Live", null,
             (_, _) => DisconnectLive()));
         trace.DropDownItems.Add(new ToolStripMenuItem(
@@ -1215,6 +1240,10 @@ public sealed class MainForm : Form
             root.AllowDrop = true;
             root.DragEnter += MainForm_DragEnter;
             root.DragDrop += MainForm_DragDrop;
+            // Layout reloads dispose the old DockPanel and rebuild the view
+            // tree; drop the disposed control so this set cannot grow for
+            // the lifetime of the process.
+            root.Disposed += (_, _) => _dropTargets.Remove(root);
         }
         foreach (Control child in root.Controls)
         {
@@ -1804,9 +1833,12 @@ public sealed class MainForm : Form
 
     private async void ConnectLiveAsync()
     {
-        if (_live != null) return;
+        if (_live != null || _connecting) return;
+        _connecting = true;
+        _cancelConnect = false;
         LoadBookmarksFor(null);
         _connectButton.Enabled = false;
+        if (_connectMenuItem != null) _connectMenuItem.Enabled = false;
         _status.Text = "Starting OpenOCD RTT server...";
         try
         {
@@ -1815,6 +1847,13 @@ public sealed class MainForm : Form
             _activeLiveSettings = settings;
             var start = await Task.Run(() =>
                 OpenOcdRunner.EnsureRunning(settings));
+            if (_cancelConnect || IsDisposed)
+            {
+                // Disconnect/close won the race with the OpenOCD start; the
+                // session must not come up after the user cancelled it.
+                try { start.Process?.Kill(); } catch { }
+                return;
+            }
             _openOcd = start.Process;
             _live = new RttLiveSession(
                 Math.Max(2, settings.BufferMb) * 1024 * 1024);
@@ -1832,11 +1871,26 @@ public sealed class MainForm : Form
             _live?.Dispose();
             _live = null;
             _activeLiveSettings = null;
-            _connectButton.Enabled = true;
+            if (_cancelConnect || IsDisposed)
+            {
+                if (!IsDisposed) _status.Text = "Live connect cancelled";
+                return;
+            }
             _status.Text = "Live connect failed";
             MessageBox.Show(this,
                 "Could not start live RTT:\n" + ex.Message,
                 "ZTrace Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _connecting = false;
+            _cancelConnect = false;
+            if (!IsDisposed)
+            {
+                _connectButton.Enabled = _live == null;
+                if (_connectMenuItem != null)
+                    _connectMenuItem.Enabled = _live == null;
+            }
         }
     }
 
@@ -1930,6 +1984,14 @@ public sealed class MainForm : Form
 
     private void DisconnectLive()
     {
+        if (_connecting)
+        {
+            // Cancel the pending OpenOCD/session start; ConnectLiveAsync
+            // kills the process it just started and resets the UI.
+            _cancelConnect = true;
+            _status.Text = "Cancelling live connection...";
+            return;
+        }
         _openOcdWatchdog.Stop();
         _restartingOpenOcd = false;
         if (_live != null)
@@ -1959,6 +2021,7 @@ public sealed class MainForm : Form
         }
         _disconnectButton.Enabled = false;
         _connectButton.Enabled = true;
+        if (_connectMenuItem != null) _connectMenuItem.Enabled = true;
         _status.Text = "Live stopped (trace remains on screen)";
     }
 
@@ -2169,15 +2232,22 @@ public sealed class MainForm : Form
     private void ApplyActorSelection(IEnumerable<TraceActor> selected)
     {
         if (_trace == null) return;
-        var visible = new HashSet<TraceActor>(
-            selected ?? Enumerable.Empty<TraceActor>());
+        // The modal dialog can sit open while a live refresh replaces every
+        // TraceActor object; match the saved selection by name, not by the
+        // stale references captured when the dialog opened.
+        var visible = new HashSet<string>(
+            (selected ?? Enumerable.Empty<TraceActor>())
+                .Where(a => a != null && a.Name != null)
+                .Select(a => a.Name),
+            StringComparer.Ordinal);
         foreach (TraceActor actor in _trace.Actors)
         {
-            actor.Visible = visible.Contains(actor);
+            actor.Visible = visible.Contains(actor.Name);
         }
         UpdateActorVisibility();
         _eventLog.RefreshView();
-        _status.Text = visible.Count + " actor(s) selected";
+        _status.Text = _trace.Actors.Count(a => a.Visible) +
+                       " actor(s) selected";
     }
 
     private void ApplyActorColors()

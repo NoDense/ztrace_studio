@@ -186,6 +186,12 @@ public sealed class DockedLegendPanel : DockContent
 
     protected override string GetPersistString() => "DockedLegend";
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _grid.ContextMenuStrip?.Dispose();
+        base.Dispose(disposing);
+    }
+
     public event EventHandler ActorOrderChanged;
     public event EventHandler<TraceActor> ActorColorChanged;
 

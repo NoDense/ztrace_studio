@@ -135,10 +135,20 @@ public sealed class MeasureToolForm : Form
             _view.TimeSelectionChanged -= View_Changed;
             _startTimer.Stop();
             _endTimer.Stop();
-            _startTimer.Dispose();
-            _endTimer.Dispose();
         };
         RefreshFromView();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _startTimer.Stop();
+            _startTimer.Dispose();
+            _endTimer.Stop();
+            _endTimer.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     private void View_Changed(object sender, EventArgs e) => RefreshFromView();

@@ -75,6 +75,7 @@ public sealed class TraceViewerBox : Control
     private Point _legendMenuPoint;
     private TraceActor _legendMenuActor;
     private ContextMenuStrip _legendMenu;
+    private ContextMenuStrip _viewMenu;
 
     private DemoTrace _trace;
     private double _windowSeconds = 0.1;
@@ -609,6 +610,11 @@ public sealed class TraceViewerBox : Control
     public void SetTimeSelection(double start, double end)
     {
         if (_trace == null) return;
+        if (double.IsNaN(start) || double.IsInfinity(start) ||
+            double.IsNaN(end) || double.IsInfinity(end))
+        {
+            return;
+        }
         if (end < start) (start, end) = (end, start);
         start = Math.Max(_trace.Start, start);
         end = Math.Min(_trace.End, end);
@@ -709,7 +715,9 @@ public sealed class TraceViewerBox : Control
         foreach (TraceActor actor in _trace.Actors)
         {
             bool visible = showOnly
-                ? ReferenceEquals(actor, only)
+                ? ReferenceEquals(actor, only) ||
+                  (only != null && string.Equals(actor.Name, only.Name,
+                      StringComparison.Ordinal))
                 : !hideAll;
             if (actor.Visible == visible) continue;
             actor.Visible = visible;
@@ -1064,6 +1072,11 @@ public sealed class TraceViewerBox : Control
     public void SetView(double start, double end)
     {
         if (_trace == null) return;
+        if (double.IsNaN(start) || double.IsInfinity(start) ||
+            double.IsNaN(end) || double.IsInfinity(end))
+        {
+            return;
+        }
         StopZoomAnimation();
         double window = Math.Max(MinWindowSeconds(), end - start);
         _windowSeconds = window;
@@ -3701,8 +3714,9 @@ public sealed class TraceViewerBox : Control
     /// </summary>
     private void ShowViewContextMenu(Point point)
     {
-        ContextMenuStrip menu = BuildViewContextMenu(point);
-        if (menu != null) menu.Show(this, point);
+        _viewMenu?.Dispose();
+        _viewMenu = BuildViewContextMenu(point);
+        if (_viewMenu != null) _viewMenu.Show(this, point);
     }
 
     /// <summary>
@@ -4364,6 +4378,8 @@ public sealed class TraceViewerBox : Control
         {
             _labelAnimTimer.Stop();
             _labelAnimTimer.Dispose();
+            _zoomAnimTimer.Stop();
+            _zoomAnimTimer.Dispose();
             _font.Dispose();
             _fontSmall.Dispose();
             _fontTiny.Dispose();
@@ -4373,6 +4389,8 @@ public sealed class TraceViewerBox : Control
             _fontClock.Dispose();
             _legendMenu?.Dispose();
             _legendMenu = null;
+            _viewMenu?.Dispose();
+            _viewMenu = null;
         }
         base.Dispose(disposing);
     }

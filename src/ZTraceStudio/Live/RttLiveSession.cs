@@ -431,9 +431,11 @@ public sealed class RttLiveSession : IDisposable
     private void TrimHistory()
     {
         byte[] data;
+        int generation;
         lock (_gate)
         {
             data = _buffer.ToArray();
+            generation = _sessionGeneration;
         }
 
         int eventDataOffset;
@@ -451,7 +453,12 @@ public sealed class RttLiveSession : IDisposable
             {
                 // The buffer only grows; a shorter buffer means a new session
                 // header was trimmed in meanwhile, so the offsets are stale.
-                if (_buffer.Count < data.Length || _buffer.Count <= cut) return;
+                if (generation != _sessionGeneration ||
+                    _buffer.Count < data.Length ||
+                    cut <= eventDataOffset || _buffer.Count <= cut)
+                {
+                    return;
+                }
                 for (int j = 0; j < Magic.Length; j++)
                 {
                     if (_buffer[j] != Magic[j]) return;
@@ -536,6 +543,7 @@ public sealed class RttLiveSession : IDisposable
         try { _client?.Close(); } catch { }
         try { _thread?.Join(1500); } catch { }
         try { _parseThread?.Join(1500); } catch { }
+        try { StopRecording(); } catch { }
         _thread = null;
         _parseThread = null;
         _client = null;

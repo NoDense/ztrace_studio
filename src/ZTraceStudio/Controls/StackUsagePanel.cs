@@ -455,7 +455,12 @@ public sealed class StackUsagePanel : Control
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _toolTip.Dispose();
+        if (disposing)
+        {
+            _toolTip.Dispose();
+            _font.Dispose();
+            _fontTiny.Dispose();
+        }
         base.Dispose(disposing);
     }
 

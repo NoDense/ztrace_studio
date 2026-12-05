@@ -197,6 +197,34 @@ internal static class FinderTqlProbe
         Console.WriteLine($"INFO event thread total={r.Total} " +
                           $"returned={r.Results.Count} note='{r.Note}'");
 
+        TraceActor p0 = trace.Actors.First(a => a.Name == "Philosopher 0");
+        int p0Instances = TraceInstanceQueries.ForActor(p0).Count;
+        r = TraceSearchEngine.Search(trace, "actor Philosopher 0");
+        Check("actor name ending in 0",
+            r.Total == p0Instances,
+            $"actual={r.Total} expected={p0Instances} note='{r.Note}'");
+
+        TraceActor idle = trace.Actors.First(a => a.Name == "idle 00");
+        int idleInstances = TraceInstanceQueries.ForActor(idle).Count;
+        r = TraceSearchEngine.Search(trace, "instance idle 00");
+        Check("instance actor name ending in 00",
+            r.Total == idleInstances,
+            $"actual={r.Total} expected={idleInstances} note='{r.Note}'");
+
+        r = TraceSearchEngine.Search(trace, "time NaN");
+        Check("NaN timestamp rejected",
+            r.Total == 0 && r.Note.IndexOf("Invalid timestamp",
+                StringComparison.OrdinalIgnoreCase) >= 0,
+            $"total={r.Total} note='{r.Note}'");
+
+        string deep = new string('(', 100) + "time >= 0 s" +
+                      new string(')', 100);
+        r = TraceSearchEngine.Search(trace, "event where " + deep);
+        Check("deep nesting rejected",
+            r.Total == 0 && r.Note.IndexOf("nested too deeply",
+                StringComparison.OrdinalIgnoreCase) >= 0,
+            $"total={r.Total} note='{r.Note}'");
+
         Console.WriteLine($"RESULT failures={_failures}");
         return _failures == 0 ? 0 : 1;
     }

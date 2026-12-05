@@ -164,11 +164,17 @@ public static class LayoutStore
         return name.Length == 0 ? "layout" : name;
     }
 
+    /// <summary>"autosave" is the automatic layout's file, not a user layout.</summary>
+    public static bool IsReservedName(string name) =>
+        string.Equals(Sanitize(name), "autosave",
+            StringComparison.OrdinalIgnoreCase);
+
     private static string PathFor(string name) =>
         Path.Combine(LayoutDir, Sanitize(name) + ".layout.xml");
 
     public static bool SaveLayout(string name, DockPanel dock)
     {
+        if (IsReservedName(name)) return false;
         try
         {
             Directory.CreateDirectory(LayoutDir);
@@ -184,6 +190,7 @@ public static class LayoutStore
     public static bool LoadLayout(string name, DockPanel dock,
         DeserializeDockContent resolver)
     {
+        if (IsReservedName(name)) return false;
         try
         {
             string path = PathFor(name);
@@ -228,6 +235,7 @@ public static class LayoutStore
 
     public static bool DeleteLayout(string name)
     {
+        if (IsReservedName(name)) return false;
         try
         {
             File.Delete(PathFor(name));
@@ -241,6 +249,8 @@ public static class LayoutStore
 
     public static bool RenameLayout(string oldName, string newName)
     {
+        if (IsReservedName(oldName) || IsReservedName(newName))
+            return false;
         try
         {
             File.Move(PathFor(oldName), PathFor(newName));

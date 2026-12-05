@@ -17,8 +17,11 @@ internal static class UserEventPrintfProbe
         if (!ok) _failures++;
     }
 
-    private static string Escape(string value) =>
-        (value ?? "").Replace("\r", "\\r").Replace("\n", "\\n");
+    private static string Escape(string value)
+    {
+        return (value ?? "").Replace("\r", "\\r")
+            .Replace("\n", "\\n");
+    }
 
     private static string F(string format, params ulong[] args)
     {
@@ -78,6 +81,11 @@ internal static class UserEventPrintfProbe
         Check("percent escape", F("100%% %d", 7), "100% 7");
         Check("unknown keeps later conversion", F("%q %d", 1, 2), "%q 2");
         Check("missing arg keeps literal", F("%d %d", 1), "1 %d");
+        string wide = F("%999999999d", 7);
+        Check("width capped", wide.Length + "|" +
+            wide.Substring(wide.Length - 1), "4096|7");
+        string precise = F("%.999999999d", 7);
+        Check("precision capped", precise.Length.ToString(), "4096");
         Check("unsigned", F("%u", 0xFFFFFFFFUL), "4294967295");
         Check("octal", F("%o", 8), "10");
 

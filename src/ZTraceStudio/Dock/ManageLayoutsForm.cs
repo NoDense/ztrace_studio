@@ -183,6 +183,11 @@ public sealed class ManageLayoutsForm : Form
             return;
         }
         string sanitized = LayoutStore.Sanitize(name);
+        if (LayoutStore.IsReservedName(sanitized))
+        {
+            _status.Text = "\"autosave\" is reserved for the automatic layout.";
+            return;
+        }
         if (LayoutStore.ListLayouts().Any(existing =>
                 string.Equals(existing, sanitized,
                     StringComparison.OrdinalIgnoreCase)))
@@ -213,6 +218,11 @@ public sealed class ManageLayoutsForm : Form
             oldName);
         if (string.IsNullOrWhiteSpace(newName)) return;
         newName = LayoutStore.Sanitize(newName);
+        if (LayoutStore.IsReservedName(newName))
+        {
+            _status.Text = "\"autosave\" is reserved for the automatic layout.";
+            return;
+        }
         if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
             return;
         if (LayoutStore.ListLayouts().Any(existing =>
