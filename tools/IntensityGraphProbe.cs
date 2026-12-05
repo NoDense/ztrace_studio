@@ -210,6 +210,22 @@ internal static class IntensityGraphProbe
                 "visible=" + eventsDoc.Visible + " total=" +
                 eventsDoc.Panel.TotalCount);
 
+            var traceDoc = (TraceViewDocument)Field(form, "_traceDoc");
+            traceDoc.Viewer.SetView(trace.Start + 1.0,
+                trace.Start + 3.0);
+            Application.DoEvents();
+            double zoomedTotal = eventsDoc.Panel.TotalCount;
+            ToolStripButton sync =
+                (ToolStripButton)Field(eventsDoc, "_sync");
+            sync.Checked = false;
+            Application.DoEvents();
+            Check("intensity sync recomputes", zoomedTotal < 197204 &&
+                eventsDoc.Panel.TotalCount == 197204,
+                "zoomed=" + zoomedTotal + " full=" +
+                eventsDoc.Panel.TotalCount);
+            sync.Checked = true;
+            Application.DoEvents();
+
             if (contextItem != null) contextItem.PerformClick();
             Application.DoEvents();
             IntensityGraphDocument contextDoc =

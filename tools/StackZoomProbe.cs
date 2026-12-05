@@ -86,6 +86,15 @@ internal static class StackZoomProbe
             Math.Abs(panel.RangeEnd - trace.End) < 1e-9,
             "range=" + panel.RangeStart.ToString("F6") + ".." +
             panel.RangeEnd.ToString("F6"));
+        panel.SyncToView = true;
+        panel.ZoomIn();
+        panel.FitToFull();
+        panel.SyncToView = false;
+        Check("stack fit clears own zoom",
+            Math.Abs(panel.RangeStart - trace.Start) < 1e-9 &&
+            Math.Abs(panel.RangeEnd - trace.End) < 1e-9,
+            "range=" + panel.RangeStart.ToString("F6") + ".." +
+            panel.RangeEnd.ToString("F6"));
 
         using (var bitmap = new Bitmap(panel.Width, panel.Height))
         {

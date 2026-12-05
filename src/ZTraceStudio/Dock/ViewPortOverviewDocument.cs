@@ -20,6 +20,7 @@ public sealed class ViewPortOverviewDocument : DockContent
 
     private readonly Timer _timer = new() { Interval = 750 };
     private DemoTrace _trace;
+    private bool _disposed;
 
     public Func<IReadOnlyList<ViewPortInfo>> Provider { get; set; }
 
@@ -54,7 +55,21 @@ public sealed class ViewPortOverviewDocument : DockContent
         {
             if (Visible) RefreshPorts();
         };
-        _timer.Start();
+        // A never-shown document must not keep a native timer (and through
+        // Provider the owning MainForm/trace) alive after the window closes.
+        VisibleChanged += (_, _) =>
+        {
+            if (_disposed) return;
+            if (Visible)
+            {
+                RefreshPorts();
+                _timer.Start();
+            }
+            else
+            {
+                _timer.Stop();
+            }
+        };
     }
 
     protected override string GetPersistString() => "ViewPortOverview";
@@ -75,6 +90,7 @@ public sealed class ViewPortOverviewDocument : DockContent
     {
         if (disposing)
         {
+            _disposed = true;
             _timer.Stop();
             _timer.Dispose();
         }

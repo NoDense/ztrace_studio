@@ -393,6 +393,7 @@ public sealed class UserEventSignalSetupForm : Form
     {
         if (_current == null || _updating) return;
         _applyTimer.Stop();
+        if (!HasEditorChanges()) return;
         _current.Name = _nameBox.Text.Trim();
         _current.Pattern = _regexBox.Text;
         _current.ResultIndex = (int)_resultIndex.Value;
@@ -415,6 +416,22 @@ public sealed class UserEventSignalSetupForm : Form
             }
         }
         _store.NotifyChanged();
+    }
+
+    private bool HasEditorChanges()
+    {
+        if (_current == null) return false;
+        UserEventSignalMatchType parseAs =
+            (UserEventSignalMatchType)Math.Max(0, _parseAs.SelectedIndex);
+        return !string.Equals(_current.Name, _nameBox.Text.Trim(),
+                   StringComparison.Ordinal) ||
+               !string.Equals(_current.Pattern, _regexBox.Text,
+                   StringComparison.Ordinal) ||
+               _current.ResultIndex != (int)_resultIndex.Value ||
+               _current.ParseAs != parseAs ||
+               !string.Equals(_current.ExampleData, _exampleBox.Text,
+                   StringComparison.Ordinal) ||
+               _current.Color.ToArgb() != _colorButton.BackColor.ToArgb();
     }
 
     private void UpdateTester()

@@ -140,6 +140,34 @@ internal static class CommunicationFlowProbe
                     activated.Type + ":" + activated.Name));
         }
 
+        panel.ZoomIn();
+        double zoom = (double)Field(panel, "_zoom");
+        panel.UpdateTrace(trace, true);
+        Check("demo live preserves zoom", zoom > 1.0 &&
+            Math.Abs((double)Field(panel, "_zoom") - zoom) < 1e-9,
+            "zoom=" + zoom + " after=" +
+            Field(panel, "_zoom"));
+        TraceActor philosopher = trace.Actors.First(a =>
+            a.Name == "Philosopher 0");
+        philosopher.Color = Color.Red;
+        panel.UpdateTrace(trace, true);
+        object recolored = null;
+        foreach (object node in (IList)Field(panel, "_nodes"))
+        {
+            if (string.Equals((string)Field(node, "Name"),
+                    philosopher.Name, StringComparison.Ordinal))
+            {
+                recolored = node;
+                break;
+            }
+        }
+        Check("demo actor color", recolored != null &&
+            ((Color)Field(recolored, "Color")).ToArgb() ==
+                Color.Red.ToArgb(),
+            "node=" + (recolored == null ? "null" :
+                ((Color)Field(recolored, "Color")).ToString()));
+        panel.UpdateTrace(trace, false);
+
         panel.ActorsOnly = true;
         using (var bitmap = new Bitmap(panel.Width, panel.Height))
         {
@@ -184,6 +212,17 @@ internal static class CommunicationFlowProbe
         Check("snapshot graph", panel.NodeCount == 4 &&
             panel.EdgeCount == 4,
             "nodes=" + panel.NodeCount + " edges=" + panel.EdgeCount);
+
+        TraceObject unnamed = trace.Objects.First(o =>
+            o.Type == "Semaphore");
+        var history = new ObjectHistoryDocument();
+        history.SetTrace(trace);
+        history.SelectObject(unnamed);
+        Check("unnamed object history selection",
+            ReferenceEquals(history.SelectedObject, unnamed),
+            "selected=" + (history.SelectedObject == null
+                ? "null" : history.SelectedObject.Type));
+        history.Dispose();
 
         panel.ActorsOnly = true;
         using (var bitmap = new Bitmap(panel.Width, panel.Height))

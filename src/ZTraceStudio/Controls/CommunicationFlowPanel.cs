@@ -59,10 +59,10 @@ public sealed class CommunicationFlowPanel : Control
     public int NodeCount => _nodes.Count;
     public int EdgeCount => _edges.Count;
 
-    public void UpdateTrace(DemoTrace trace)
+    public void UpdateTrace(DemoTrace trace, bool preserveState = false)
     {
         _trace = trace;
-        _zoom = 1.0;
+        if (!preserveState) _zoom = 1.0;
         _hover = null;
         Rebuild();
         Invalidate();
@@ -133,7 +133,8 @@ public sealed class CommunicationFlowPanel : Control
                     {
                         Kind = NodeKind.Actor,
                         Name = ev.ActorName,
-                        Color = ev.ActorColor,
+                        Color = ActorColorFor(ev.ActorName,
+                            ev.ActorColor),
                         FirstEvent = ev,
                     };
                     actorNodes[ev.ActorName] = node;
@@ -289,6 +290,18 @@ public sealed class CommunicationFlowPanel : Control
             Color = color,
             Arrow = arrow,
         });
+    }
+
+    private Color ActorColorFor(string name, Color fallback)
+    {
+        if (_trace != null && !string.IsNullOrEmpty(name))
+        {
+            TraceActor actor = _trace.Actors.FirstOrDefault(candidate =>
+                string.Equals(candidate.Name, name,
+                    StringComparison.Ordinal));
+            if (actor != null) return actor.Color;
+        }
+        return fallback;
     }
 
     private static bool IsBidirectional(string type) =>

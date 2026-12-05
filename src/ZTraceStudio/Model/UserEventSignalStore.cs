@@ -117,7 +117,7 @@ public sealed class UserEventSignalStore
                 Pattern = ChildText(element, "Regex"),
                 ExampleData = ChildText(element, "ExampleData"),
                 ResultIndex = ParseInt(ChildText(element, "ResultIndex"), 1),
-                ParseAs = UserEventSignal.ParseMatchType(
+                ParseAs = ParseMatchTypeSafe(
                     ChildText(element, "ParseAs")),
             };
             string color = ChildText(element, "Color");
@@ -203,6 +203,20 @@ public sealed class UserEventSignalStore
             CultureInfo.InvariantCulture, out int value)
             ? value
             : fallback;
+
+    private static UserEventSignalMatchType ParseMatchTypeSafe(
+        string text)
+    {
+        try
+        {
+            return UserEventSignal.ParseMatchType(text);
+        }
+        catch (ArgumentException)
+        {
+            // One unknown ParseAs value must not discard the whole setup.
+            return UserEventSignalMatchType.DecimalInteger;
+        }
+    }
 }
 
 /// <summary>A reusable signal pattern shown in the Signal Templates grid.</summary>

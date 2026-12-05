@@ -97,6 +97,7 @@ public sealed class HeapUtilizationPanel : Control
     {
         _trace = trace;
         _hover = null;
+        _selectedSourceId = 0;
         _tooltip.Hide(this);
         if (trace != null)
         {
@@ -124,13 +125,15 @@ public sealed class HeapUtilizationPanel : Control
     public void FitToFull()
     {
         if (_trace == null) return;
+        // Always reset the owned range too, so turning Sync off after a
+        // reset shows the full trace rather than the previous zoom.
+        _ownStart = _trace.Start;
+        _ownEnd = _trace.End;
         if (_syncToView && _viewer != null)
         {
             _viewer.Fit();
             return;
         }
-        _ownStart = _trace.Start;
-        _ownEnd = _trace.End;
         ComputeRange();
         Invalidate();
         RangeChanged?.Invoke(this, EventArgs.Empty);
@@ -178,6 +181,14 @@ public sealed class HeapUtilizationPanel : Control
 
     public bool IsHeapVisible(string name) =>
         !string.IsNullOrEmpty(name) && !_hiddenHeaps.Contains(name);
+
+    /// <summary>Keeps the curve highlight in sync with the Trace View.</summary>
+    public void HighlightEvent(long sourceId)
+    {
+        if (_selectedSourceId == sourceId) return;
+        _selectedSourceId = sourceId;
+        Invalidate();
+    }
 
     public void ToggleHeap(string name)
     {
@@ -315,13 +326,11 @@ public sealed class HeapUtilizationPanel : Control
         double max = 0;
         foreach (TraceHeap heap in VisibleHeaps())
         {
-            foreach (TraceHeapSample sample in heap.Samples)
+            // Use the same carried-in sample that DrawSeries plots; a heap
+            // allocated before the visible window must still get a Y axis
+            // large enough for its plateau.
+            foreach (TraceHeapSample sample in SamplesInRange(heap))
             {
-                if (sample.Time < _rangeStart ||
-                    sample.Time > _rangeEnd)
-                {
-                    continue;
-                }
                 if (sample.Current > max) max = sample.Current;
             }
         }
@@ -429,12 +438,18 @@ public sealed class HeapUtilizationPanel : Control
                     g.DrawRectangle(Pens.Black, (int)x - 3,
                         (int)y - 3, 6, 6);
                 }
-                _drawn.Add(new DrawnSample
+                // Initial/carry-in samples have no backing PSF record;
+                // keep them out of hit testing so a click cannot select
+                // an unrelated event at the window edge.
+                if (sample.SourceId != 0)
                 {
-                    Heap = heap,
-                    Sample = sample,
-                    Rect = new RectangleF(x - 4, y - 4, 8, 8),
-                });
+                    _drawn.Add(new DrawnSample
+                    {
+                        Heap = heap,
+                        Sample = sample,
+                        Rect = new RectangleF(x - 4, y - 4, 8, 8),
+                    });
+                }
                 previousX = x;
                 previousY = y;
             }

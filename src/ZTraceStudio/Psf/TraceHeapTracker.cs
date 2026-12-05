@@ -30,6 +30,8 @@ public sealed class TraceHeapTracker
     private readonly Dictionary<ulong, TraceHeap> _byHandle = new();
     private readonly Dictionary<TraceHeap, Dictionary<ulong, long>>
         _allocations = new();
+    private readonly Dictionary<TraceHeap, Queue<long>> _pendingSizes =
+        new();
     private readonly List<TraceHeap> _heaps = new();
     private TraceHeap _systemHeap;
     private int _colorIndex;
@@ -52,31 +54,101 @@ public sealed class TraceHeapTracker
                         heap.MaxSize = (long)record.Params[2];
                 }
                 break;
-            case 0x050: // k_aligned_alloc(handle, align, size) -> ret
-                if (record.Params.Length >= 4)
+
+            // Zephyr TraceRecorder enter/block events carry the size; the
+            // success events carry the heap handle and returned pointer.
+            // Pair them per heap because the success record omits bytes.
+            case 0x053: // sys_k_aligned_alloc(heap, align, size)
+                if (record.Params.Length >= 3)
+                    EnqueueSize(HeapFor(record.Params[0]),
+                        record.Params[2]);
+                break;
+            case 0x05C: // sys_k_malloc(heap, size)
+                if (record.Params.Length >= 2)
+                    EnqueueSize(HeapFor(record.Params[0]),
+                        record.Params[1]);
+                break;
+            case 0x073: // sys_k_calloc(heap, nmemb, size)
+                if (record.Params.Length >= 3)
+                    EnqueueSize(HeapFor(record.Params[0]),
+                        Multiply(record.Params[1], record.Params[2]));
+                break;
+            case 0x0FA: // k_heap_alloc(heap, bytes, timeout)
+                if (record.Params.Length >= 2)
+                    EnqueueSize(HeapFor(record.Params[0]),
+                        record.Params[1]);
+                break;
+            case 0x086: // k_heap_aligned_alloc(heap, bytes, timeout)
+                if (record.Params.Length >= 2)
+                    EnqueueSize(HeapFor(record.Params[0]),
+                        record.Params[1]);
+                break;
+            case 0x050: // sys_k_aligned_alloc success (heap, ret)
+            case 0x059: // sys_k_malloc success (heap, ret)
+            case 0x069: // sys_k_calloc success (heap, ret)
+            case 0x087: // k_heap_alloc success (heap, ret)
+            case 0x16B: // k_heap_aligned_alloc success (blocked) (heap, ret)
+                // Older generated tables list the size on these success
+                // records (4/3 words); support both wire shapes.
+                if (record.Code == 0x050 && record.Params.Length >= 4)
                 {
                     Allocate(HeapFor(record.Params[0]),
                         record.Params[3], record.Params[2], time, record,
                         formatter);
+                    break;
                 }
-                break;
-            case 0x084: // k_heap_aligned_alloc(handle, bytes, timeout) -> ret
-            case 0x0FB:
-                if (record.Params.Length >= 4)
+                if (record.Code == 0x087 && record.Params.Length >= 4)
                 {
                     Allocate(HeapFor(record.Params[0]),
                         record.Params[3], record.Params[1], time, record,
                         formatter);
+                    break;
                 }
-                break;
-            case 0x087: // k_heap_alloc(handle, bytes, timeout) -> ret
-                if (record.Params.Length >= 4)
+                if (record.Code == 0x059 && record.Params.Length >= 3)
                 {
-                    Allocate(HeapFor(record.Params[0]),
-                        record.Params[3], record.Params[1], time, record,
-                        formatter);
+                    Allocate(SystemHeap(), record.Params[2],
+                        record.Params[0], time, record, formatter);
+                    break;
+                }
+                if (record.Code == 0x069 && record.Params.Length >= 4)
+                {
+                    Allocate(SystemHeap(), record.Params[3],
+                        Multiply(record.Params[0], record.Params[1]), time,
+                        record, formatter);
+                    break;
+                }
+                if (record.Params.Length >= 2)
+                {
+                    TraceHeap heap = HeapFor(record.Params[0]);
+                    if (TryDequeueSize(heap, out long pending))
+                    {
+                        Allocate(heap, record.Params[1],
+                            pending > 0 ? (ulong)pending : 0, time, record,
+                            formatter);
+                    }
                 }
                 break;
+            case 0x084: // k_heap_aligned_alloc success (heap, bytes, ret)
+                if (record.Params.Length >= 3)
+                {
+                    ulong pointer = record.Params.Length >= 4
+                        ? record.Params[3] : record.Params[2];
+                    Allocate(HeapFor(record.Params[0]), pointer,
+                        record.Params[1], time, record, formatter);
+                }
+                break;
+
+            // Failure/timeout exits consume the matching pending size so a
+            // later success cannot be paired with a stale enter event.
+            case 0x056: // sys_k_aligned_alloc failed
+            case 0x060: // sys_k_malloc failed
+            case 0x070: // sys_k_calloc failed
+            case 0x085: // k_heap_aligned_alloc failed
+            case 0x0FB: // k_heap_alloc failed
+                if (record.Params.Length >= 1)
+                    TryDequeueSize(HeapFor(record.Params[0]), out _);
+                break;
+
             case 0x088: // k_heap_free(handle, mem)
                 if (record.Params.Length >= 2)
                 {
@@ -84,6 +156,9 @@ public sealed class TraceHeapTracker
                         time, record, formatter);
                 }
                 break;
+
+            // Legacy/special-handle variants used by the Zephyr syscall
+            // table: these carry sizes on the success record itself.
             case 0x08A: // k_malloc(size) -> ret (SystemHeap)
                 if (record.Params.Length >= 2)
                 {
@@ -100,29 +175,6 @@ public sealed class TraceHeapTracker
                 }
                 break;
             case 0x08B: // k_free(ptr) (SystemHeap)
-                if (record.Params.Length >= 1)
-                {
-                    Free(SystemHeap(), record.Params[0], time, record,
-                        formatter);
-                }
-                break;
-            case 0x059: // legacy k_malloc(size) -> ret
-                if (record.Params.Length >= 3)
-                {
-                    Allocate(SystemHeap(), record.Params[2],
-                        record.Params[0], time, record, formatter);
-                }
-                break;
-            case 0x069: // legacy k_calloc(nmemb, size) -> ret
-                if (record.Params.Length >= 4)
-                {
-                    Allocate(SystemHeap(), record.Params[3],
-                        Multiply(record.Params[0], record.Params[1]), time,
-                        record, formatter);
-                }
-                break;
-            case 0x063: // legacy k_free(ptr)
-            case 0x066:
                 if (record.Params.Length >= 1)
                 {
                     Free(SystemHeap(), record.Params[0], time, record,
@@ -166,6 +218,7 @@ public sealed class TraceHeapTracker
         };
         _heaps.Add(_systemHeap);
         _allocations[_systemHeap] = new Dictionary<ulong, long>();
+        _pendingSizes[_systemHeap] = new Queue<long>();
         return _systemHeap;
     }
 
@@ -198,7 +251,32 @@ public sealed class TraceHeapTracker
         _byHandle[handle] = heap;
         _heaps.Add(heap);
         _allocations[heap] = new Dictionary<ulong, long>();
+        _pendingSizes[heap] = new Queue<long>();
         return heap;
+    }
+
+    private void EnqueueSize(TraceHeap heap, ulong size)
+    {
+        if (heap == null) return;
+        if (!_pendingSizes.TryGetValue(heap, out Queue<long> queue))
+        {
+            queue = new Queue<long>();
+            _pendingSizes[heap] = queue;
+        }
+        if (queue.Count >= 10000) queue.Dequeue();
+        queue.Enqueue(size > long.MaxValue ? long.MaxValue : (long)size);
+    }
+
+    private bool TryDequeueSize(TraceHeap heap, out long size)
+    {
+        if (heap != null && _pendingSizes.TryGetValue(heap,
+                out Queue<long> queue) && queue.Count > 0)
+        {
+            size = queue.Dequeue();
+            return true;
+        }
+        size = 0;
+        return false;
     }
 
     /// <summary>Seeds the entry-state values of a heap entry.</summary>

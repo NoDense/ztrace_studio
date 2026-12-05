@@ -41,8 +41,13 @@ public sealed class MainForm : Form
     private readonly HeapUtilizationDocument _heapDoc = new();
     private readonly PriorityChangesDocument _priorityDoc = new();
     private readonly UserEventSignalDocument _signalDoc = new();
-    private readonly UserEventSignalStore _signalStore =
+    // Signal setup is application-wide (one signals.xml); sharing the
+    // store keeps File > New Window from overwriting the other window's
+    // edits with a stale in-memory copy.
+    private static readonly UserEventSignalStore SharedSignalStore =
         new UserEventSignalStore();
+    private readonly UserEventSignalStore _signalStore =
+        SharedSignalStore;
     private readonly TraceWarningsDocument _warningsDoc = new();
     private readonly TraceDetailsDocument _traceDetailsDoc = new();
     private readonly ViewPortOverviewDocument _viewPortDoc = new();
@@ -187,6 +192,10 @@ public sealed class MainForm : Form
         {
             _openOcdWatchdog.Stop();
             _openOcdWatchdog.Dispose();
+            // Release process-wide/shared references so a closed window
+            // does not retain its trace or receive signal-store events.
+            _signalDoc.Panel.SetStore(null);
+            _viewPortDoc.Provider = null;
         }
         base.Dispose(disposing);
     }
@@ -1447,6 +1456,8 @@ public sealed class MainForm : Form
             _stackDoc.Panel.Invalidate();
             _eventLog.RefreshView();
             _actorInfo.SetTrace(_trace);
+            _priorityDoc.Panel.Invalidate();
+            _communicationDoc.UpdateTrace(_trace, preserveState: true);
         };
         _dockedLegend.ActorOrderChanged += (_, _) =>
         {
@@ -1477,7 +1488,7 @@ public sealed class MainForm : Form
         _communicationDoc.ObjectActivated += (_, obj) =>
         {
             ShowPanel(_objectHistoryDoc);
-            _objectHistoryDoc.SelectObject(obj.Name);
+            _objectHistoryDoc.SelectObject(obj);
         };
         _communicationDoc.ActorActivated += (_, ev) =>
         {
@@ -1595,11 +1606,11 @@ public sealed class MainForm : Form
                 _finder.SyncSelection(e);
             }
             _userEventLog.SyncSelection(e);
-            _signalDoc.Panel.HighlightEvent(
+            long selectedSourceId =
                 e != null && e.Source == TraceSelectionSource.Event &&
-                e.Label != null
-                    ? e.Label.SourceId
-                    : 0);
+                e.Label != null ? e.Label.SourceId : 0;
+            _signalDoc.Panel.HighlightEvent(selectedSourceId);
+            _heapDoc.Panel.HighlightEvent(selectedSourceId);
         };
         _traceDoc.Viewer.TimeSelectionChanged += (_, _) =>
             _selection.UpdateTimeSelection(_traceDoc.Viewer.TimeSelection,
@@ -1870,7 +1881,7 @@ public sealed class MainForm : Form
         _serviceBlockDoc.UpdateTrace(_trace, preserveState: live);
         _eventIntensityDoc.UpdateTrace(_trace, preserveState: live);
         _contextSwitchDoc.UpdateTrace(_trace, preserveState: live);
-        _communicationDoc.UpdateTrace(_trace);
+        _communicationDoc.UpdateTrace(_trace, preserveState: live);
         _objectUtilizationDoc.UpdateTrace(_trace, preserveState: live);
         _heapDoc.UpdateTrace(_trace, preserveState: live);
         _priorityDoc.UpdateTrace(_trace, preserveState: live);

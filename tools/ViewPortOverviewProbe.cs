@@ -154,11 +154,15 @@ internal static class ViewPortOverviewProbe
             Check("mainform menu", portsItem != null,
                 "menu=" + (portsItem == null
                     ? "missing" : portsItem.Text));
-            if (portsItem != null) portsItem.PerformClick();
-            Application.DoEvents();
-
             ViewPortOverviewDocument document =
                 (ViewPortOverviewDocument)Field(form, "_viewPortDoc");
+            Timer timer = (Timer)Field(document, "_timer");
+            Check("timer idle before show", !timer.Enabled,
+                "enabled=" + timer.Enabled);
+            if (portsItem != null) portsItem.PerformClick();
+            Application.DoEvents();
+            Check("timer runs while visible", timer.Enabled,
+                "enabled=" + timer.Enabled);
             document.RefreshPorts();
             Application.DoEvents();
             Check("mainform document", document.Visible &&

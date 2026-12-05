@@ -94,7 +94,11 @@ public sealed class IntensityGraphPanel : Control
         {
             if (_sync == value) return;
             _sync = value;
-            if (_trace != null) ComputeRange();
+            if (_trace != null)
+            {
+                ComputeRange();
+                Recompute();
+            }
             Invalidate();
             RangeChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -135,7 +139,11 @@ public sealed class IntensityGraphPanel : Control
         if (_viewer != null) _viewer.ViewChanged -= Viewer_ViewChanged;
         _viewer = viewer;
         if (_viewer != null) _viewer.ViewChanged += Viewer_ViewChanged;
-        if (_trace != null) ComputeRange();
+        if (_trace != null)
+        {
+            ComputeRange();
+            Recompute();
+        }
         Invalidate();
         RangeChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -172,13 +180,13 @@ public sealed class IntensityGraphPanel : Control
     public void FitToFull()
     {
         if (_trace == null) return;
+        _ownStart = _trace.Start;
+        _ownEnd = _trace.End;
         if (_sync && _viewer != null)
         {
             _viewer.Fit();
             return;
         }
-        _ownStart = _trace.Start;
-        _ownEnd = _trace.End;
         ComputeRange();
         Recompute();
         Invalidate();

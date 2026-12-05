@@ -98,7 +98,8 @@ public sealed class CommunicationFlowDocument : DockContent
         _actorsOnly.Checked = Panel.ActorsOnly;
     }
 
-    public void UpdateTrace(DemoTrace trace) => Panel.UpdateTrace(trace);
+    public void UpdateTrace(DemoTrace trace, bool preserveState = false) =>
+        Panel.UpdateTrace(trace, preserveState);
 
     public void RefreshTimeFormat()
     {

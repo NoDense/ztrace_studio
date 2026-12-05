@@ -375,6 +375,16 @@ public sealed class PsfDemoTraceProjector
         int words, out int value)
     {
         value = 0;
+        // The Zephyr port emits k_sem_take success/failure as
+        // (semaphore, count, ret); the generated table still lists the
+        // timeout parameter, so the generic StateAfter index would read
+        // the return code instead of the count.
+        if ((record.Code == 0x061 || record.Code == 0x064) &&
+            record.ParamWordCount >= 2)
+        {
+            value = unchecked((int)(uint)record.Params[1]);
+            return true;
+        }
         for (int i = 0; i < words; i++)
         {
             ParamSpec spec = ev.Params[i];

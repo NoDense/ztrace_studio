@@ -162,37 +162,8 @@ public static class UserEventSignalParser
         }
 
         string value = match.Groups[signal.ResultIndex].Value;
-        switch (signal.ParseAs)
-        {
-            case UserEventSignalMatchType.Double:
-                if (double.TryParse(value, NumberStyles.Float,
-                        CultureInfo.InvariantCulture, out double number))
-                {
-                    return number;
-                }
-                break;
-            case UserEventSignalMatchType.HexInteger:
-            {
-                string digits = value;
-                if (digits.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-                {
-                    digits = digits.Substring(2);
-                }
-                if (long.TryParse(digits, NumberStyles.HexNumber,
-                        CultureInfo.InvariantCulture, out long hex))
-                {
-                    return hex;
-                }
-                break;
-            }
-            default:
-                if (long.TryParse(value, NumberStyles.Integer,
-                        CultureInfo.InvariantCulture, out long integer))
-                {
-                    return integer;
-                }
-                break;
-        }
+        if (TryParseValue(signal.ParseAs, value, out double number))
+            return number;
 
         error = "(Match \"" + value + "\" cannot be parsed as " +
                 signal.ParseAs + ")";
@@ -238,6 +209,7 @@ public static class UserEventSignalParser
             }
         }
 
+        var timedOut = new HashSet<CompiledSignal>();
         foreach (TraceLogEntry entry in trace.Log)
         {
             if (entry == null || entry.Kind != EventKind.UserEvent)
@@ -246,7 +218,7 @@ public static class UserEventSignalParser
             bool matched = false;
             foreach (CompiledSignal item in compiled)
             {
-                if (item.Regex == null) continue;
+                if (item.Regex == null || timedOut.Contains(item)) continue;
                 Match match;
                 try
                 {
@@ -254,6 +226,10 @@ public static class UserEventSignalParser
                 }
                 catch (RegexMatchTimeoutException)
                 {
+                    // A pathological pattern would otherwise burn 250 ms
+                    // per remaining event on the UI thread; skip it for
+                    // the rest of this analysis run.
+                    timedOut.Add(item);
                     continue;
                 }
                 catch (ArgumentException)
@@ -295,8 +271,19 @@ public static class UserEventSignalParser
         switch (type)
         {
             case UserEventSignalMatchType.Double:
-                return double.TryParse(value, NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out number);
+                if (!double.TryParse(value, NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out number))
+                {
+                    return false;
+                }
+                // NaN/Infinity cannot be plotted: GDI+ rejects non-finite
+                // coordinates and would terminate the process.
+                if (double.IsNaN(number) || double.IsInfinity(number))
+                {
+                    number = 0;
+                    return false;
+                }
+                return true;
             case UserEventSignalMatchType.HexInteger:
             {
                 string digits = value;

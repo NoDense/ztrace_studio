@@ -56,8 +56,60 @@ public sealed class CpuLoadPanel : Control
     private double _ownStart;
     private double _ownEnd;
 
-    public double RangeStart => _rangeStart;
-    public double RangeEnd => _rangeEnd;
+    public double RangeStart
+    {
+        get
+        {
+            ResolveRange(out double start, out _);
+            return start;
+        }
+    }
+
+    public double RangeEnd
+    {
+        get
+        {
+            ResolveRange(out _, out double end);
+            return end;
+        }
+    }
+
+    /// <summary>
+    /// Computes the effective range on demand; the cached _rangeStart/End
+    /// fields are only refreshed during OnPaint and go stale while hidden.
+    /// </summary>
+    private void ResolveRange(out double start, out double end)
+    {
+        if (_trace == null)
+        {
+            start = 0;
+            end = 0;
+            return;
+        }
+        if (_syncToView && _viewer != null)
+        {
+            var range = _viewer.ViewRange;
+            start = range.Start;
+            end = range.End;
+        }
+        else
+        {
+            start = _ownStart;
+            end = _ownEnd;
+            if (end <= start)
+            {
+                start = _trace.Start;
+                end = _trace.End;
+            }
+        }
+        start = Math.Max(_trace.Start, start);
+        end = Math.Min(_trace.End, end);
+        if (end <= start)
+        {
+            start = _trace.Start;
+            end = _trace.End;
+        }
+    }
 
     private double _rangeStart;
     private double _rangeEnd;

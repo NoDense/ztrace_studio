@@ -153,14 +153,14 @@ public sealed class UserEventSignalPanel : Control
     public void FitToFull()
     {
         if (_trace == null) return;
+        _ownStart = _trace.Start;
+        _ownEnd = _trace.End;
         if (_syncToView && _viewer != null)
         {
             _viewer.Fit();
         }
         else
         {
-            _ownStart = _trace.Start;
-            _ownEnd = _trace.End;
             ComputeRange();
             Invalidate();
             RangeChanged?.Invoke(this, EventArgs.Empty);
@@ -372,13 +372,32 @@ public sealed class UserEventSignalPanel : Control
             _yStep = 0.5;
             return;
         }
+        double range = max - min;
+        if (!IsFinite(range))
+        {
+            // +/-1e308 samples: subtracting them overflows. Use a
+            // symmetric axis so PlotY can normalize the scale.
+            double magnitude = Math.Max(Math.Abs(min), Math.Abs(max));
+            if (!IsFinite(magnitude) || magnitude <= 0)
+            {
+                _yMin = -1;
+                _yMax = 1;
+                _yStep = 0.5;
+                return;
+            }
+            _yMin = -magnitude;
+            _yMax = magnitude;
+            _yStep = magnitude / 2.0;
+            return;
+        }
         if (min == max)
         {
             double pad = Math.Max(1, Math.Abs(min) * 0.1);
             min -= pad;
             max += pad;
+            range = max - min;
         }
-        double padding = (max - min) * 0.06;
+        double padding = range * 0.06;
         min -= padding;
         max += padding;
         _yStep = NiceStep((max - min) / 4.0);
@@ -405,12 +424,24 @@ public sealed class UserEventSignalPanel : Control
         using var grid = new Pen(GridColor);
         using var axis = new Pen(AxisColor);
         using var labelBrush = new SolidBrush(MutedColor);
-        int steps = (int)Math.Round((_yMax - _yMin) / _yStep);
+        int steps;
+        double range = _yMax - _yMin;
+        if (IsFinite(range) && _yStep > 0)
+        {
+            double rawSteps = range / _yStep;
+            steps = IsFinite(rawSteps)
+                ? (int)Math.Round(rawSteps) : 4;
+        }
+        else
+        {
+            steps = 4;
+        }
         if (steps < 1) steps = 1;
         if (steps > 12) steps = 12;
         for (int i = 0; i <= steps; i++)
         {
-            double value = _yMin + (_yMax - _yMin) * i / steps;
+            double t = i / (double)steps;
+            double value = _yMin * (1 - t) + _yMax * t;
             float y = PlotY(value);
             if (y < _plot.Top - 1 || y > _plot.Bottom + 1) continue;
             g.DrawLine(grid, _plot.Left, y, _plot.Right, y);
@@ -599,11 +630,31 @@ public sealed class UserEventSignalPanel : Control
             (time - _rangeStart) / span * _plot.Width);
     }
 
+    private static bool IsFinite(double value) =>
+        !double.IsNaN(value) && !double.IsInfinity(value);
+
     private float PlotY(double value)
     {
-        double span = Math.Max(1e-12, _yMax - _yMin);
-        return (float)(_plot.Bottom -
-            (value - _yMin) / span * _plot.Height);
+        double min = _yMin;
+        double max = _yMax;
+        double sample = value;
+        double span = max - min;
+        if (!IsFinite(span))
+        {
+            double magnitude = Math.Max(Math.Abs(min), Math.Abs(max));
+            if (IsFinite(magnitude) && magnitude > 0)
+            {
+                min /= magnitude;
+                max /= magnitude;
+                sample /= magnitude;
+                span = max - min;
+            }
+        }
+        if (!IsFinite(span) || span <= 0) span = 1e-12;
+        double result = _plot.Bottom -
+            (sample - min) / span * _plot.Height;
+        if (!IsFinite(result)) return _plot.Bottom;
+        return (float)result;
     }
 
     protected override void OnMouseDown(MouseEventArgs e)

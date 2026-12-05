@@ -27,6 +27,15 @@ internal static class HeapUtilizationProbe
         return info.GetValue(target);
     }
 
+    private static void SetField(object target, string name,
+        object value)
+    {
+        FieldInfo info = target.GetType().GetField(name, Flags);
+        if (info == null) throw new MissingFieldException(
+            target.GetType().Name, name);
+        info.SetValue(target, value);
+    }
+
     private static object Call(object target, string name,
         params object[] args)
     {
@@ -75,18 +84,41 @@ internal static class HeapUtilizationProbe
         var tracker = new TraceHeapTracker();
         tracker.ObserveEntry(entry);
         var formatter = new PsfEventFormatter(objects, 4);
-        tracker.Observe(Record(0x084, 1, 0x20001000, 200, 0, 0x5000),
+        // Real Zephyr TraceRecorder layouts: enter/blocking records carry
+        // the size, success records carry the heap handle and pointer.
+        tracker.Observe(Record(0x0FA, 1, 0x20001000, 200, 0),
             1.0, objects, formatter);
-        tracker.Observe(Record(0x088, 2, 0x20001000, 0x5000),
+        tracker.Observe(Record(0x087, 2, 0x20001000, 0x5000),
             2.0, objects, formatter);
-        tracker.Observe(Record(0x08A, 3, 64, 0x6000),
+        tracker.Observe(Record(0x088, 3, 0x20001000, 0x5000),
             3.0, objects, formatter);
-        tracker.Observe(Record(0x08C, 4, 10, 4, 0x7000),
+        tracker.Observe(Record(0x053, 4, 0x20001000, 8, 300),
             4.0, objects, formatter);
-        tracker.Observe(Record(0x08A, 5, 100, 0),
+        tracker.Observe(Record(0x050, 5, 0x20001000, 0x6000),
             5.0, objects, formatter);
-        tracker.Observe(Record(0x08B, 6, 0x6000),
+        tracker.Observe(Record(0x05C, 6, 0x20001000, 64),
             6.0, objects, formatter);
+        tracker.Observe(Record(0x059, 7, 0x20001000, 0x7000),
+            7.0, objects, formatter);
+        tracker.Observe(Record(0x073, 8, 0x20001000, 10, 4),
+            8.0, objects, formatter);
+        tracker.Observe(Record(0x069, 9, 0x20001000, 0x8000),
+            9.0, objects, formatter);
+        tracker.Observe(Record(0x086, 10, 0x20001000, 128, 0),
+            10.0, objects, formatter);
+        tracker.Observe(Record(0x16B, 11, 0x20001000, 0x9000),
+            11.0, objects, formatter);
+        tracker.Observe(Record(0x0FA, 12, 0x20001000, 50, 0),
+            12.0, objects, formatter);
+        tracker.Observe(Record(0x0FB, 13, 0x20001000, 0),
+            13.0, objects, formatter);
+
+        tracker.Observe(Record(0x08A, 14, 64, 0x6000),
+            14.0, objects, formatter);
+        tracker.Observe(Record(0x08B, 15, 0x6000),
+            15.0, objects, formatter);
+        tracker.Observe(Record(0x08C, 16, 10, 4, 0x7000),
+            16.0, objects, formatter);
         tracker.Finish(0);
 
         TraceHeap heapA = tracker.Heaps.First(h => h.Name == "Heap A");
@@ -97,33 +129,34 @@ internal static class HeapUtilizationProbe
             system != null,
             "heaps=" + tracker.Heaps.Count + " max=" + heapA.MaxSize +
             " initial=" + heapA.InitialCurrent);
-        Check("tracker heap A", heapA.Current == 100 &&
-            heapA.HighWaterMark == 300 && heapA.Samples.Count == 3 &&
+        Check("tracker heap A", heapA.Current == 632 &&
+            heapA.HighWaterMark == 632 && heapA.Samples.Count == 7 &&
             heapA.Samples[0].SourceId == 0 &&
             heapA.Samples[1].Current == 300 &&
-            heapA.Samples[2].Current == 100,
+            heapA.Samples[2].Current == 100 &&
+            heapA.Samples[6].Current == 632,
             "current=" + heapA.Current + " high=" +
             heapA.HighWaterMark + " samples=" + heapA.Samples.Count);
         Check("tracker system heap", system.Current == 40 &&
             system.Samples.Count == 4 &&
             system.Samples[1].Current == 64 &&
-            system.Samples[2].Current == 104 &&
+            system.Samples[2].Current == 0 &&
             system.Samples[3].Current == 40,
             "current=" + system.Current + " samples=" +
             system.Samples.Count);
         Check("tracker texts", heapA.Samples[1].Text.IndexOf(
-                "k_heap_aligned_alloc", StringComparison.Ordinal) >= 0 &&
+                "k_heap_alloc", StringComparison.Ordinal) >= 0 &&
             system.Samples[1].Text.IndexOf("k_malloc",
                 StringComparison.Ordinal) >= 0,
             "heapA=" + heapA.Samples[1].Text + " system=" +
             system.Samples[1].Text);
-        Check("tracker failed alloc", system.Samples.All(s =>
-            s.Current != 100), "max=" + system.HighWaterMark);
+        Check("tracker failure pairing", heapA.Samples.All(s =>
+            s.Current != 682), "current=" + heapA.Current);
 
         var trace = new DemoTrace
         {
             Start = 0,
-            End = 10,
+            End = 20,
             Name = "heap.psf",
             TickSeconds = 1e-6,
         };
@@ -152,7 +185,7 @@ internal static class HeapUtilizationProbe
                 new Rectangle(Point.Empty, panel.Size));
         }
         Check("panel heaps", panel.HeapCount == 2 &&
-            panel.VisibleSampleCount == 7,
+            panel.VisibleSampleCount == 9,
             "heaps=" + panel.HeapCount + " samples=" +
             panel.VisibleSampleCount);
 
@@ -167,7 +200,7 @@ internal static class HeapUtilizationProbe
                 break;
             }
         }
-        Check("panel drawn", drawn.Count == 7 && item != null,
+        Check("panel drawn", drawn.Count == 9 && item != null,
             "drawn=" + drawn.Count + " item=" + (item != null));
         if (item != null)
         {
@@ -201,7 +234,7 @@ internal static class HeapUtilizationProbe
         }
         Check("panel legend hide",
             !panel.IsHeapVisible("Heap A") &&
-            panel.VisibleSampleCount == 4,
+            panel.VisibleSampleCount == 3,
             "visible=" + panel.VisibleSampleCount);
         panel.ToggleHeap("Heap A");
 
@@ -209,6 +242,62 @@ internal static class HeapUtilizationProbe
         Check("panel range", panel.RangeEnd > panel.RangeStart,
             panel.RangeStart.ToString("F3") + ".." +
             panel.RangeEnd.ToString("F3"));
+
+        // A window with no heap event but a large carried-in allocation
+        // must still scale the Y axis (previously GDI+ overflowed).
+        var wide = new DemoTrace
+        {
+            Start = 0,
+            End = 10,
+            Name = "wide.psf",
+            TickSeconds = 1e-6,
+        };
+        var wideHeap = new TraceHeap
+        {
+            Name = "Wide",
+            Color = Color.Green,
+            HighWaterMark = 100L * 1024 * 1024,
+        };
+        wideHeap.Samples.Add(new TraceHeapSample
+        {
+            Time = 1,
+            Current = 100L * 1024 * 1024,
+            HighWaterMark = 100L * 1024 * 1024,
+            SourceId = 1,
+        });
+        wideHeap.Samples.Add(new TraceHeapSample
+        {
+            Time = 9,
+            Current = 0,
+            HighWaterMark = 100L * 1024 * 1024,
+            SourceId = 2,
+        });
+        wide.Heaps.Add(wideHeap);
+        var widePanel = new HeapUtilizationPanel();
+        var wideHost = new Form { ClientSize = new Size(700, 360) };
+        widePanel.Dock = DockStyle.Fill;
+        wideHost.Controls.Add(widePanel);
+        wideHost.Show();
+        Application.DoEvents();
+        widePanel.SyncToView = false;
+        widePanel.UpdateTrace(wide, false);
+        SetField(widePanel, "_ownStart", 4.9);
+        SetField(widePanel, "_ownEnd", 5.1);
+        widePanel.Invalidate();
+        using (var bitmap = new Bitmap(widePanel.Width,
+            widePanel.Height))
+        {
+            widePanel.DrawToBitmap(bitmap,
+                new Rectangle(Point.Empty, widePanel.Size));
+        }
+        double wideMax = (double)Field(widePanel, "_yMax");
+        Check("panel carried-in scale", wideMax >= 100.0 * 1024 * 1024 &&
+            widePanel.VisibleSampleCount == 0,
+            "yMax=" + wideMax + " drawn=" +
+            widePanel.VisibleSampleCount);
+        wideHost.Close();
+        wideHost.Dispose();
+        widePanel.Dispose();
 
         string output = "D:/CrawlerLab/output/heap-utilization.png";
         Directory.CreateDirectory(Path.GetDirectoryName(output));
@@ -273,7 +362,7 @@ internal static class HeapUtilizationProbe
             document.Panel.FitToFull();
             Application.DoEvents();
             Check("mainform heaps", document.Panel.HeapCount == 2 &&
-                document.Panel.VisibleSampleCount == 7,
+                document.Panel.VisibleSampleCount == 9,
                 "heaps=" + document.Panel.HeapCount +
                 " samples=" + document.Panel.VisibleSampleCount);
 

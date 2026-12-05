@@ -54,6 +54,9 @@ internal static class ObjectStateProbe
             "objects=" + snapshot.Objects.Count(o => o.States.Count > 0) +
             " states=" + semaphore.States.Count);
 
+        Check("semaphore take state index",
+            ReadSemaphoreTakeState(7, 0) == 7,
+            "state=" + ReadSemaphoreTakeState(7, 0));
         RunStatePanel(snapshot, semaphore);
         RunSyntheticPanel();
         RunDocument(snapshot);
@@ -67,6 +70,29 @@ internal static class ObjectStateProbe
     {
         PsfLoadResult loaded = PsfTraceLoader.Load(path);
         return loaded.Trace;
+    }
+
+    /// <summary>
+    /// Zephyr k_sem_take is (semaphore, count, ret); verify the projector
+    /// reads word 1 rather than the generated table's StateAfter index 2.
+    /// </summary>
+    private static int ReadSemaphoreTakeState(int count, int ret)
+    {
+        MethodInfo method = typeof(PsfDemoTraceProjector).GetMethod(
+            "TryReadStateAfter",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        if (method == null)
+            throw new MissingMethodException("TryReadStateAfter");
+        var record = new PsfRecord
+        {
+            Code = 0x061,
+            ParamWordCount = 3,
+            Params = new ulong[] { 0x1234, (ulong)count, (ulong)ret },
+        };
+        Ev ev = ZephyrEventTable.Events[0x061];
+        object[] args = { record, ev, 3, 0 };
+        bool ok = (bool)method.Invoke(null, args);
+        return ok ? (int)args[3] : -999;
     }
 
     private static void RunStatePanel(DemoTrace trace, TraceObject obj)

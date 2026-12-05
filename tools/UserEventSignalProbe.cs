@@ -150,6 +150,7 @@ internal static class UserEventSignalProbe
             DemoTrace trace = LoadFixture();
             RunAnalysisTests(trace);
             RunPanelTests(trace, temp);
+            RunExtremePanel(temp);
             RunSetupTests(temp);
             RunTemplateTests();
             RunMainFormTests(trace, signalsPath);
@@ -257,6 +258,22 @@ internal static class UserEventSignalProbe
             out error, out groups);
         Check("parser no match", !value.HasValue &&
             error == "(No match.)", "error=" + error);
+
+        signal = MakeSignal("Double", @"v=(\S+)",
+            UserEventSignalMatchType.Double, unchecked((int)0xFF000000));
+        value = UserEventSignalParser.TryExtract(signal, "v=NaN",
+            out error, out groups);
+        Check("parser rejects NaN", !value.HasValue,
+            "value=" + value + " error=" + error);
+        value = UserEventSignalParser.TryExtract(signal, "v=Infinity",
+            out error, out groups);
+        Check("parser rejects Infinity", !value.HasValue,
+            "value=" + value + " error=" + error);
+        value = UserEventSignalParser.TryExtract(signal, "v=1e308",
+            out error, out groups);
+        Check("parser keeps finite extreme", value.HasValue &&
+            value.Value == 1e308,
+            "value=" + value + " error=" + error);
     }
 
     private static void RunStoreTests(string temp)
@@ -296,6 +313,24 @@ internal static class UserEventSignalProbe
         var empty = new UserEventSignalStore(path);
         Check("store empty stays empty", empty.Signals.Count == 0,
             "count=" + empty.Signals.Count);
+
+        string malformed = Path.Combine(temp, "malformed-signals.xml");
+        File.WriteAllText(malformed,
+            "<UserEventSignals>" +
+            "<Signal><Name>A</Name><Color>-1</Color>" +
+            "<Regex>(\\d+)</Regex><ResultIndex>1</ResultIndex>" +
+            "<ParseAs>0</ParseAs></Signal>" +
+            "<Signal><Name>B</Name><Color>-1</Color>" +
+            "<Regex>(\\d+)</Regex><ResultIndex>1</ResultIndex>" +
+            "<ParseAs>Bogus</ParseAs></Signal></UserEventSignals>");
+        var tolerant = new UserEventSignalStore(malformed);
+        Check("store tolerates unknown ParseAs",
+            tolerant.Signals.Count == 2 &&
+            tolerant.Signals[0].Name == "A" &&
+            tolerant.Signals[1].Name == "B" &&
+            tolerant.Signals[1].ParseAs ==
+                UserEventSignalMatchType.DecimalInteger,
+            "count=" + tolerant.Signals.Count);
     }
 
     private static DemoTrace LoadFixture()
@@ -464,6 +499,69 @@ internal static class UserEventSignalProbe
         store.Save();
     }
 
+    private static void RunExtremePanel(string temp)
+    {
+        string path = Path.Combine(temp, "extreme-signals.xml");
+        var signal = MakeSignal("Extreme", @"v=(\S+)",
+            UserEventSignalMatchType.Double, unchecked((int)0xFF2E7D32));
+        UserEventSignalStore.SaveFile(path, new[] { signal });
+        var store = new UserEventSignalStore(path);
+
+        var actor = new TraceActor { Name = "main" };
+        var trace = new DemoTrace
+        {
+            Start = 0,
+            End = 10,
+            Name = "extreme.psf",
+            TickSeconds = 1e-6,
+        };
+        trace.Actors.Add(actor);
+        string[] texts = { "v=5", "v=1e308", "v=-1e308" };
+        for (int i = 0; i < texts.Length; i++)
+        {
+            trace.Log.Add(new TraceLogEntry
+            {
+                Time = i + 1,
+                Actor = actor,
+                ActorName = "main",
+                Text = texts[i],
+                Kind = EventKind.UserEvent,
+                Category = "User events",
+                SourceId = 300 + i,
+            });
+        }
+
+        var panel = new UserEventSignalPanel();
+        var host = new Form { ClientSize = new Size(700, 360) };
+        panel.Dock = DockStyle.Fill;
+        host.Controls.Add(panel);
+        host.Show();
+        Application.DoEvents();
+        panel.SetStore(store);
+        panel.UpdateTrace(trace, false);
+        bool ok = true;
+        string error = "";
+        try
+        {
+            using (var bitmap = new Bitmap(panel.Width, panel.Height))
+            {
+                panel.DrawToBitmap(bitmap,
+                    new Rectangle(Point.Empty, panel.Size));
+            }
+        }
+        catch (Exception exception)
+        {
+            ok = false;
+            error = exception.Message;
+        }
+        Check("panel extreme finite values", ok &&
+            panel.SampleCount == 3, "samples=" + panel.SampleCount +
+            " error=" + error);
+        host.Close();
+        host.Dispose();
+        panel.Dispose();
+    }
+
     private static void RunSetupTests(string temp)
     {
         string path = Path.Combine(temp, "setup-signals.xml");
@@ -617,6 +715,17 @@ internal static class UserEventSignalProbe
         Check("mainform sync default", sync.Checked &&
             document.Panel.SyncToView,
             "sync=" + sync.Checked);
+        using (var second = new MainForm())
+        {
+            second.Show();
+            Application.DoEvents();
+            Check("signal store shared between windows",
+                ReferenceEquals(Field(form, "_signalStore"),
+                    Field(second, "_signalStore")),
+                "shared=" + ReferenceEquals(Field(form, "_signalStore"),
+                    Field(second, "_signalStore")));
+            second.Close();
+        }
 
         string output = "D:/CrawlerLab/output/user-event-signal.png";
         try

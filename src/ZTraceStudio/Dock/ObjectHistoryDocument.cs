@@ -114,6 +114,28 @@ public sealed class ObjectHistoryDocument : DockContent
         }
     }
 
+    /// <summary>
+    /// Selects by object identity/handle; required for unnamed kernel
+    /// objects (for example the two semaphores in the snapshot fixture).
+    /// </summary>
+    public void SelectObject(TraceObject obj)
+    {
+        if (obj == null) return;
+        for (int i = 0; i < _objects.Items.Count; i++)
+        {
+            TraceObject candidate =
+                ((ObjectChoice)_objects.Items[i]).Object;
+            if (ReferenceEquals(candidate, obj) ||
+                (candidate.Handle == obj.Handle &&
+                 string.Equals(candidate.Type, obj.Type,
+                     StringComparison.Ordinal)))
+            {
+                _objects.SelectedIndex = i;
+                return;
+            }
+        }
+    }
+
     public void SetTrace(DemoTrace trace)
     {
         string previous = SelectedObject?.Name;
