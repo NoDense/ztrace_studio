@@ -404,6 +404,9 @@ public sealed class MainForm : Form
         _dynamicLegendItem.Click += (_, _) =>
             SetDynamicLegend(_dynamicLegendItem.Checked);
         view.DropDownItems.Add(_dynamicLegendItem);
+        view.DropDownItems.Add(new ToolStripMenuItem(
+            "Select Legend Mode...", null,
+            (_, _) => ShowLegendLayoutDialog()));
         var navigationBar = new ToolStripMenuItem("Navigation Bar")
         {
             Checked = _traceDoc.NavigationBar.Visible,
@@ -1595,6 +1598,8 @@ public sealed class MainForm : Form
             ShowFieldSetup(addField: true);
         _traceDoc.Viewer.FieldsSetupRequested += (_, _) =>
             ShowFieldSetup(addField: false);
+        _traceDoc.Viewer.LegendLayoutRequested += (_, _) =>
+            ShowLegendLayoutDialog();
         _traceDoc.Viewer.ObjectHistoryRequested += (_, actor) =>
         {
             ShowPanel(_objectHistoryDoc);
@@ -3110,6 +3115,16 @@ public sealed class MainForm : Form
     {
         _traceDoc.Viewer.ShowDynamicLegend = enabled;
         SyncLegendMenus();
+    }
+
+    private void ShowLegendLayoutDialog()
+    {
+        using var form = new LegendLayoutForm(
+            _traceDoc.Viewer.ShowDynamicLegend);
+        if (form.ShowDialog(this) == DialogResult.OK)
+        {
+            SetDynamicLegend(form.DynamicLegend);
+        }
     }
 
     private void SyncLegendMenus()

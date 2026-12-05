@@ -213,6 +213,7 @@ public sealed class TraceViewerBox : Control
     /// <summary>View > Add Field... / Setup Fields... requested.</summary>
     public event EventHandler AddFieldRequested;
     public event EventHandler FieldsSetupRequested;
+    public event EventHandler LegendLayoutRequested;
 
     /// <summary>Canvas object menu > Object History / Blocking Time.</summary>
     public event EventHandler<TraceActor> ObjectHistoryRequested;
@@ -3829,6 +3830,10 @@ public sealed class TraceViewerBox : Control
             _showActorNames, v => ShowActorNames = v));
         viewMenu.DropDownItems.Add(CheckItem("Show Dynamic Legend",
             _showDynamicLegend, v => ShowDynamicLegend = v));
+        viewMenu.DropDownItems.Add(new ToolStripMenuItem(
+            "Select Legend Mode...", null,
+            (_, _) => LegendLayoutRequested?.Invoke(this,
+                EventArgs.Empty)));
         viewMenu.DropDownItems.Add(CheckItem("Show Events",
             _showEvents, v => ShowEvents = v));
         viewMenu.DropDownItems.Add(CheckItem("Show Bookmarks",
