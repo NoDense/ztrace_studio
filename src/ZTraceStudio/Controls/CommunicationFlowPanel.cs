@@ -303,7 +303,7 @@ public sealed class CommunicationFlowPanel : Control
             foreach (var entry in objects)
             {
                 TraceObject obj = entry.Object;
-                if (IsBidirectional(obj.Type)) continue;
+                if (IsBidirectional(obj)) continue;
                 var senders = new HashSet<string>(StringComparer.Ordinal);
                 var receivers = new HashSet<string>(StringComparer.Ordinal);
                 foreach (TraceCommunicationEvent ev in entry.Events)
@@ -353,7 +353,7 @@ public sealed class CommunicationFlowPanel : Control
                 TraceObject obj = entry.Object;
                 var objectNode = new GraphNode
                 {
-                    Kind = IsBidirectional(obj.Type)
+                    Kind = IsBidirectional(obj)
                         ? NodeKind.BiObject : NodeKind.DirectionalObject,
                     Key = "Object/" + obj.Key,
                     Name = string.IsNullOrEmpty(obj.Name)
@@ -474,11 +474,37 @@ public sealed class CommunicationFlowPanel : Control
         return fallback;
     }
 
-    private static bool IsBidirectional(string type) =>
-        string.Equals(type, "Mutex", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(type, "Condvar", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(type, "Futex", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(type, "Spinlock", StringComparison.OrdinalIgnoreCase);
+    private static bool IsBidirectional(TraceObject obj)
+    {
+        string type = obj.Type ?? "";
+        if (string.Equals(type, "Mutex", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(type, "Condvar",
+                StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(type, "Futex", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(type, "Spinlock",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        // Official IpcGraph: a semaphore used as a lock (the same actor
+        // both gives and takes) is drawn as a hexagon; a semaphore used to
+        // signal another actor stays directional (ellipse).
+        if (!string.Equals(type, "Semaphore",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        var senders = new HashSet<string>(StringComparer.Ordinal);
+        var receivers = new HashSet<string>(StringComparer.Ordinal);
+        foreach (TraceCommunicationEvent ev in obj.Communications)
+        {
+            if (ev.Kind == TraceCommunicationKind.Send)
+                senders.Add(ev.ActorName);
+            else if (ev.Kind == TraceCommunicationKind.Receive)
+                receivers.Add(ev.ActorName);
+        }
+        return senders.Overlaps(receivers);
+    }
 
     private void ApplyVisibility()
     {

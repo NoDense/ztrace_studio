@@ -62,6 +62,7 @@ internal static class CommunicationFlowProbe
                 o.Communications.Count > 0));
 
         RunDemo(demo);
+        RunSemaphoreUsage();
         if (File.Exists(Snapshot))
         {
             DemoTrace snapshot = PsfTraceLoader.Load(Snapshot).Trace;
@@ -332,6 +333,74 @@ internal static class CommunicationFlowProbe
         }
         Check("demo screenshot", File.Exists(output), output);
 
+        host.Close();
+        host.Dispose();
+        panel.Dispose();
+    }
+
+    private static void RunSemaphoreUsage()
+    {
+        var trace = new DemoTrace();
+        var signal = new TraceObject
+        {
+            Type = "Semaphore",
+            Name = "Signal",
+            Handle = 0x100,
+        };
+        signal.Communications.Add(new TraceCommunicationEvent
+        {
+            Kind = TraceCommunicationKind.Send,
+            ActorName = "A",
+            ActorColor = Color.Red,
+        });
+        signal.Communications.Add(new TraceCommunicationEvent
+        {
+            Kind = TraceCommunicationKind.Receive,
+            ActorName = "B",
+            ActorColor = Color.Blue,
+        });
+        var lockObject = new TraceObject
+        {
+            Type = "Semaphore",
+            Name = "Lock",
+            Handle = 0x200,
+        };
+        lockObject.Communications.Add(new TraceCommunicationEvent
+        {
+            Kind = TraceCommunicationKind.Send,
+            ActorName = "A",
+            ActorColor = Color.Red,
+        });
+        lockObject.Communications.Add(new TraceCommunicationEvent
+        {
+            Kind = TraceCommunicationKind.Receive,
+            ActorName = "A",
+            ActorColor = Color.Red,
+        });
+        trace.Objects.Add(signal);
+        trace.Objects.Add(lockObject);
+        var panel = new CommunicationFlowPanel();
+        var host = new Form { ClientSize = new Size(800, 420) };
+        panel.Dock = DockStyle.Fill;
+        host.Controls.Add(panel);
+        host.Show();
+        Application.DoEvents();
+        panel.UpdateTrace(trace);
+        CommunicationFlowPanel.GraphNode signalNode = panel.Nodes
+            .FirstOrDefault(node => node.Name == "Signal");
+        CommunicationFlowPanel.GraphNode lockNode = panel.Nodes
+            .FirstOrDefault(node => node.Name == "Lock");
+        Check("semaphore signal vs lock shape",
+            signalNode != null && signalNode.Kind ==
+                CommunicationFlowPanel.NodeKind.DirectionalObject &&
+            lockNode != null && lockNode.Kind ==
+                CommunicationFlowPanel.NodeKind.BiObject,
+            "signal=" + signalNode?.Kind + " lock=" + lockNode?.Kind);
+        panel.ActorsOnly = true;
+        Check("lock semaphore hidden in actors only",
+            panel.NodeCount == 2 && panel.EdgeCount == 1,
+            "nodes=" + panel.NodeCount + " edges=" +
+            panel.EdgeCount);
         host.Close();
         host.Dispose();
         panel.Dispose();

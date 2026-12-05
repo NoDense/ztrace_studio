@@ -47,7 +47,8 @@ small, probe-verified increments; update this file after every increment.
 - [ ] CPU Load: per-CPU / All CPUs, multi-target sync.
 - [ ] Object Utilization: multi-object legend/state chart, official
       state-machine/raw-state semantics.
-- [ ] Communication Flow: semaphore-as-lock hexagon rule, exact geometry.
+- [x] Communication Flow: semaphore-as-lock hexagon rule (same actor
+      give+take); exact geometry remains.
 - [ ] Heap Utilization: Per Heap grouping, xTraceHeap events, official
       EntryOptions.Heap fixture.
 - [ ] Report Viewer exact layout/PDF.
@@ -83,3 +84,5 @@ small, probe-verified increments; update this file after every increment.
       entries, `LegendLayoutProbe` 6/6, screenshot `legend-layout.png`.
 - [x] Batch 2: Field Setup actor ordering (Move Up/Move Down),
       `FieldSetupProbe` 16/16, lanes follow persisted actor order.
+- [x] Batch 3: Communication Flow semaphore signal/lock shape semantics,
+      `CommunicationFlowProbe` 43/43.
