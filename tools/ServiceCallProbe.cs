@@ -33,6 +33,24 @@ internal static class ServiceCallProbe
         if (!ok) _failures++;
     }
 
+    private static double BlockedSeconds(DemoTrace trace, double start,
+        double end)
+    {
+        double total = 0;
+        foreach (TraceActor actor in trace.Actors)
+        {
+            foreach (TraceInstance instance in
+                         TraceInstanceQueries.ForActor(actor))
+            {
+                if (instance.Start < start || instance.Start > end)
+                    continue;
+                total += Math.Max(0.0,
+                    instance.Response - instance.Execution);
+            }
+        }
+        return total;
+    }
+
     private static bool IsService(TraceLogEntry entry)
     {
         switch (entry.Kind)
@@ -126,6 +144,68 @@ internal static class ServiceCallProbe
                 png + " bytes=" + new FileInfo(png).Length);
         }
 
+        using (var block = new ServiceCallIntensityDocument(
+                   "Service Call Block Time", "ServiceCallBlockTime",
+                   ServiceCallMetric.BlockTime))
+        {
+            block.Show();
+            block.Size = new Size(900, 420);
+            Application.DoEvents();
+            block.SetTrace(trace);
+            Application.DoEvents();
+            double expectedBlocked = BlockedSeconds(trace, trace.Start,
+                trace.End);
+            Check("block time total",
+                block.Panel.Metric == ServiceCallMetric.BlockTime &&
+                expectedBlocked > 0 &&
+                Math.Abs(block.Panel.TotalSeconds - expectedBlocked) <
+                    0.001 &&
+                block.Panel.TotalCalls == 0,
+                "expected=" + expectedBlocked.ToString("0.000") +
+                " actual=" + block.Panel.TotalSeconds.ToString("0.000") +
+                " calls=" + block.Panel.TotalCalls);
+
+            using (var viewer = new TraceViewerBox())
+            {
+                viewer.Size = new Size(900, 300);
+                viewer.UpdateTrace(trace, preserveView: false);
+                viewer.SetView(trace.Start + 1.0, trace.Start + 2.0);
+                block.SetViewer(viewer);
+                block.Panel.SyncToView = true;
+                Application.DoEvents();
+                double windowExpected = BlockedSeconds(trace,
+                    viewer.ViewRange.Item1, viewer.ViewRange.Item2);
+                Check("block time sync range",
+                    Math.Abs(block.Panel.TotalSeconds - windowExpected) <
+                        0.001,
+                    "range=" + block.Panel.RangeStart.ToString("0.000") +
+                    ".." + block.Panel.RangeEnd.ToString("0.000") +
+                    " actual=" +
+                    block.Panel.TotalSeconds.ToString("0.000") +
+                    " expected=" + windowExpected.ToString("0.000"));
+            }
+
+            block.Panel.FitToFull();
+            Application.DoEvents();
+            Check("block time fit full",
+                Math.Abs(block.Panel.TotalSeconds - expectedBlocked) <
+                    0.001,
+                "total=" + block.Panel.TotalSeconds.ToString("0.000"));
+
+            Directory.CreateDirectory("D:/CrawlerLab/output");
+            string png =
+                "D:/CrawlerLab/output/service-call-block-time.png";
+            using (var bitmap = new Bitmap(block.Width, block.Height))
+            {
+                block.DrawToBitmap(bitmap,
+                    new Rectangle(0, 0, block.Width, block.Height));
+                bitmap.Save(png, ImageFormat.Png);
+            }
+            Check("block time screenshot", File.Exists(png) &&
+                new FileInfo(png).Length > 0,
+                png + " bytes=" + new FileInfo(png).Length);
+        }
+
         using (var main = new MainForm())
         {
             main.Show();
@@ -135,7 +215,10 @@ internal static class ServiceCallProbe
             Application.DoEvents();
             var doc = (ServiceCallIntensityDocument)Field(main,
                 "_serviceCallDoc");
+            var blockDoc = (ServiceCallIntensityDocument)Field(main,
+                "_serviceBlockDoc");
             ToolStripMenuItem menu = null;
+            ToolStripMenuItem blockMenu = null;
             foreach (ToolStripItem top in main.MainMenuStrip.Items)
             {
                 var item = top as ToolStripMenuItem;
@@ -143,19 +226,24 @@ internal static class ServiceCallProbe
                 foreach (ToolStripItem sub in item.DropDownItems)
                 {
                     var child = sub as ToolStripMenuItem;
-                    if (child != null &&
-                        child.Text == "Service Call Intensity")
-                    {
+                    if (child == null) continue;
+                    if (child.Text == "Service Call Intensity")
                         menu = child;
-                        break;
-                    }
+                    if (child.Text == "Service Call Block Time")
+                        blockMenu = child;
                 }
             }
             Check("MainForm Service Call wiring",
                 menu != null && doc != null &&
-                doc.Panel.TotalCalls == expected,
+                doc.Panel.TotalCalls == expected &&
+                blockMenu != null && blockDoc != null &&
+                blockDoc.Panel.TotalSeconds > 0,
                 "menu=" + (menu != null) + " total=" +
-                (doc != null ? doc.Panel.TotalCalls : -1));
+                (doc != null ? doc.Panel.TotalCalls : -1) +
+                " blockMenu=" + (blockMenu != null) + " block=" +
+                (blockDoc != null
+                    ? blockDoc.Panel.TotalSeconds.ToString("0.000")
+                    : "-"));
         }
 
         Console.WriteLine("RESULT failures=" + _failures);

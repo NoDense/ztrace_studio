@@ -28,6 +28,9 @@ public sealed class MainForm : Form
     private readonly ActorInstanceGraphDocument _graphsDoc = new();
     private readonly BlockingTimeGraphDocument _blockingDoc = new();
     private readonly ServiceCallIntensityDocument _serviceCallDoc = new();
+    private readonly ServiceCallIntensityDocument _serviceBlockDoc = new(
+        "Service Call Block Time", "ServiceCallBlockTime",
+        ServiceCallMetric.BlockTime);
     private readonly TraceWarningsDocument _warningsDoc = new();
     private readonly UserEventLogDocument _userEventLog = new();
     private readonly ObjectListDocument _objectListDoc = new();
@@ -590,6 +593,9 @@ public sealed class MainForm : Form
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Service Call Intensity", null,
             (_, _) => ShowPanel(_serviceCallDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Service Call Block Time", null,
+            (_, _) => ShowPanel(_serviceBlockDoc)));
         views.DropDownItems.Add(new ToolStripSeparator());
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Event Log", null, (_, _) => ShowPanel(_eventLog)));
@@ -971,7 +977,7 @@ public sealed class MainForm : Form
     private DockContent[] AllPanels() => new DockContent[]
     {
         _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _blockingDoc,
-        _serviceCallDoc, _warningsDoc,
+        _serviceCallDoc, _serviceBlockDoc, _warningsDoc,
         _userEventLog, _objectListDoc, _objectHistoryDoc,
         _performedEvents, _eventLog, _selection, _actorInfo, _filter,
         _dockedLegend,
@@ -1009,6 +1015,7 @@ public sealed class MainForm : Form
             case "ActorGraphs": return _graphsDoc;
             case "BlockingTimeGraph": return _blockingDoc;
             case "ServiceCallIntensity": return _serviceCallDoc;
+            case "ServiceCallBlockTime": return _serviceBlockDoc;
             case "TraceWarnings": return _warningsDoc;
             case "UserEventLog": return _userEventLog;
             case "ObjectList": return _objectListDoc;
@@ -1337,6 +1344,7 @@ public sealed class MainForm : Form
         _graphsDoc.Panel.SetViewer(_traceDoc.Viewer);
         _blockingDoc.SetViewer(_traceDoc.Viewer);
         _serviceCallDoc.SetViewer(_traceDoc.Viewer);
+        _serviceBlockDoc.SetViewer(_traceDoc.Viewer);
         _dockedLegend.SetViewer(_traceDoc.Viewer);
         _dockedLegend.ActorColorChanged += (_, actor) =>
         {
@@ -1697,6 +1705,7 @@ public sealed class MainForm : Form
         _graphsDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _blockingDoc.UpdateTrace(_trace, preserveState: live);
         _serviceCallDoc.UpdateTrace(_trace, preserveState: live);
+        _serviceBlockDoc.UpdateTrace(_trace, preserveState: live);
         _dockedLegend.SetTrace(_trace);
         _warningsDoc.SetTrace(_trace);
         _userEventLog.SetTrace(_trace);
@@ -2624,6 +2633,7 @@ public sealed class MainForm : Form
         _graphsDoc.RefreshTimeFormat();
         _blockingDoc.RefreshTimeFormat();
         _serviceCallDoc.RefreshTimeFormat();
+        _serviceBlockDoc.RefreshTimeFormat();
         _warningsDoc.RefreshTimeFormat();
         _objectHistoryDoc.RefreshTimeFormat();
         _userEventLog.RefreshTimeFormat();

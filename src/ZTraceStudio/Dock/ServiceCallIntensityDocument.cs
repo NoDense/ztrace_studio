@@ -18,11 +18,20 @@ public sealed class ServiceCallIntensityDocument : DockContent
     private readonly ToolStripTextBox _range = new();
     private readonly ToolStripButton _sync = new();
     private readonly ToolStripComboBox _slices = new();
+    private readonly string _persistString;
     private bool _syncing;
 
     public ServiceCallIntensityDocument()
+        : this("Service Call Intensity", "ServiceCallIntensity",
+            ServiceCallMetric.Intensity)
     {
-        Text = "Service Call Intensity";
+    }
+
+    public ServiceCallIntensityDocument(string title, string persistString,
+        ServiceCallMetric metric)
+    {
+        _persistString = persistString;
+        Text = title;
         TabText = Text;
         HideOnClose = true;
         CloseButton = true;
@@ -80,7 +89,11 @@ public sealed class ServiceCallIntensityDocument : DockContent
         tools.Items.Add(_slices);
         tools.Items.Add(view);
 
-        Panel = new ServiceCallIntensityPanel { Dock = DockStyle.Fill };
+        Panel = new ServiceCallIntensityPanel
+        {
+            Dock = DockStyle.Fill,
+            Metric = metric,
+        };
         Panel.RangeChanged += (_, _) =>
         {
             if (_sync.Checked != Panel.SyncToView)
@@ -96,7 +109,7 @@ public sealed class ServiceCallIntensityDocument : DockContent
         UpdateRange();
     }
 
-    protected override string GetPersistString() => "ServiceCallIntensity";
+    protected override string GetPersistString() => _persistString;
 
     public void SetTrace(DemoTrace trace) =>
         Panel.UpdateTrace(trace, preserveState: false);

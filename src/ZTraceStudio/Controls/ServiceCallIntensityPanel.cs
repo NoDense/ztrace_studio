@@ -7,6 +7,12 @@ using ZTraceStudio.Model;
 
 namespace ZTraceStudio.Controls;
 
+public enum ServiceCallMetric
+{
+    Intensity,
+    BlockTime,
+}
+
 /// <summary>
 /// Service Call Intensity: number of kernel service events (Call/Block/
 /// Return/Timeout/Error) per time slice. The official view uses a density
@@ -24,8 +30,9 @@ public sealed class ServiceCallIntensityPanel : Control
     private double _rangeStart;
     private double _rangeEnd;
     private int _slices = 50;
-    private int[] _counts = Array.Empty<int>();
-    private int _maxCount = 1;
+    private ServiceCallMetric _metric = ServiceCallMetric.Intensity;
+    private double[] _counts = Array.Empty<double>();
+    private double _maxCount = 1;
 
     public event EventHandler RangeChanged;
 
@@ -35,6 +42,18 @@ public sealed class ServiceCallIntensityPanel : Control
         ResizeRedraw = true;
         BackColor = Color.White;
         Cursor = Cursors.Cross;
+    }
+
+    public ServiceCallMetric Metric
+    {
+        get => _metric;
+        set
+        {
+            if (_metric == value) return;
+            _metric = value;
+            Recompute();
+            Invalidate();
+        }
     }
 
     public bool SyncToView
@@ -71,7 +90,19 @@ public sealed class ServiceCallIntensityPanel : Control
         get
         {
             int total = 0;
-            foreach (int count in _counts) total += count;
+            if (_metric != ServiceCallMetric.Intensity) return total;
+            foreach (double count in _counts) total += (int)count;
+            return total;
+        }
+    }
+
+    public double TotalSeconds
+    {
+        get
+        {
+            double total = 0;
+            if (_metric != ServiceCallMetric.BlockTime) return total;
+            foreach (double count in _counts) total += count;
             return total;
         }
     }
@@ -135,7 +166,7 @@ public sealed class ServiceCallIntensityPanel : Control
         if (_trace == null)
         {
             _rangeStart = _rangeEnd = 0;
-            _counts = Array.Empty<int>();
+            _counts = Array.Empty<double>();
             _maxCount = 1;
             return;
         }
@@ -175,25 +206,51 @@ public sealed class ServiceCallIntensityPanel : Control
     {
         if (_trace == null || _rangeEnd <= _rangeStart)
         {
-            _counts = Array.Empty<int>();
+            _counts = Array.Empty<double>();
             _maxCount = 1;
             return;
         }
-        _counts = new int[_slices];
+        _counts = new double[_slices];
         double span = _rangeEnd - _rangeStart;
-        foreach (TraceLogEntry entry in _trace.Log)
+        if (_metric == ServiceCallMetric.Intensity)
         {
-            if (entry.Time < _rangeStart || entry.Time > _rangeEnd)
-                continue;
-            if (!IsServiceCall(entry)) continue;
-            int index = (int)((entry.Time - _rangeStart) / span *
-                              _slices);
-            if (index < 0) index = 0;
-            if (index >= _slices) index = _slices - 1;
-            _counts[index]++;
+            foreach (TraceLogEntry entry in _trace.Log)
+            {
+                if (entry.Time < _rangeStart || entry.Time > _rangeEnd)
+                    continue;
+                if (!IsServiceCall(entry)) continue;
+                int index = (int)((entry.Time - _rangeStart) / span *
+                                  _slices);
+                if (index < 0) index = 0;
+                if (index >= _slices) index = _slices - 1;
+                _counts[index]++;
+            }
+        }
+        else
+        {
+            foreach (TraceActor actor in _trace.Actors)
+            {
+                foreach (TraceInstance instance in
+                             TraceInstanceQueries.ForActor(actor))
+                {
+                    if (instance.Start < _rangeStart ||
+                        instance.Start > _rangeEnd)
+                    {
+                        continue;
+                    }
+                    double blocked = Math.Max(0.0,
+                        instance.Response - instance.Execution);
+                    if (blocked <= 0) continue;
+                    int index = (int)((instance.Start - _rangeStart) /
+                                      span * _slices);
+                    if (index < 0) index = 0;
+                    if (index >= _slices) index = _slices - 1;
+                    _counts[index] += blocked;
+                }
+            }
         }
         _maxCount = 1;
-        foreach (int count in _counts)
+        foreach (double count in _counts)
         {
             if (count > _maxCount) _maxCount = count;
         }
@@ -214,7 +271,9 @@ public sealed class ServiceCallIntensityPanel : Control
         if (_counts.Length == 0)
         {
             using var empty = new SolidBrush(Color.Gray);
-            g.DrawString("No service calls in the visible range", Font,
+            g.DrawString(_metric == ServiceCallMetric.Intensity
+                ? "No service calls in the visible range"
+                : "No blocked instances in the visible range", Font,
                 empty, 20, 20);
             return;
         }
@@ -229,12 +288,15 @@ public sealed class ServiceCallIntensityPanel : Control
         using var fill = new SolidBrush(Color.FromArgb(0x4A, 0x7E, 0xB8));
         using var font = new Font("Segoe UI", 8f);
 
+        bool blockTime = _metric == ServiceCallMetric.BlockTime;
         for (int i = 0; i <= 4; i++)
         {
             double value = _maxCount * i / 4.0;
             float y = (float)(bottom - (bottom - top) * i / 4.0);
             g.DrawLine(grid, left, y, right, y);
-            string label = ((int)Math.Round(value)).ToString();
+            string label = blockTime
+                ? Math.Round(value * 1e6).ToString("N0")
+                : ((int)Math.Round(value)).ToString();
             SizeF size = g.MeasureString(label, font);
             g.DrawString(label, font, ink, left - size.Width - 6,
                 y - size.Height / 2);
@@ -268,7 +330,11 @@ public sealed class ServiceCallIntensityPanel : Control
             g.DrawString(label, font, ink, drawX, bottom + 4);
         }
 
-        g.DrawString("Service calls per slice (" + _slices + " slices, " +
-            TotalCalls + " calls)", Font, ink, left, 2);
+        string title = blockTime
+            ? "Blocked time per slice (µs, " + _slices + " slices, " +
+              TraceFormat.Duration(TotalSeconds) + " total)"
+            : "Service calls per slice (" + _slices + " slices, " +
+              TotalCalls + " calls)";
+        g.DrawString(title, Font, ink, left, 2);
     }
 }
