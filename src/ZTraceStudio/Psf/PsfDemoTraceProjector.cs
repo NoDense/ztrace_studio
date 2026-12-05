@@ -169,13 +169,13 @@ public sealed class PsfDemoTraceProjector
             if (!switchRecord)
             {
                 AddLogEntry(record, t, current, actorsByHandle, formatter,
-                    trace, options);
+                    objects, trace, options);
             }
 
             if (ShouldLabel(record, options))
             {
                 AddLabel(record, t, current, actorsByHandle, formatter,
-                    trace, options);
+                    objects, trace, options);
             }
 
         }
@@ -666,7 +666,7 @@ public sealed class PsfDemoTraceProjector
 
     private static void AddLabel(PsfRecord record, double t, ulong current,
         Dictionary<ulong, TraceActor> actors, PsfEventFormatter formatter,
-        DemoTrace trace, PsfLoadOptions options)
+        PsfObjectTable objects, DemoTrace trace, PsfLoadOptions options)
     {
         long sourceId = record.Offset;
         if (trace.Events.Count >= options.MaxEventLabels)
@@ -690,13 +690,14 @@ public sealed class PsfDemoTraceProjector
             Actor = actor,
             Text = text,
             Kind = MapKind(record),
+            ObjectKey = ResolveObjectKey(record, objects),
             SourceId = sourceId,
         });
     }
 
     private static void AddLogEntry(PsfRecord record, double t, ulong current,
         Dictionary<ulong, TraceActor> actors, PsfEventFormatter formatter,
-        DemoTrace trace, PsfLoadOptions options)
+        PsfObjectTable objects, DemoTrace trace, PsfLoadOptions options)
     {
         long sourceId = record.Offset;
         if (trace.Log.Count >= options.MaxLogEntries)
@@ -722,6 +723,7 @@ public sealed class PsfDemoTraceProjector
                 ? "User events"
                 : "Kernel / service",
             Cpu = record.Core,
+            ObjectKey = ResolveObjectKey(record, objects),
             SourceId = sourceId,
         });
     }
@@ -750,6 +752,39 @@ public sealed class PsfDemoTraceProjector
 
         if (target == 2) return null;
         return actors.TryGetValue(target, out var actor) ? actor : null;
+    }
+
+    /// <summary>
+    /// First non-actor handle parameter that resolves to a kernel object.
+    /// This is the same association used by Object History, exposed on log
+    /// rows/labels so the Filter view's object groups can hide events.
+    /// </summary>
+    private static string ResolveObjectKey(PsfRecord record,
+        PsfObjectTable objects)
+    {
+        if (objects == null ||
+            !ZephyrEventTable.Events.TryGetValue(record.Code, out Ev ev))
+        {
+            return "";
+        }
+        int words = Math.Min(record.ParamWordCount, ev.Params.Length);
+        for (int i = 0; i < words; i++)
+        {
+            ParamSpec spec = ev.Params[i];
+            if (spec.Virtual) continue;
+            if (spec.Type != PsfParamDataType.Handle &&
+                spec.Type != PsfParamDataType.SpecialHandle &&
+                spec.Type != PsfParamDataType.KnownObjectId)
+            {
+                continue;
+            }
+            ulong handle = record.Params[i];
+            if (!objects.TryGet(handle, out PsfObject obj) || obj.IsActor)
+                continue;
+            return TraceObjectKeys.For(ObjectTypeLabel(obj), obj.Name,
+                obj.Handle);
+        }
+        return "";
     }
 
     private static string ObjectTypeLabel(PsfObject obj)

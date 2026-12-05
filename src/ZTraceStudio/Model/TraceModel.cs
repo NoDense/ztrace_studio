@@ -112,6 +112,13 @@ public sealed class TraceEventLabel
     public string Text = "";
     public EventKind Kind;
     /// <summary>
+    /// Kernel object involved in the event (first non-actor handle
+    /// parameter), as produced by <see cref="TraceObjectKeys"/>. Empty when
+    /// the record does not reference an object. Used by the Filter view's
+    /// object groups.
+    /// </summary>
+    public string ObjectKey = "";
+    /// <summary>
     /// PSF record offset of the source record. Event Log rows and canvas
     /// labels are separate objects for the same record, so this is the
     /// shared identity used for selection sync (0 = unknown).
@@ -134,6 +141,8 @@ public sealed class TraceLogEntry
     public string Category = "";
     /// <summary>CPU/core that produced the record (single-core = 0).</summary>
     public int Cpu;
+    /// <summary>Kernel object key (see <see cref="TraceObjectKeys"/>).</summary>
+    public string ObjectKey = "";
     /// <summary>PSF record offset; shared with the canvas label.</summary>
     public long SourceId;
 }
@@ -204,6 +213,26 @@ public sealed class TraceObject
     public List<TraceObjectStateChange> States = new();
     /// <summary>Actor send/receive/lock operations for Communication Flow.</summary>
     public List<TraceCommunicationEvent> Communications = new();
+
+    /// <summary>Filter identity, shared with <see cref="TraceEventLabel.ObjectKey"/>.</summary>
+    public string Key => TraceObjectKeys.For(Type, Name, Handle);
+}
+
+/// <summary>
+/// Stable key for a kernel object in the Filter view. The readable
+/// "Type: Name" form is persisted in saved filters; unnamed objects fall
+/// back to their handle so two entries never collapse by accident.
+/// </summary>
+public static class TraceObjectKeys
+{
+    public static string For(string type, string name, ulong handle)
+    {
+        if (string.IsNullOrEmpty(type)) type = "Object";
+        string display = string.IsNullOrEmpty(name)
+            ? "0x" + handle.ToString("X")
+            : name;
+        return type + ": " + display;
+    }
 }
 
 /// <summary>
