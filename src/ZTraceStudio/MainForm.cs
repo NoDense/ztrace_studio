@@ -36,6 +36,7 @@ public sealed class MainForm : Form
     private readonly FilterPanel _filter = new();
     private readonly DockedLegendPanel _dockedLegend = new();
     private FinderForm _finder;
+    private QuickFinderForm _quickFinder;
     private TraceOverviewForm _overviewForm;
     private StatisticsReportForm _statisticsReport;
     private readonly List<TraceBookmark> _bookmarks = new();
@@ -445,8 +446,9 @@ public sealed class MainForm : Form
         };
         view.DropDownItems.Insert(0, toolWindows);
 
-        // Official Finder commands: Ctrl+F opens the Finder, F3 / Shift+F3
-        // cycle results and Ctrl+G goes to a timestamp.
+        // Official Finder commands: Ctrl+F opens the Quick Finder over the
+        // trace view, F3 / Shift+F3 cycle results and Ctrl+G goes to a
+        // timestamp. Views > Finder / Show Finder keep the full Finder.
         // Official Events menu location for the Event Log filter/export;
         // File > Export Event Log is kept as a compatibility duplicate.
         var events = new ToolStripMenuItem("&Events");
@@ -459,7 +461,7 @@ public sealed class MainForm : Form
 
         var find = new ToolStripMenuItem("F&ind");
         find.DropDownItems.Add(new ToolStripMenuItem("Find...", null,
-            (_, _) => ShowFinder(), Keys.Control | Keys.F));
+            (_, _) => ShowQuickFinder(), Keys.Control | Keys.F));
         find.DropDownItems.Add(new ToolStripMenuItem("Find Next", null,
             (_, _) => FindNext(), Keys.F3));
         find.DropDownItems.Add(new ToolStripMenuItem("Find Previous", null,
@@ -810,7 +812,7 @@ public sealed class MainForm : Form
         {
             ToolTipText = "Find (Ctrl+F)",
         };
-        find.Click += (_, _) => ShowFinder();
+        find.Click += (_, _) => ShowQuickFinder();
         tools.Items.Add(find);
         return tools;
     }
@@ -1664,6 +1666,10 @@ public sealed class MainForm : Form
         if (_finder != null && !_finder.IsDisposed)
         {
             _finder.SetTrace(_trace);
+        }
+        if (_quickFinder != null && !_quickFinder.IsDisposed)
+        {
+            _quickFinder.SetTrace(_trace);
         }
         _actorInfo.SetTrace(_trace);
         _selection.UpdateSelection(null, _trace);
@@ -2578,6 +2584,10 @@ public sealed class MainForm : Form
         {
             _finder.RefreshTimeFormat();
         }
+        if (_quickFinder != null && !_quickFinder.IsDisposed)
+        {
+            _quickFinder.RefreshTimeFormat();
+        }
         _measureTool?.RefreshTimeFormat();
         _bookmarkOrganizer?.RefreshList();
         if (selection?.Actor != null)
@@ -2741,6 +2751,61 @@ public sealed class MainForm : Form
         }
     }
 
+    private QuickFinderForm EnsureQuickFinder()
+    {
+        if (_quickFinder == null || _quickFinder.IsDisposed)
+        {
+            _quickFinder = new QuickFinderForm();
+            _quickFinder.SetTrace(_trace);
+            // The pin is a saved preference like the official
+            // FinderPinnedByDefault; set it before listening so creation
+            // does not write settings back.
+            _quickFinder.Pinned = _layoutSettings.FinderPinnedByDefault;
+            _quickFinder.ResultActivated += (_, result) =>
+                ActivateFinderResult(result);
+            _quickFinder.PopOutRequested += (_, query) =>
+                PopOutQuickFinder(query);
+            _quickFinder.PinChanged += (_, pinned) =>
+            {
+                _layoutSettings.FinderPinnedByDefault = pinned;
+                SaveUserSettings();
+            };
+        }
+        return _quickFinder;
+    }
+
+    /// <summary>
+    /// Official Find... command: the Quick Finder floats 20 px below the top
+    /// edge of the active view, centered and 80% of its width.
+    /// </summary>
+    private void ShowQuickFinder()
+    {
+        QuickFinderForm quick = EnsureQuickFinder();
+        quick.ShowBar(this, QuickFinderAnchor());
+    }
+
+    private Rectangle QuickFinderAnchor()
+    {
+        Control viewer = _traceDoc.Viewer;
+        if (viewer.IsHandleCreated && viewer.Visible &&
+            viewer.Width > 0 && viewer.Height > 0)
+        {
+            return viewer.RectangleToScreen(viewer.ClientRectangle);
+        }
+        return RectangleToScreen(new Rectangle(0, 0, ClientSize.Width,
+            ClientSize.Height));
+    }
+
+    private void PopOutQuickFinder(string query)
+    {
+        _quickFinder?.HideBar();
+        FinderForm finder = EnsureFinder();
+        finder.SetQuery(query ?? "");
+        if (!finder.Visible) finder.Show(this);
+        else finder.Activate();
+        finder.FocusSearch();
+    }
+
     private FinderForm EnsureFinder()
     {
         if (_finder == null || _finder.IsDisposed)
@@ -2766,6 +2831,7 @@ public sealed class MainForm : Form
 
     private void FindNext()
     {
+        if (FindInOpenQuickFinder(next: true)) return;
         FinderForm finder = EnsureFinder();
         if (!finder.Visible) finder.Show(this);
         if (!finder.FindNext()) finder.FocusSearch();
@@ -2773,9 +2839,33 @@ public sealed class MainForm : Form
 
     private void FindPrevious()
     {
+        if (FindInOpenQuickFinder(next: false)) return;
         FinderForm finder = EnsureFinder();
         if (!finder.Visible) finder.Show(this);
         if (!finder.FindPrevious()) finder.FocusSearch();
+    }
+
+    /// <summary>
+    /// Find Next/Previous from the menu or F3 while the workspace has focus
+    /// follows the Quick Finder once it is open; an open full Finder keeps
+    /// ownership so both windows can coexist.
+    /// </summary>
+    private bool FindInOpenQuickFinder(bool next)
+    {
+        if (_finder != null && !_finder.IsDisposed && _finder.Visible)
+        {
+            return false;
+        }
+        if (_quickFinder == null || _quickFinder.IsDisposed ||
+            !_quickFinder.Visible)
+        {
+            return false;
+        }
+        bool moved = next
+            ? _quickFinder.FindNext()
+            : _quickFinder.FindPrevious();
+        if (!moved) _quickFinder.FocusSearch();
+        return true;
     }
 
     private void AddBookmark()

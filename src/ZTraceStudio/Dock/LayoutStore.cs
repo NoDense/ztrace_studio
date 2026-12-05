@@ -54,6 +54,9 @@ public sealed class ZTraceLayoutSettings
     public bool UserEventLogActor { get; set; }
     public bool UserEventLogTab { get; set; }
 
+    /// <summary>Official Quick Finder "Check to keep open" pin state.</summary>
+    public bool FinderPinnedByDefault { get; set; }
+
     public bool Maximized { get; set; }
 
     /// <summary>Named layout applied by Reset/startup when available.</summary>

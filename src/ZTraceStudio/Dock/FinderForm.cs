@@ -510,7 +510,7 @@ public sealed class FinderForm : Form
         return -1;
     }
 
-    private static bool SameResult(TraceSearchResult a,
+    internal static bool SameResult(TraceSearchResult a,
         TraceSearchResult b)
     {
         if (a == null || b == null || a.Kind != b.Kind) return false;
@@ -599,7 +599,7 @@ public sealed class FinderForm : Form
         _help.SelectionLength = 0;
     }
 
-    private string Describe(TraceSearchResult result)
+    internal static string Describe(TraceSearchResult result)
     {
         switch (result.Kind)
         {
@@ -670,7 +670,7 @@ public sealed class FinderForm : Form
         }
     }
 
-    private static string FormatText(TraceSearchResult result)
+    internal static string FormatText(TraceSearchResult result)
     {
         string clock = TraceFormat.Clock(result.Time);
         switch (result.Kind)
@@ -705,7 +705,7 @@ public sealed class FinderForm : Form
         }
     }
 
-    private static string TypeText(TraceSearchResult result) =>
+    internal static string TypeText(TraceSearchResult result) =>
         result.Kind switch
         {
             TraceSearchKind.Event => "Event",
@@ -715,7 +715,7 @@ public sealed class FinderForm : Form
             _ => "",
         };
 
-    private static string DescriptionText(TraceSearchResult result) =>
+    internal static string DescriptionText(TraceSearchResult result) =>
         result.Kind switch
         {
             TraceSearchKind.Event => result.IsContextSwitch
@@ -736,7 +736,7 @@ public sealed class FinderForm : Form
         _textColumn.Width = Math.Max(200, width);
     }
 
-    private const string HelpText =
+    internal const string HelpText =
         "Events:\r\n" +
         "  event <text>  Find events containing <text> (at least 3 chars).\r\n" +
         "  The whole displayed event text and actor name are searched.\r\n\r\n" +
