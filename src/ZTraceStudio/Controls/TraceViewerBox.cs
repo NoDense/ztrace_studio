@@ -196,8 +196,9 @@ public sealed class TraceViewerBox : Control
     public event EventHandler AddFieldRequested;
     public event EventHandler FieldsSetupRequested;
 
-    /// <summary>Canvas object menu > Object History for this actor.</summary>
+    /// <summary>Canvas object menu > Object History / Blocking Time.</summary>
     public event EventHandler<TraceActor> ObjectHistoryRequested;
+    public event EventHandler<TraceActor> BlockingTimeRequested;
     public event EventHandler ViewOptionsChanged;
 
     /// <summary>Add Bookmark from the canvas context menu (time).</summary>
@@ -3664,6 +3665,11 @@ public sealed class TraceViewerBox : Control
                 {
                     item.Click += (_, _) =>
                         ObjectHistoryRequested?.Invoke(this, menuActor);
+                }
+                else if (label == "Blocking Time Graph")
+                {
+                    item.Click += (_, _) =>
+                        BlockingTimeRequested?.Invoke(this, menuActor);
                 }
                 else
                 {

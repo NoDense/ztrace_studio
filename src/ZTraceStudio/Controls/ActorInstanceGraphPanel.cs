@@ -109,6 +109,27 @@ public sealed class ActorInstanceGraphPanel : Control
     /// <summary>The actor whose instances the graph focuses on.</summary>
     public string PrimaryActorName => _primaryActorName;
 
+    /// <summary>Focuses the graph on one actor (Blocking Time Graph).</summary>
+    public void SelectPrimaryActor(TraceActor actor)
+    {
+        if (_trace == null || actor == null) return;
+        _primaryActorName = actor.Name;
+        _hiddenActors.Clear();
+        foreach (TraceActor other in _trace.Actors)
+        {
+            if (!string.Equals(other.Name, actor.Name,
+                    StringComparison.Ordinal))
+            {
+                _hiddenActors.Add(other.Name);
+            }
+        }
+        _selected = null;
+        _hover = null;
+        _tooltip.Hide(this);
+        PrimaryActorChanged?.Invoke(this, EventArgs.Empty);
+        Invalidate();
+    }
+
     public int VisiblePointCount => _points.Count;
 
     public void SetViewer(TraceViewerBox viewer)

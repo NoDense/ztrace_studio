@@ -26,6 +26,7 @@ public sealed class MainForm : Form
     private readonly CpuLoadDocument _cpuDoc = new();
     private readonly StackUsageDocument _stackDoc = new();
     private readonly ActorInstanceGraphDocument _graphsDoc = new();
+    private readonly BlockingTimeGraphDocument _blockingDoc = new();
     private readonly TraceWarningsDocument _warningsDoc = new();
     private readonly UserEventLogDocument _userEventLog = new();
     private readonly ObjectListDocument _objectListDoc = new();
@@ -582,6 +583,9 @@ public sealed class MainForm : Form
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Actor Instance Graphs", null,
             (_, _) => ShowPanel(_graphsDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Blocking Time Graph", null,
+            (_, _) => ShowPanel(_blockingDoc)));
         views.DropDownItems.Add(new ToolStripSeparator());
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Event Log", null, (_, _) => ShowPanel(_eventLog)));
@@ -962,7 +966,8 @@ public sealed class MainForm : Form
 
     private DockContent[] AllPanels() => new DockContent[]
     {
-        _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _warningsDoc,
+        _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _blockingDoc,
+        _warningsDoc,
         _userEventLog, _objectListDoc, _objectHistoryDoc,
         _performedEvents, _eventLog, _selection, _actorInfo, _filter,
         _dockedLegend,
@@ -998,6 +1003,7 @@ public sealed class MainForm : Form
             case "CPU": return _cpuDoc;
             case "StackUsage": return _stackDoc;
             case "ActorGraphs": return _graphsDoc;
+            case "BlockingTimeGraph": return _blockingDoc;
             case "TraceWarnings": return _warningsDoc;
             case "UserEventLog": return _userEventLog;
             case "ObjectList": return _objectListDoc;
@@ -1324,6 +1330,7 @@ public sealed class MainForm : Form
         _cpuDoc.Panel.SetViewer(_traceDoc.Viewer);
         _stackDoc.Panel.SetViewer(_traceDoc.Viewer);
         _graphsDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _blockingDoc.SetViewer(_traceDoc.Viewer);
         _dockedLegend.SetViewer(_traceDoc.Viewer);
         _dockedLegend.ActorColorChanged += (_, actor) =>
         {
@@ -1342,6 +1349,8 @@ public sealed class MainForm : Form
             _stackDoc.Panel.Invalidate();
             _actorInfo.SetTrace(_trace);
         };
+        _blockingDoc.Panel.InstanceRequested += (_, instance) =>
+            _traceDoc.Viewer.SelectInstance(instance);
         _graphsDoc.Panel.InstanceRequested += (_, instance) =>
             _traceDoc.Viewer.SelectInstance(instance);
         _warningsDoc.WarningActivated += (_, warning) =>
@@ -1395,6 +1404,11 @@ public sealed class MainForm : Form
         {
             ShowPanel(_objectHistoryDoc);
             _objectHistoryDoc.SelectObject(actor.Name);
+        };
+        _traceDoc.Viewer.BlockingTimeRequested += (_, actor) =>
+        {
+            ShowPanel(_blockingDoc);
+            _blockingDoc.SetActor(actor);
         };
         _traceDoc.Viewer.SelectionChanged += (_, e) =>
         {
@@ -1675,6 +1689,7 @@ public sealed class MainForm : Form
         _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _stackDoc.Panel.UpdateTrace(_trace);
         _graphsDoc.Panel.UpdateTrace(_trace, preserveState: live);
+        _blockingDoc.UpdateTrace(_trace, preserveState: live);
         _dockedLegend.SetTrace(_trace);
         _warningsDoc.SetTrace(_trace);
         _userEventLog.SetTrace(_trace);
@@ -2600,6 +2615,7 @@ public sealed class MainForm : Form
         _cpuDoc.Panel.Invalidate();
         _stackDoc.Panel.Invalidate();
         _graphsDoc.RefreshTimeFormat();
+        _blockingDoc.RefreshTimeFormat();
         _warningsDoc.RefreshTimeFormat();
         _objectHistoryDoc.RefreshTimeFormat();
         _userEventLog.RefreshTimeFormat();
