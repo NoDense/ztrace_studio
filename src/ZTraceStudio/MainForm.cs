@@ -141,6 +141,10 @@ public sealed class MainForm : Form
         // Event Log; the Filter panel owns the instance.
         _traceDoc.Viewer.Filter = _filter.Filter;
         _eventLog.Filter = _filter.Filter;
+        _objectListDoc.Filter = _filter.Filter;
+        _objectHistoryDoc.Filter = _filter.Filter;
+        _objectUtilizationDoc.Filter = _filter.Filter;
+        _communicationDoc.Panel.Filter = _filter.Filter;
         _traceDoc.Viewer.Bookmarks = _bookmarks;
         _signalDoc.SetStore(_signalStore);
         _viewPortDoc.Provider = BuildViewPorts;
@@ -1737,6 +1741,10 @@ public sealed class MainForm : Form
         {
             UpdateActorVisibility();
             _eventLog.RefreshView();
+            _objectListDoc.RefreshFilter();
+            _objectHistoryDoc.RefreshFilter();
+            _objectUtilizationDoc.RefreshFilter();
+            _communicationDoc.RefreshFilter();
         };
         SyncHideInactiveMenu();
         SyncDisplayMenus();

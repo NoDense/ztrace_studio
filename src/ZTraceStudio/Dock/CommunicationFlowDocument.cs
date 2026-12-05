@@ -124,6 +124,8 @@ public sealed class CommunicationFlowDocument : DockContent
         UpdateRangeLabel();
     }
 
+    public void RefreshFilter() => Panel.RefreshFilter();
+
     private void UpdateRangeLabel()
     {
         if (Panel.Range is { } range)

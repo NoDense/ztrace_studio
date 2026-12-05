@@ -15,6 +15,10 @@ namespace ZTraceStudio.Dock;
 public sealed class ObjectListDocument : DockContent
 {
     private readonly DataGridView _grid = new();
+    private DemoTrace _trace;
+
+    /// <summary>Shared Filter view state (object groups).</summary>
+    public TraceFilter Filter { get; set; }
 
     public ObjectListDocument()
     {
@@ -93,11 +97,14 @@ public sealed class ObjectListDocument : DockContent
 
     public void SetTrace(DemoTrace trace)
     {
+        _trace = trace;
         _grid.Rows.Clear();
         if (trace == null) return;
         foreach (TraceObject obj in trace.Objects)
         {
             if (obj == null) continue;
+            if (Filter != null && !Filter.IsObjectVisible(obj.Key))
+                continue;
             int index = _grid.Rows.Add(
                 obj.Type,
                 string.IsNullOrEmpty(obj.Name)
@@ -113,6 +120,9 @@ public sealed class ObjectListDocument : DockContent
             _grid.Rows[index].Tag = obj;
         }
     }
+
+    /// <summary>Re-applies the Filter object groups to the current trace.</summary>
+    public void RefreshFilter() => SetTrace(_trace);
 
     public TraceObject SelectedObject =>
         _grid.CurrentRow?.Tag as TraceObject;

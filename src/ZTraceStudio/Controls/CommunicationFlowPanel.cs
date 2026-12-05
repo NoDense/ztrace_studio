@@ -69,6 +69,18 @@ public sealed class CommunicationFlowPanel : Control
         }
     }
 
+    /// <summary>
+    /// Shared Filter view state. Hidden kernel objects are omitted from the
+    /// graph; actor visibility is handled by the lane/legend selection.
+    /// </summary>
+    public TraceFilter Filter { get; set; }
+
+    public void RefreshFilter()
+    {
+        Rebuild();
+        Invalidate();
+    }
+
     public int NodeCount => _nodes.Count;
     public int EdgeCount => _edges.Count;
     public int AllNodeCount => _allNodes.Count;
@@ -251,6 +263,8 @@ public sealed class CommunicationFlowPanel : Control
             List<TraceCommunicationEvent> Events)>();
         foreach (TraceObject candidate in _trace.Objects)
         {
+            if (Filter != null && !Filter.IsObjectVisible(candidate.Key))
+                continue;
             List<TraceCommunicationEvent> events =
                 CommunicationsInRange(candidate);
             if (events.Count > 0)

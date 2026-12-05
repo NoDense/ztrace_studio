@@ -22,6 +22,9 @@ public sealed class ObjectHistoryDocument : DockContent
     private DemoTrace _trace;
     private bool _updating;
 
+    /// <summary>Shared Filter view state (object groups).</summary>
+    public TraceFilter Filter { get; set; }
+
     public ObjectHistoryDocument()
     {
         Text = "Object History";
@@ -151,23 +154,17 @@ public sealed class ObjectHistoryDocument : DockContent
                              .ThenBy(o => o.Name,
                                  StringComparer.Ordinal))
                 {
+                    if (Filter != null &&
+                        !Filter.IsObjectVisible(obj.Key))
+                    {
+                        continue;
+                    }
                     _objects.Items.Add(new ObjectChoice(obj));
                 }
             }
-            int index = 0;
-            if (previous != null)
-            {
-                for (int i = 0; i < _objects.Items.Count; i++)
-                {
-                    if (string.Equals(
-                        ((ObjectChoice)_objects.Items[i]).Object.Name,
-                        previous, StringComparison.Ordinal))
-                    {
-                        index = i;
-                        break;
-                    }
-                }
-            }
+            int index = previous == null ? -1 : FindObject(previous);
+            if (index < 0) index = FirstObjectWithHistory();
+            if (index < 0 && _objects.Items.Count > 0) index = 0;
             if (_objects.Items.Count > 0)
             {
                 _objects.SelectedIndex = index;
@@ -184,6 +181,36 @@ public sealed class ObjectHistoryDocument : DockContent
     {
         if (_trace == null) return;
         RefreshList();
+    }
+
+    /// <summary>Re-applies the Filter object groups to the object list.</summary>
+    public void RefreshFilter() => SetTrace(_trace);
+
+    private int FindObject(string name)
+    {
+        for (int i = 0; i < _objects.Items.Count; i++)
+        {
+            if (string.Equals(
+                ((ObjectChoice)_objects.Items[i]).Object.Name, name,
+                StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int FirstObjectWithHistory()
+    {
+        for (int i = 0; i < _objects.Items.Count; i++)
+        {
+            if (((ObjectChoice)_objects.Items[i]).Object.History.Count >
+                0)
+            {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private void RefreshList()

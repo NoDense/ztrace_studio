@@ -21,6 +21,9 @@ public sealed class ObjectUtilizationDocument : DockContent
     private DemoTrace _trace;
     private bool _updatingObjects;
 
+    /// <summary>Shared Filter view state (object groups).</summary>
+    public TraceFilter Filter { get; set; }
+
     public event EventHandler<double> TimeActivated;
 
     public ObjectUtilizationDocument()
@@ -96,6 +99,11 @@ public sealed class ObjectUtilizationDocument : DockContent
             {
                 foreach (TraceObject obj in trace.Objects)
                 {
+                    if (Filter != null &&
+                        !Filter.IsObjectVisible(obj.Key))
+                    {
+                        continue;
+                    }
                     _object.Items.Add(new ObjectItem(obj));
                 }
             }
@@ -114,12 +122,18 @@ public sealed class ObjectUtilizationDocument : DockContent
 
     public void RefreshTimeFormat() => Panel.RefreshTimeFormat();
 
+    /// <summary>Re-applies the Filter object groups to the dropdown.</summary>
+    public void RefreshFilter() => UpdateTrace(_trace, preserveState: true);
+
     private int FirstObjectWithHistory()
     {
-        if (_trace == null) return -1;
-        for (int i = 0; i < _trace.Objects.Count; i++)
+        for (int i = 0; i < _object.Items.Count; i++)
         {
-            if (_trace.Objects[i].History.Count > 0) return i;
+            if ((_object.Items[i] as ObjectItem)?.Object.History.Count >
+                0)
+            {
+                return i;
+            }
         }
         return -1;
     }
