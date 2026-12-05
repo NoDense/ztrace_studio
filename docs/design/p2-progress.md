@@ -101,3 +101,17 @@ small, probe-verified increments; update this file after every increment.
       `ObjectUtilizationMultiProbe` 7/7, screenshot `object-states-all.png`.
 - [x] Batch 8: Event Log quick filter Apply button/Enter semantics,
       `EventLogProbe` pending/apply counts; screenshots `eventlog-apply.png`.
+
+## Run summary
+
+Closed in this run: legend layout dialog, field actor ordering, semaphore
+lock/signal shape, Event Log channel sources, `.layout` ZIP, Signal
+Templates reset, Object Utilization multi-object legend, Event Log quick
+filter Apply semantics.
+
+Remaining P2 is dominated by large/model-bound items: Trace View
+Split/Merged/Per-Group/Per-Core layouts and per-field settings, interval
+and state-machine fields, activation/object-state-dependent Selection
+Details and overlays, Filter-for-View/sync groups, multi-core semantics,
+fully incremental projection, snapshot acquisition, and official-format
+pixel/layout alignment (Report/Finder/horizontal details).
