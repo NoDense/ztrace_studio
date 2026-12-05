@@ -118,6 +118,8 @@ public sealed class TraceEventLabel
     /// object groups.
     /// </summary>
     public string ObjectKey = "";
+    /// <summary>User-event channel name; empty for non-user events.</summary>
+    public string Channel = "";
     /// <summary>
     /// PSF record offset of the source record. Event Log rows and canvas
     /// labels are separate objects for the same record, so this is the

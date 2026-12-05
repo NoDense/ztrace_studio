@@ -122,7 +122,14 @@ public sealed class UserEventSignalPanel : Control
             if (_basicMode)
             {
                 foreach (UserEventSignal signal in _channelSignals.Values)
+                {
+                    if (Filter != null &&
+                        !Filter.IsChannelVisible(signal.Name))
+                    {
+                        continue;
+                    }
                     yield return signal;
+                }
                 yield break;
             }
             if (_store == null) yield break;
@@ -162,6 +169,20 @@ public sealed class UserEventSignalPanel : Control
     }
 
     public UserEventSignalStore Store => _store;
+
+    /// <summary>Shared Filter view state (user-event channels).</summary>
+    public TraceFilter Filter { get; set; }
+
+    public void RefreshFilter()
+    {
+        Reanalyze();
+        ComputeRange();
+        Invalidate();
+        RangeChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private bool IncludeEntry(TraceLogEntry entry) =>
+        Filter == null || Filter.IsChannelVisible(entry.Channel);
 
     public void UpdateTrace(DemoTrace trace, bool preserveState)
     {
@@ -326,8 +347,9 @@ public sealed class UserEventSignalPanel : Control
     {
         _analysis = _basicMode
             ? UserEventSignalParser.AnalyzeChannels(_trace,
-                _channelSignals)
-            : UserEventSignalParser.Analyze(_trace, _store?.Signals);
+                _channelSignals, IncludeEntry)
+            : UserEventSignalParser.Analyze(_trace, _store?.Signals,
+                IncludeEntry);
         _hover = null;
     }
 

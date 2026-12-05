@@ -176,7 +176,12 @@ public static class UserEventSignalParser
     /// signals still produce curves.
     /// </summary>
     public static UserEventSignalAnalysis Analyze(DemoTrace trace,
-        IEnumerable<UserEventSignal> signals)
+        IEnumerable<UserEventSignal> signals) =>
+        Analyze(trace, signals, null);
+
+    public static UserEventSignalAnalysis Analyze(DemoTrace trace,
+        IEnumerable<UserEventSignal> signals,
+        Func<TraceLogEntry, bool> include)
     {
         var analysis = new UserEventSignalAnalysis();
         if (trace == null) return analysis;
@@ -214,6 +219,7 @@ public static class UserEventSignalParser
         {
             if (entry == null || entry.Kind != EventKind.UserEvent)
                 continue;
+            if (include != null && !include(entry)) continue;
             analysis.UserEventCount++;
             bool matched = false;
             foreach (CompiledSignal item in compiled)
@@ -271,7 +277,12 @@ public static class UserEventSignalParser
     /// channel-to-signal map so legend visibility survives live updates.
     /// </summary>
     public static UserEventSignalAnalysis AnalyzeChannels(DemoTrace trace,
-        IDictionary<string, UserEventSignal> channels)
+        IDictionary<string, UserEventSignal> channels) =>
+        AnalyzeChannels(trace, channels, null);
+
+    public static UserEventSignalAnalysis AnalyzeChannels(DemoTrace trace,
+        IDictionary<string, UserEventSignal> channels,
+        Func<TraceLogEntry, bool> include)
     {
         var analysis = new UserEventSignalAnalysis();
         if (trace == null) return analysis;
@@ -290,6 +301,7 @@ public static class UserEventSignalParser
         {
             if (entry == null || entry.Kind != EventKind.UserEvent)
                 continue;
+            if (include != null && !include(entry)) continue;
             analysis.UserEventCount++;
             if (string.IsNullOrEmpty(entry.Channel) ||
                 !entry.ChannelValue.HasValue)

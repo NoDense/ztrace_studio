@@ -997,6 +997,9 @@ public sealed class EventLogPanel : DockContent
                         string objectKey = row.Entry?.ObjectKey ??
                             row.Event?.ObjectKey ?? "";
                         if (!Filter.IsObjectVisible(objectKey)) continue;
+                        string channel = row.Entry?.Channel ??
+                            row.Event?.Channel ?? "";
+                        if (!Filter.IsChannelVisible(channel)) continue;
                     }
                 }
                 if (text.Length > 0 &&
@@ -2940,6 +2943,26 @@ public sealed class FilterPanel : DockContent
         return count;
     }
 
+    /// <summary>User-event channel leaves currently listed.</summary>
+    public int DisplayedChannelCount
+    {
+        get
+        {
+            int count = 0;
+            foreach (TreeNode node in _actorsTree.Nodes)
+                count += CountChannelNodes(node);
+            return count;
+        }
+    }
+
+    private static int CountChannelNodes(TreeNode node)
+    {
+        int count = node.Tag is ChannelTag ? 1 : 0;
+        foreach (TreeNode child in node.Nodes)
+            count += CountChannelNodes(child);
+        return count;
+    }
+
     public void SetActorSearch(string text) => _search.Text = text ?? "";
 
     /// <summary>
@@ -2962,6 +2985,7 @@ public sealed class FilterPanel : DockContent
                 .OrderBy(a => a.Priority), term);
             AddActorGroup("ISRs", _trace.Actors.Where(a => a.IsIsr)
                 .OrderBy(a => a.Priority), term);
+            AddChannelGroup(term);
             AddObjectGroups(term);
             RefreshGroupStates();
             _actorsTree.ExpandAll();
@@ -2992,6 +3016,47 @@ public sealed class FilterPanel : DockContent
             });
         }
         _actorsTree.Nodes.Add(group);
+    }
+
+    private void AddChannelGroup(string term)
+    {
+        var channels = ChannelNames().ToList();
+        if (channels.Count == 0) return;
+        bool groupMatches = "User Event Channels".IndexOf(term,
+            StringComparison.OrdinalIgnoreCase) >= 0;
+        var matching = channels.Where(channel => term.Length == 0 ||
+                groupMatches ||
+                channel.IndexOf(term,
+                    StringComparison.OrdinalIgnoreCase) >= 0)
+            .ToList();
+        if (matching.Count == 0) return;
+        var group = new TreeNode("User Event Channels")
+        {
+            Tag = new GroupTag(),
+        };
+        foreach (string channel in matching)
+        {
+            group.Nodes.Add(new TreeNode(channel)
+            {
+                Tag = new ChannelTag(channel),
+                Checked = _filter.IsChannelVisible(channel),
+            });
+        }
+        _actorsTree.Nodes.Add(group);
+    }
+
+    private IEnumerable<string> ChannelNames()
+    {
+        if (_trace == null) yield break;
+        foreach (string channel in _trace.Log
+                     .Where(entry => entry.Kind == EventKind.UserEvent &&
+                         !string.IsNullOrEmpty(entry.Channel))
+                     .Select(entry => entry.Channel)
+                     .Distinct()
+                     .OrderBy(name => name, StringComparer.Ordinal))
+        {
+            yield return channel;
+        }
     }
 
     private void AddObjectGroups(string term)
@@ -3065,6 +3130,10 @@ public sealed class FilterPanel : DockContent
         {
             _filter.SetObjectVisible(obj.Key, node.Checked);
         }
+        else if (node.Tag is ChannelTag channelTag)
+        {
+            _filter.SetChannelVisible(channelTag.Name, node.Checked);
+        }
         else if (node.Tag is GroupTag)
         {
             // A partially checked group toggles to fully checked on the
@@ -3106,6 +3175,10 @@ public sealed class FilterPanel : DockContent
             else if (child.Tag is ObjectTag childObject)
             {
                 _filter.SetObjectVisible(childObject.Key, visible);
+            }
+            else if (child.Tag is ChannelTag childChannel)
+            {
+                _filter.SetChannelVisible(childChannel.Name, visible);
             }
             else if (child.Tag is GroupTag)
             {
@@ -3224,7 +3297,10 @@ public sealed class FilterPanel : DockContent
                 if (!IsActorObjectType(obj.Type))
                     _filter.SetObjectVisible(obj.Key, visible);
             }
+            foreach (string channel in ChannelNames())
+                _filter.SetChannelVisible(channel, visible);
             if (visible) _filter.ClearHiddenObjects();
+            if (visible) _filter.ClearHiddenChannels();
         }
         foreach (var value in Enum.GetValues(
                      typeof(TraceEventCategory)))
@@ -3272,6 +3348,7 @@ public sealed class FilterPanel : DockContent
             }
         }
         state.HiddenObjects.AddRange(_filter.HiddenObjects);
+        state.HiddenChannels.AddRange(_filter.HiddenChannels);
         return state;
     }
 
@@ -3281,6 +3358,7 @@ public sealed class FilterPanel : DockContent
         state.HiddenActors ??= new List<string>();
         state.HiddenCategories ??= new List<string>();
         state.HiddenObjects ??= new List<string>();
+        state.HiddenChannels ??= new List<string>();
         if (_trace != null)
         {
             foreach (TraceActor actor in _trace.Actors)
@@ -3293,6 +3371,7 @@ public sealed class FilterPanel : DockContent
             }
         }
         _filter.SetHiddenObjects(state.HiddenObjects);
+        _filter.SetHiddenChannels(state.HiddenChannels);
         foreach (var value in Enum.GetValues(
                      typeof(TraceEventCategory)))
         {
@@ -3467,6 +3546,14 @@ public sealed class FilterPanel : DockContent
         public string Key { get; }
 
         public ObjectTag(string key) { Key = key; }
+    }
+
+    /// <summary>Leaf node for one user-event channel.</summary>
+    private sealed class ChannelTag
+    {
+        public string Name { get; }
+
+        public ChannelTag(string name) { Name = name; }
     }
 
     private sealed class EventTypeItem

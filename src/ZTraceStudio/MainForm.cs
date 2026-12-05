@@ -145,6 +145,7 @@ public sealed class MainForm : Form
         _objectHistoryDoc.Filter = _filter.Filter;
         _objectUtilizationDoc.Filter = _filter.Filter;
         _communicationDoc.Panel.Filter = _filter.Filter;
+        _signalDoc.Panel.Filter = _filter.Filter;
         _traceDoc.Viewer.Bookmarks = _bookmarks;
         _signalDoc.SetStore(_signalStore);
         _viewPortDoc.Provider = BuildViewPorts;
@@ -1745,6 +1746,7 @@ public sealed class MainForm : Form
             _objectHistoryDoc.RefreshFilter();
             _objectUtilizationDoc.RefreshFilter();
             _communicationDoc.RefreshFilter();
+            _signalDoc.Panel.RefreshFilter();
         };
         SyncHideInactiveMenu();
         SyncDisplayMenus();

@@ -34,6 +34,8 @@ public sealed class TraceFilterState
     /// the Filter view's object groups.
     /// </summary>
     public List<string> HiddenObjects { get; set; } = new();
+    /// <summary>Hidden user-event channel names.</summary>
+    public List<string> HiddenChannels { get; set; } = new();
 }
 
 public sealed class TraceFilter
@@ -42,6 +44,8 @@ public sealed class TraceFilter
         new(StringComparer.Ordinal);
     private readonly HashSet<TraceEventCategory> _hiddenCategories = new();
     private readonly HashSet<string> _hiddenObjects =
+        new(StringComparer.Ordinal);
+    private readonly HashSet<string> _hiddenChannels =
         new(StringComparer.Ordinal);
 
     public bool IsActorVisible(TraceActor actor) => actor == null || actor.Visible;
@@ -73,6 +77,31 @@ public sealed class TraceFilter
     }
 
     public void ClearHiddenObjects() => _hiddenObjects.Clear();
+
+    public bool IsChannelVisible(string channel) =>
+        string.IsNullOrEmpty(channel) ||
+        !_hiddenChannels.Contains(channel);
+
+    public IReadOnlyCollection<string> HiddenChannels => _hiddenChannels;
+
+    public void SetChannelVisible(string channel, bool visible)
+    {
+        if (string.IsNullOrEmpty(channel)) return;
+        if (visible) _hiddenChannels.Remove(channel);
+        else _hiddenChannels.Add(channel);
+    }
+
+    public void SetHiddenChannels(IEnumerable<string> channels)
+    {
+        _hiddenChannels.Clear();
+        if (channels == null) return;
+        foreach (string channel in channels)
+        {
+            if (!string.IsNullOrEmpty(channel)) _hiddenChannels.Add(channel);
+        }
+    }
+
+    public void ClearHiddenChannels() => _hiddenChannels.Clear();
 
     public void SetCategoryVisible(TraceEventCategory category, bool visible)
     {
@@ -127,13 +156,15 @@ public sealed class TraceFilter
         label != null &&
         IsActorVisible(label.Actor) &&
         IsCategoryVisible(CategoryOf(label.Kind)) &&
-        IsObjectVisible(label.ObjectKey);
+        IsObjectVisible(label.ObjectKey) &&
+        IsChannelVisible(label.Channel);
 
     public bool IsLogEntryVisible(TraceLogEntry entry) =>
         entry != null &&
         IsActorVisible(entry.Actor) &&
         IsCategoryVisible(CategoryOf(entry.Kind)) &&
-        IsObjectVisible(entry.ObjectKey);
+        IsObjectVisible(entry.ObjectKey) &&
+        IsChannelVisible(entry.Channel);
 
     /// <summary>
     /// Synthesized context-switch rows belong to the Scheduling category.

@@ -659,13 +659,20 @@ public sealed class PsfDemoTraceProjector
         string text = formatter.Format(record);
         if (string.IsNullOrWhiteSpace(text)) return;
 
+        EventKind kind = MapKind(record);
+        string channel = "";
+        if (kind == EventKind.UserEvent)
+        {
+            ResolveUserEventChannel(record, objects, out channel, out _);
+        }
         trace.Events.Add(new TraceEventLabel
         {
             Time = t,
             Actor = actor,
             Text = text,
-            Kind = MapKind(record),
+            Kind = kind,
             ObjectKey = ResolveObjectKey(record, objects),
+            Channel = channel,
             SourceId = sourceId,
         });
     }
