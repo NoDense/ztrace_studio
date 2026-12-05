@@ -20,6 +20,7 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 - **Object List**：PSF 内核对象（Thread/ISR/Mutex/Semaphore/MessageQueue 等）类型、名称、句柄、优先级与栈。
 - **Object History**：对象服务事件与线程优先级变更时间线，双击跳转；Actor Overview 的 Instance Details 增加 Priority Changes 历史。
 - **Blocking Time Graph**：按实例显示阻塞时间（Response−Execution）散点，支持 actor 聚焦、Sync、缩放与实例选择。
+- **Service Call Intensity**：按时间切片统计内核服务调用次数的直方图，支持 Sync、切片数与 Fit。
 - **CPU Load Graphs**：按时间窗口切片、分辨率切换、Histogram / Polygon / Polygon (Per Channel)、Configure Y-Axis、拖拽区间选择、tooltip、选择、缩放与 Trace View 视口同步。
 - **Actor Instance Graphs**：Execution/Response/Interference/Fragmentation/Separation/Period 散点图、Actor 图例过滤、Sync、缩放、点选联动 Trace View。
 - **Trace Warnings**：counter gap 的 Timestamp/CPU/Message/Offset 列表，双击跳转对应时间。
