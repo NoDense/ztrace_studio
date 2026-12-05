@@ -42,6 +42,7 @@ public sealed class RttLiveSession : IDisposable
     private readonly Dictionary<ulong, string> _actorNames = new();
     private readonly Dictionary<ulong, PsfActorInfo> _actorInfo = new();
     private readonly PsfLoadOptions _options;
+    private readonly PsfRecordCache _recordCache = new();
     private readonly int _maxBufferBytes;
     private TcpClient _client;
     private NetworkStream _stream;
@@ -70,6 +71,7 @@ public sealed class RttLiveSession : IDisposable
             MaxEventLabels = 30000,
             MaxLogEntries = 100000,
             KeepLatestLogEntries = true,
+            RecordCache = _recordCache,
         };
     }
 

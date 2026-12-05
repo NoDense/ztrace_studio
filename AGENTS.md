@@ -137,6 +137,7 @@
 - `tools/MultiSelectionDetailsProbe.cs`：验证 Selection Details 多选根节点、head 展开/其余折叠、片段指标根、bookmark 根、区间并存与单选取恢复。
 - `tools/UserEventLogProbe.cs`：用合成 trace 验证 User Events (custom) 的事件筛选、Timestamp/Actor/Tab 格式、Export/Export All、文本/Regex/大小写过滤、行点击/滚动/滚轮、双向选择同步、Views 浮动窗口、settings 持久化与截图。
 - `tools/ObjectListProbe.cs`：加载 demo，验证对象表计数/类型推断（9 Thread + 1 ISR + 6 Mutex）/名称、Object List 五列与 main 行、Views 浮动窗口和截图。
+- `tools/IncrementalParseProbe.cs`：加载 demo 字节，验证记录缓存首次/重复解析与截断后增长解析结果一致、缓存前缀长度增长，并输出耗时。
 - `tools/ObjectHistoryProbe.cs`：加载 demo，验证 projector 对象/优先级历史计数、Object History 对象下拉/事件行/激活时间/时间格式刷新、MainForm 菜单与视图接线，并导出截图。
 - `tools/BlockingTimeProbe.cs`：加载 demo，验证 Blocking Time Graph 的 Interference 指标、默认/指定 actor、范围、MainForm 菜单与截图。
 - `tools/ServiceCallProbe.cs`：加载 demo，验证 Service Call Intensity 的全量/分片计数、Sync 范围、Fit、MainForm 菜单与截图。
@@ -206,7 +207,7 @@
 
 **数据层**
 
-- 增量流式解析：当前每秒 `ToArray` + 全量解析 + 全量投影（O(buffer)）；4 MB 缓冲裁到 2 MB（约 20 s），标签 30k/日志 100k，actor 元数据缓存已避免裁剪后 actor 掉出模型；仍无法在实时视图中回看完整会话，完整会话需 Record 到 `.psf` 或实现增量解析。尾记录静默丢弃后重试。
+- 增量流式解析：已实现记录级增量缓存（`PsfRecordCache` + `PsfDocument.ReadRecordsFrom`；实时会话复用未变前缀，只解析新增记录；session 重启/TrimHistory 通过前缀 FNV 哈希失效；projector 单次解析记录并在两遍处理中复用）。投影仍全量重建（O(buffer)）；demo 2.2 MB 实测单次加载 407–472 ms，其中记录解析约 40 ms，主导成本是投影。4 MB 缓冲裁到 2 MB（约 20 s），标签 30k/日志 100k，actor 元数据缓存已避免裁剪后 actor 掉出模型；仍无法在实时视图中回看完整会话，完整会话需 Record 到 `.psf` 或后续增量投影。尾记录静默丢弃后重试。
 - Mid-stream `TimestampConfig`（0x002）未应用：官方反编译显示有 3/5 参数两种布局，但当前 TraceRecorder 没有 emitter，两个官方 fixture 也无 0x002 记录，缺少可验证数据。
 - 多核语义：projector 使用单一全局 current task，不同核切换会互相污染；Trace View/Event Log 硬编码 CPU 0；TraceStart 的 per-core 参数未用；`.psfs` 多核读取明确拒绝。
 - Zephyr syscall extension 与 mid-stream extension 表未消费（扩展码显示为 `event 0xNNN`）。
@@ -261,6 +262,7 @@
 - 标签动画：`tools/LabelAnimationProbe.exe` 7 项全过——首次布局 `anim=0/last=21` 且计时器停止；视图变化后 `anim=2`、计时器启动；850 ms 后 `anim=0`、计时器停止；标签位置从 `4.887687` 移到 `4.915833`；动画中隐藏视图后计时器停止且状态清空；再次启动动画后切到横向，`anim=0/last=0`；截图 `D:\CrawlerLab\output\label-animation.png`（未纳入仓库）。
 - Fields / Setup Fields：`tools/FieldSetupProbe.exe` 13 项全过——默认单字段 Actors（10 actor 全勾选）；Add Field 生成 Field 2（0 勾选）；显式勾选 Philosopher 0/1 并重命名 Philosophers；Up/Down 调整顺序；切回 Actors 后 8 个勾选且不含 P0/P1、包含 main；Accept 后 Result 两个字段及分配正确；对话框/水平/垂直截图；字段 JSON roundtrip（System + Philosophers）；MainForm 启动读取 settings.json 并应用，`_paintVisibleActors` 首项 main、idle 00。截图 `D:\CrawlerLab\output\field-setup.png`、`field-viewer.png`、`field-viewer-vertical.png`（未纳入仓库）。`TraceViewMenuProbe` 更新后 20 项通过（Add/Setup 已启用）。
 - Trace View 右键 View 子菜单：`tools/TraceViewMenuProbe.exe` 20 项全过——View 子菜单存在，Display Size 4 项（Medium 勾选）、Display Mode 3 项（Gantt 勾选、Merged 禁用）、Show Actor Names/Show Dynamic Legend/Show Events/Show Bookmarks/Show Event Hotspots 默认勾选、Small Fragment Markers/Instance Lines 默认未勾选、Hide Empty 3 项（Never 勾选）、Vertical Looping/Write Fields 禁用、Add Field/Setup Fields 启用；标签命中点 `(460,187)` 为 `k_thread_sched_resume(Philosopher 0)`，关闭 Show Events 后命中为 null；Show Actor Names 关闭/恢复属性与勾选同步；Show Bookmarks 关闭后属性/勾选同步且旗标像素从绿色 `(44,119,48)` 变为黑色 `(0,0,0)`；点击 Display Size=Large、Display Mode=Compact、Hotspots=false、Instance Lines=true、Hide Inactive=Always，ViewOptionsChanged 共 11 次；截图输出 `D:\CrawlerLab\output\trace-view-menu.png`（未纳入仓库）。
+- 增量记录解析：`tools/IncrementalParseProbe.exe` 8 项全过——baseline 196,812 records/10 actors/2,851 labels/1,648 switches；缓存首次/重复解析结果一致且 cache 196,812 records/ParsedLength 2,237,880；截断 75% 流解析 147,596 records/ParsedLength 1,678,408，随后全量流通过缓存增长到 196,812 records，结果与 baseline 完全一致。耗时：baseline 580 ms、首次缓存 446 ms、重复缓存 407 ms、增长 472 ms（记录解析约 40 ms，投影占主导）。
 - Service Call Intensity：`tools/ServiceCallProbe.exe` 6 项全过——demo 服务事件 194,001 条（Call/Block/Return/Timeout/Error），20/50 片总数不变；Sync 到 1.501..2.501 窗口后 9,016 条；Fit 回 0.501..14.460/194,001；MainForm Views 菜单接线；截图 `D:\CrawlerLab\output\service-call-intensity.png`（未纳入仓库）。
 - Blocking Time Graph：`tools/BlockingTimeProbe.exe` 5 项全过——默认 Philosopher 1/Interference/18 点，`SetActor(Philosopher 0)` 后标题 `Blocking Time Graph - Philosopher 0`/15 点，Fit 范围 0.501..14.460，MainForm Views 菜单接线；截图 `D:\CrawlerLab\output\blocking-time.png`（未纳入仓库）。
 - Object History：`tools/ObjectHistoryProbe.exe` 8 项全过——Fork 0 历史 52 条、11 个对象有历史、Philosopher 0 16 次优先级变更且最终 prio 3；Object History 下拉 16 个对象/52 行/`Showing 52 event(s)`，首行 `k_mutex_init(Fork 0) returned 0`；激活返回 0.539673；Native Ticks 首行 `1255`，切回 Human 为 `0:00.038.300`；MainForm Views 菜单 `Object History` 且下拉 16 项。截图 `D:\CrawlerLab\output\object-history.png`（未纳入仓库）。`ActorOverviewEventsProbe` 11 项（含 Priority Changes 节点）通过。

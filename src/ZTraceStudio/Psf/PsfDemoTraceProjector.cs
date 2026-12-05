@@ -33,6 +33,7 @@ public sealed class PsfDemoTraceProjector
             objects.ObserveEntry(entry);
         }
         SeedActorCache(objects, options.ActorCache);
+        List<PsfRecord> records = LoadRecords(doc, options.RecordCache);
 
         var firstConverter = new PsfTimestampConverter(doc.Header.Timestamp);
         double minTime = double.PositiveInfinity;
@@ -42,7 +43,7 @@ public sealed class PsfDemoTraceProjector
         var stamps = new List<TraceRecordStamp>();
         int recordCount = 0;
 
-        foreach (var record in doc.ReadRecords())
+        foreach (var record in records)
         {
             recordCount++;
             objects.Observe(record);
@@ -125,7 +126,7 @@ public sealed class PsfDemoTraceProjector
         var fragmentStart = new Dictionary<ulong, double>();
         var formatter = new PsfEventFormatter(objects, doc.Header.WordWidth);
 
-        foreach (var record in doc.ReadRecords())
+        foreach (var record in records)
         {
             double t = converter.ToSeconds(record.RawTimestamp);
             tracker.Observe(record, t, current);
@@ -276,6 +277,63 @@ public sealed class PsfDemoTraceProjector
                 });
             }
             break;
+        }
+    }
+
+    /// <summary>
+    /// Returns the complete record list, reusing the live cache when the
+    /// retained byte prefix is unchanged. Parsing new bytes is the only
+    /// incremental part; projection still rebuilds the trace (documented).
+    /// </summary>
+    private static List<PsfRecord> LoadRecords(PsfDocument doc,
+        PsfRecordCache cache)
+    {
+        if (cache == null)
+        {
+            return doc.ReadRecordsFrom(doc.EventDataOffset, out _);
+        }
+        byte[] data = doc.Data;
+        if (cache.Records.Count > 0 &&
+            cache.EventDataOffset == doc.EventDataOffset &&
+            cache.ParsedLength > 0 &&
+            cache.ParsedLength <= data.Length &&
+            HashPrefix(data, cache.ParsedLength) == cache.PrefixHash)
+        {
+            if (data.Length > cache.ParsedLength)
+            {
+                int start = cache.ParsedLength;
+                List<PsfRecord> appended = doc.ReadRecordsFrom(start,
+                    out int end);
+                if (end > start)
+                {
+                    cache.Records.AddRange(appended);
+                    cache.ParsedLength = end;
+                    cache.PrefixHash = HashPrefix(data, end);
+                }
+            }
+            return cache.Records;
+        }
+
+        List<PsfRecord> full = doc.ReadRecordsFrom(doc.EventDataOffset,
+            out int fullEnd);
+        cache.Records = full;
+        cache.ParsedLength = Math.Max(fullEnd, doc.EventDataOffset);
+        cache.EventDataOffset = doc.EventDataOffset;
+        cache.PrefixHash = HashPrefix(data, cache.ParsedLength);
+        return full;
+    }
+
+    private static ulong HashPrefix(byte[] data, int length)
+    {
+        unchecked
+        {
+            ulong hash = 14695981039346656037UL;
+            for (int i = 0; i < length; i++)
+            {
+                hash ^= data[i];
+                hash *= 1099511628211UL;
+            }
+            return hash;
         }
     }
 
