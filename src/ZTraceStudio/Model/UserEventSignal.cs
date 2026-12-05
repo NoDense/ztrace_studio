@@ -265,6 +265,61 @@ public static class UserEventSignalParser
         return analysis;
     }
 
+    /// <summary>
+    /// Official basic signal plot: one curve per user-event channel, using
+    /// the first numeric argument of each event. The caller owns the
+    /// channel-to-signal map so legend visibility survives live updates.
+    /// </summary>
+    public static UserEventSignalAnalysis AnalyzeChannels(DemoTrace trace,
+        IDictionary<string, UserEventSignal> channels)
+    {
+        var analysis = new UserEventSignalAnalysis();
+        if (trace == null) return analysis;
+        if (channels == null)
+            throw new ArgumentNullException(nameof(channels));
+        Color[] palette =
+        {
+            Color.FromArgb(0x1E, 0x88, 0xE5),
+            Color.FromArgb(0xD8, 0x1B, 0x60),
+            Color.FromArgb(0x43, 0xA0, 0x47),
+            Color.FromArgb(0xFB, 0x8C, 0x00),
+            Color.FromArgb(0x8E, 0x24, 0xAA),
+            Color.FromArgb(0x00, 0x89, 0x7B),
+        };
+        foreach (TraceLogEntry entry in trace.Log)
+        {
+            if (entry == null || entry.Kind != EventKind.UserEvent)
+                continue;
+            analysis.UserEventCount++;
+            if (string.IsNullOrEmpty(entry.Channel) ||
+                !entry.ChannelValue.HasValue)
+            {
+                analysis.NoValue.Add(entry);
+                continue;
+            }
+            if (!channels.TryGetValue(entry.Channel,
+                    out UserEventSignal signal))
+            {
+                signal = new UserEventSignal
+                {
+                    Name = entry.Channel,
+                    Color = palette[channels.Count % palette.Length],
+                    ExampleData = entry.Text,
+                };
+                channels[entry.Channel] = signal;
+            }
+            analysis.Samples.Add(new UserEventSignalSample
+            {
+                Time = entry.Time,
+                Value = entry.ChannelValue.Value,
+                Entry = entry,
+                Signal = signal,
+            });
+            analysis.MatchedEventCount++;
+        }
+        return analysis;
+    }
+
     internal static bool TryParseValue(UserEventSignalMatchType type,
         string value, out double number)
     {

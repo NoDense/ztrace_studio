@@ -19,6 +19,9 @@ public sealed class UserEventSignalDocument : DockContent
 
     private readonly ToolStripTextBox _range = new();
     private readonly ToolStripButton _sync = new();
+    private readonly ToolStripMenuItem _basicModeItem;
+    private readonly ToolStripMenuItem _advancedModeItem;
+    private readonly ToolStripMenuItem _setupItem;
     private UserEventSignalSetupForm _setupForm;
 
     public event EventHandler<TraceLogEntry> EventActivated;
@@ -84,13 +87,33 @@ public sealed class UserEventSignalDocument : DockContent
         syncItem.Click += (_, _) => _sync.Checked = syncItem.Checked;
         var setup = new ToolStripMenuItem("Signal Setup...");
         setup.Click += (_, _) => ShowSignalSetup();
+        _basicModeItem = new ToolStripMenuItem("Basic Channels")
+        {
+            CheckOnClick = true,
+        };
+        _advancedModeItem = new ToolStripMenuItem("Advanced Signals")
+        {
+            CheckOnClick = true,
+            Checked = true,
+        };
+        _basicModeItem.Click += (_, _) => SetBasicMode(true);
+        _advancedModeItem.Click += (_, _) => SetBasicMode(false);
+        _setupItem = setup;
         view.DropDownItems.Add(fit);
+        view.DropDownItems.Add(new ToolStripSeparator());
+        view.DropDownItems.Add(_basicModeItem);
+        view.DropDownItems.Add(_advancedModeItem);
         view.DropDownItems.Add(new ToolStripSeparator());
         view.DropDownItems.Add(syncItem);
         view.DropDownItems.Add(new ToolStripSeparator());
         view.DropDownItems.Add(setup);
         view.DropDownOpening += (_, _) =>
+        {
             syncItem.Checked = _sync.Checked;
+            _basicModeItem.Checked = Panel.BasicMode;
+            _advancedModeItem.Checked = !Panel.BasicMode;
+            _setupItem.Enabled = !Panel.BasicMode;
+        };
 
         tools.Items.Add(zoomOut);
         tools.Items.Add(zoomIn);
@@ -115,6 +138,17 @@ public sealed class UserEventSignalDocument : DockContent
 
     public void UpdateTrace(DemoTrace trace, bool preserveState) =>
         Panel.UpdateTrace(trace, preserveState);
+
+    public bool BasicMode => Panel.BasicMode;
+
+    public void SetBasicMode(bool basic)
+    {
+        Panel.BasicMode = basic;
+        _basicModeItem.Checked = basic;
+        _advancedModeItem.Checked = !basic;
+        _setupItem.Enabled = !basic;
+        UpdateRange();
+    }
 
     /// <summary>Refreshes the range/clock text after a Time Format change.</summary>
     public void RefreshTimeFormat()

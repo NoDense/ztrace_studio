@@ -33,6 +33,8 @@ public sealed class UserEventSignalPanel : Control
     };
     private readonly Timer _tooltipTimer = new() { Interval = 350 };
     private readonly HashSet<UserEventSignal> _hidden = new();
+    private readonly Dictionary<string, UserEventSignal> _channelSignals =
+        new(StringComparer.Ordinal);
     private readonly List<DrawnSample> _drawn = new();
     private readonly List<LegendHit> _legendHits = new();
 
@@ -41,6 +43,7 @@ public sealed class UserEventSignalPanel : Control
     private UserEventSignalStore _store;
     private UserEventSignalAnalysis _analysis = new();
     private bool _syncToView = true;
+    private bool _basicMode;
     private double _ownStart;
     private double _ownEnd;
     private double _rangeStart;
@@ -85,7 +88,54 @@ public sealed class UserEventSignalPanel : Control
     public UserEventSignalAnalysis Analysis => _analysis;
     public int SampleCount => _analysis.Samples.Count;
     public int NoValueEventCount => _analysis.NoValue.Count;
-    public int SignalCount => _store?.Signals.Count ?? 0;
+    public int SignalCount => _basicMode
+        ? _channelSignals.Count
+        : _store?.Signals.Count ?? 0;
+
+    /// <summary>
+    /// Official basic channel mode: one curve per user-event channel using
+    /// its first numeric argument, instead of regex-configured signals.
+    /// </summary>
+    public bool BasicMode
+    {
+        get => _basicMode;
+        set
+        {
+            if (_basicMode == value) return;
+            _basicMode = value;
+            _hidden.Clear();
+            ResetHover();
+            Reanalyze();
+            ComputeRange();
+            Invalidate();
+            RangeChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public IEnumerable<UserEventSignal> ChannelSignals =>
+        _channelSignals.Values;
+
+    private IEnumerable<UserEventSignal> AllSignals
+    {
+        get
+        {
+            if (_basicMode)
+            {
+                foreach (UserEventSignal signal in _channelSignals.Values)
+                    yield return signal;
+                yield break;
+            }
+            if (_store == null) yield break;
+            foreach (UserEventSignal signal in _store.Signals)
+                yield return signal;
+        }
+    }
+
+    private void ResetHover()
+    {
+        _hover = null;
+        _tooltip.Hide(this);
+    }
 
     public void SetViewer(TraceViewerBox viewer)
     {
@@ -116,6 +166,11 @@ public sealed class UserEventSignalPanel : Control
     public void UpdateTrace(DemoTrace trace, bool preserveState)
     {
         _trace = trace;
+        if (!preserveState || trace == null)
+        {
+            _channelSignals.Clear();
+            if (_basicMode) _hidden.Clear();
+        }
         _hover = null;
         _tooltip.Hide(this);
         if (trace != null)
@@ -249,6 +304,7 @@ public sealed class UserEventSignalPanel : Control
 
     private void Store_Changed(object sender, EventArgs e)
     {
+        if (_basicMode) return;
         var present = new HashSet<UserEventSignal>(
             _store?.Signals ?? Array.Empty<UserEventSignal>());
         _hidden.RemoveWhere(signal => !present.Contains(signal));
@@ -268,8 +324,10 @@ public sealed class UserEventSignalPanel : Control
 
     private void Reanalyze()
     {
-        _analysis = UserEventSignalParser.Analyze(_trace,
-            _store?.Signals);
+        _analysis = _basicMode
+            ? UserEventSignalParser.AnalyzeChannels(_trace,
+                _channelSignals)
+            : UserEventSignalParser.Analyze(_trace, _store?.Signals);
         _hover = null;
     }
 
@@ -517,8 +575,7 @@ public sealed class UserEventSignalPanel : Control
 
     private IEnumerable<UserEventSignal> VisibleSignals()
     {
-        if (_store == null) yield break;
-        foreach (UserEventSignal signal in _store.Signals)
+        foreach (UserEventSignal signal in AllSignals)
         {
             if (signal != null && !_hidden.Contains(signal))
                 yield return signal;
@@ -575,9 +632,9 @@ public sealed class UserEventSignalPanel : Control
         int y = _plot.Top + 2;
         using var labelBrush = new SolidBrush(TextColor);
         using var hiddenBrush = new SolidBrush(Color.FromArgb(150, TextColor));
-        if (_store != null)
+        if (_store != null || _basicMode)
         {
-            foreach (UserEventSignal signal in _store.Signals)
+            foreach (UserEventSignal signal in AllSignals)
             {
                 if (signal == null) continue;
                 if (y + 15 > _plot.Bottom) break;

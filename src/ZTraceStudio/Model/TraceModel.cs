@@ -141,6 +141,16 @@ public sealed class TraceLogEntry
     public string Category = "";
     /// <summary>CPU/core that produced the record (single-core = 0).</summary>
     public int Cpu;
+    /// <summary>
+    /// User-event channel name (StringHandle usage Channel), used by the
+    /// basic User Event Signal Plot. Empty for non-user events.
+    /// </summary>
+    public string Channel = "";
+    /// <summary>
+    /// First numeric user-event data argument for the basic signal plot;
+    /// null when the event has no channel/value.
+    /// </summary>
+    public double? ChannelValue;
     /// <summary>Kernel object key (see <see cref="TraceObjectKeys"/>).</summary>
     public string ObjectKey = "";
     /// <summary>PSF record offset; shared with the canvas label.</summary>

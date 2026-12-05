@@ -687,6 +687,13 @@ public sealed class PsfDemoTraceProjector
 
         var actor = ResolveEventActor(record, current, actors);
         EventKind kind = MapKind(record);
+        string channel = "";
+        double? channelValue = null;
+        if (kind == EventKind.UserEvent)
+        {
+            ResolveUserEventChannel(record, objects, out channel,
+                out channelValue);
+        }
         trace.Log.Add(new TraceLogEntry
         {
             Time = t,
@@ -698,6 +705,8 @@ public sealed class PsfDemoTraceProjector
                 ? "User events"
                 : "Kernel / service",
             Cpu = record.Core,
+            Channel = channel,
+            ChannelValue = channelValue,
             ObjectKey = ResolveObjectKey(record, objects),
             SourceId = sourceId,
         });
@@ -760,6 +769,53 @@ public sealed class PsfDemoTraceProjector
                 obj.Handle);
         }
         return "";
+    }
+
+    /// <summary>
+    /// Basic User Event Signal Plot data: the Channel StringHandle and the
+    /// first numeric argument after it. Events without a value (0x090/0x091
+    /// or a message-only record) keep ChannelValue null.
+    /// </summary>
+    private static void ResolveUserEventChannel(PsfRecord record,
+        PsfObjectTable objects, out string channel, out double? value)
+    {
+        channel = "";
+        value = null;
+        if (objects == null ||
+            !ZephyrEventTable.Events.TryGetValue(record.Code, out Ev ev))
+        {
+            return;
+        }
+        int words = Math.Min(record.ParamWordCount, ev.Params.Length);
+        bool valueSeen = false;
+        for (int i = 0; i < words; i++)
+        {
+            ParamSpec spec = ev.Params[i];
+            if (spec.Virtual) continue;
+            if (!valueSeen && spec.Use == PsfParamUsage.Channel &&
+                spec.Type == PsfParamDataType.StringHandle)
+            {
+                channel = objects.Resolve(record.Params[i]);
+                continue;
+            }
+            if (!valueSeen &&
+                (spec.Use == PsfParamUsage.PrintfArgStart ||
+                 spec.Use == PsfParamUsage.Arg))
+            {
+                switch (spec.Type)
+                {
+                    case PsfParamDataType.UInt32:
+                        value = (uint)record.Params[i];
+                        valueSeen = true;
+                        break;
+                    case PsfParamDataType.Int32:
+                    case PsfParamDataType.NegInt32:
+                        value = unchecked((int)(uint)record.Params[i]);
+                        valueSeen = true;
+                        break;
+                }
+            }
+        }
     }
 
     private static string ObjectTypeLabel(PsfObject obj)
