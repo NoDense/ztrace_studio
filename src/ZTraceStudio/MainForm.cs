@@ -1619,6 +1619,18 @@ public sealed class MainForm : Form
             ShowPanel(_blockingDoc);
             _blockingDoc.SetActor(actor);
         };
+        _traceDoc.Viewer.ActorOverviewRequested += (_, actor) =>
+        {
+            ShowPanel(_actorInfo);
+            _actorInfo.ShowActor(actor);
+        };
+        _traceDoc.Viewer.InstanceDetailsRequested += (_, selection) =>
+        {
+            if (selection?.Actor == null) return;
+            ShowPanel(_actorInfo);
+            _actorInfo.ShowActor(selection.Actor,
+                selection.Fragment?.Start ?? selection.Time);
+        };
         _traceDoc.Viewer.SelectionChanged += (_, e) =>
         {
             _selection.UpdateSelections(

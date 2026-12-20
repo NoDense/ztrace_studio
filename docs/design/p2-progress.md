@@ -17,7 +17,8 @@ small, probe-verified increments; update this file after every increment.
 ### Trace View
 
 - [ ] Split / Merged / Per-Core / Per-Group Gantt / Vertical Looping.
-- [ ] Flat leader geometry.
+- [x] Flat leader geometry (vertical Flat anchors label connectors on the
+      pooled centre lane; Gantt keeps the actor-column anchor).
 - [ ] Per-field DisplayMode (Compact/Merge real semantics).
 - [ ] Per-field DisplaySize / marker toggles / field header buttons.
 - [ ] Secondary (cross-instance) 40 px label slots.
@@ -28,8 +29,10 @@ small, probe-verified increments; update this file after every increment.
       Write Fields to Log.
 - [x] Field actor ordering (Move Up/Move Down in Field Setup).
 - [ ] Overlays: Data Event Markers, Activated By.
-- [ ] Canvas object views: Instance Details / Actor Overview /
-      Object Statistics; instance overlap and activation commands.
+- [x] Canvas actor menu: Actor Overview and Instance Details open Actor
+      Overview and focus the actor / containing instance.
+- [ ] Canvas object views: Object Statistics; instance overlap and
+      activation commands.
 - [ ] Group Actors By Process.
 - [ ] Horizontal per-instance actor names density, top axis text labels,
       pagination/grid geometry.
@@ -101,6 +104,11 @@ small, probe-verified increments; update this file after every increment.
       `ObjectUtilizationMultiProbe` 7/7, screenshot `object-states-all.png`.
 - [x] Batch 8: Event Log quick filter Apply button/Enter semantics,
       `EventLogProbe` pending/apply counts; screenshots `eventlog-apply.png`.
+- [x] Batch 9: vertical Flat label leader now anchors on the pooled centre
+      lane (`EventLeaderAnchorX`); actor context menu's Actor Overview /
+      Instance Details now open Actor Overview and focus the actor / the
+      instance at the menu context time. `FlatLeaderObjectMenuProbe` 10/10,
+      screenshot `ztrace_flat_leader_probe.png` (temp).
 
 ## Run summary
 

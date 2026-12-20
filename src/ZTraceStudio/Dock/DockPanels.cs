@@ -2299,6 +2299,23 @@ public sealed class ActorInformationPanel : DockContent
         }
     }
 
+    /// <summary>
+    /// Focuses an actor from the canvas object menu. With a time from the
+    /// menu context the containing instance is selected in the Instance
+    /// Details tree; otherwise the actor summary is shown.
+    /// </summary>
+    public void ShowActor(TraceActor actor, double? selectTime = null)
+    {
+        if (actor == null || _trace == null) return;
+        TraceActor target = _trace.Actors.Contains(actor)
+            ? actor
+            : _trace.Actors.FirstOrDefault(a => string.Equals(
+                a.Name, actor.Name, StringComparison.Ordinal));
+        if (target == null) return;
+        SelectComboActor(target);
+        SetActor(target, selectTime);
+    }
+
     private void SelectComboActor(TraceActor actor)
     {
         _updating = true;

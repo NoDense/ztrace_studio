@@ -218,6 +218,9 @@ public sealed class TraceViewerBox : Control
     /// <summary>Canvas object menu > Object History / Blocking Time.</summary>
     public event EventHandler<TraceActor> ObjectHistoryRequested;
     public event EventHandler<TraceActor> BlockingTimeRequested;
+    /// <summary>Canvas object menu > Actor Overview / Instance Details.</summary>
+    public event EventHandler<TraceActor> ActorOverviewRequested;
+    public event EventHandler<TraceSelectionEventArgs> InstanceDetailsRequested;
     public event EventHandler ViewOptionsChanged;
 
     /// <summary>Add Bookmark from the canvas context menu (time).</summary>
@@ -2218,7 +2221,7 @@ public sealed class TraceViewerBox : Control
             var box = new RectangleF((float)labelLeft,
                 (float)(displayY - 8), (float)boxWidth, (float)boxHeight);
 
-            double eventX = actorCol.Center;
+            double eventX = EventLeaderAnchorX(actorCol.Center);
             bool focused = (_selection?.Label != null &&
                 ReferenceEquals(ev, _selection.Label)) ||
                 (_hoverLabel != null &&
@@ -2255,6 +2258,18 @@ public sealed class TraceViewerBox : Control
                 (float)(_eventRight - size.Width - 4), 4f);
             DrawEventHotspots(g, start, end, all);
         }
+    }
+
+    /// <summary>
+    /// The label connector must end on the actor's drawn column. Flat mode
+    /// stacks every actor into the single centre lane (DrawVerticalFragments),
+    /// so the old actor-column centre pointed the leader at an empty lane.
+    /// </summary>
+    private double EventLeaderAnchorX(double actorColumnCenter)
+    {
+        return _mode == TraceViewMode.Flat
+            ? (_scheduleLeft + _scheduleRight) / 2.0
+            : actorColumnCenter;
     }
 
     /// <summary>
@@ -3911,6 +3926,17 @@ public sealed class TraceViewerBox : Control
                 {
                     item.Click += (_, _) =>
                         BlockingTimeRequested?.Invoke(this, menuActor);
+                }
+                else if (label == "Actor Overview")
+                {
+                    item.Click += (_, _) =>
+                        ActorOverviewRequested?.Invoke(this, menuActor);
+                }
+                else if (label == "Instance Details")
+                {
+                    TraceSelectionEventArgs detail = context;
+                    item.Click += (_, _) =>
+                        InstanceDetailsRequested?.Invoke(this, detail);
                 }
                 else
                 {
