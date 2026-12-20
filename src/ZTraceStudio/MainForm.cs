@@ -155,9 +155,13 @@ public sealed class MainForm : Form
         ApplyStoredPreferences();
 
         MainMenuStrip = BuildMenu();
+        // WinForms lays docked controls out from the last-added child to
+        // the first. The Fill dock must therefore be added first (it is
+        // laid out last) or the toolbars/status bar overlap the top of the
+        // DockPanel and cover every pane caption / document tab strip there.
+        Controls.Add(_dock);
         Controls.Add(BuildToolBar());
         Controls.Add(BuildStatusBar());
-        Controls.Add(_dock);
         Controls.Add(MainMenuStrip);
         SetOrientation(_layoutSettings.VerticalView);
         SetMode(_layoutSettings.ViewMode);

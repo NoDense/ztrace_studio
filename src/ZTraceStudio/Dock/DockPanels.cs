@@ -24,8 +24,10 @@ public sealed class TraceViewDocument : DockContent
         Text = "Trace View - Vertical";
         TabText = "Trace View - Vertical";
         HideOnClose = true;
-        CloseButton = false;
-        CloseButtonVisible = false;
+        // The VS2013 document strip always paints an X on the active tab;
+        // the main view now honours it (HideOnClose) and reopens from Views.
+        CloseButton = true;
+        CloseButtonVisible = true;
         BackColor = Color.White;
         Padding = new Padding(4);
         Viewer = new TraceViewerBox { Dock = DockStyle.Fill };

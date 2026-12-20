@@ -29,6 +29,7 @@
 ### 外壳与 UI
 
 - DockPanelSuite 主界面：Trace View、CPU Load Graphs、Event Log、Selection Details、Actor Overview（内部扩展）、Filter 面板；面板可关闭并从 Views / View > Tool Windows 重开。
+- 子面板单独关闭修复（2026-12-21）：MainForm 先 `Controls.Add(_dock)` 再添加 ToolStrip / StatusStrip / MenuStrip——WinForms 按“后添加先布局”，Fill 的 DockPanel 必须最先添加才最后拿剩余区域。此前 DockPanel 位于工具栏/状态栏之下：工具栏盖住顶部 29 px（正好是所有顶部 PaneCaption 与 Document tab strip），状态栏盖住底部 22 px，用户看不到这些窗格的关闭按钮，表现为子面板无法单独关闭。修复后各窗格标题、页签条及其 X 可见；每个面板（含多页签组中的活动页）可单独隐藏、其他面板不受影响、可从 Views 菜单重开。TraceViewDocument 的 CloseButton/CloseButtonVisible 也改为 true（HideOnClose）：VS2013 主题对活动 Document 页签无条件画 X，原先 pinned 的 Trace View 页签会显示一个点了没反应的 X。回归：tools/PanelCloseProbe.cs。
 - GDI+ Trace View（垂直）：24 px actor 列、17 px 条厚、4 px inset、LightGray/White 时间带、Arial 8 标签、30/40 px 标签槽、虚线连接、35 px 切线三次 Bezier、按 EventKind 填色/边框、4 圈蓝色选中辉光；固定泳道宽度、所有可见线程始终显示。标签显示位置按官方 `i8` 的 750 ms ease-out-sine 动画过渡（首次出现立即放置，缩放/平移/布局变化从上一显示位置滑到新目标；横向共用同一动画状态，方向切换清空）。
 - 横向 Trace View：官方 `kj.an` + `i8` 布局移植——泳道下方事件标签条、旋转 90° 文字、4+30 px slot、虚线事件连接、S 形引线、垂直时间带、顶部刻度尺、右侧 168 px Dynamic actor 图例字段（色块/名称/优先级/显隐勾选，右键 Show All / Show None / Show Only <actor>，Background 无图例且名字画进泳道）、Dynamic 顶部旋转 Actor Names 名带（每 actor 首个可见实例一个旋转名字框 + 引线/圆点，重叠框沿 X 展开；Show Actor Names 关闭时隐藏）、底部时间轴（文字标签保留）、标签/泳道选中联动；窗口过矮时标签条折叠为热点条。
 - Actors 菜单显隐；隐藏 actor 完全移除泳道，时间带背景保留，不出现收窄列。
@@ -143,6 +144,7 @@
 - `tools/EventIndexProbe.cs`：验证 TraceRecordStamp 数量、Event Index 起止/解析/roundtrip/越界、忽略 offset、无 stamps 回退、菜单启用、Event Log 首行索引与画布截图。
 - `tools/CpuLoadProbe.cs`：加载 demo，导出 Histogram/Polygon/Polygon (Per Channel)/手动 Y 轴截图，并模拟空白拖拽验证 Trace View 时间区间与单击清除。
 - `tools/CpuSyncProbe.cs`：验证 CPU Load 的 Sync 拆分按钮高亮/主按钮切换/菜单恢复、Sync with Trace View 与 Reset all views to default View Port（Trace View、CPU own range、Actor Graphs 全量恢复、状态栏）及 toolbar 截图。
+- `tools/PanelCloseProbe.cs`：验证 DockPanel 位于工具栏与状态栏之间（此前被覆盖）；autosave 布局下所有 Document tab strip / PaneCaption 不被工具栏遮挡并暴露关闭按钮；通过真实 caption 关闭按钮 OnClick、tab strip TryCloseTab 与逐面板 CloseContent 单独关闭每个面板且其它面板保持、可从 Views/ShowPanel 重开（含主 Trace View）。
 - `tools/ActorGraphProbe.cs`：加载 demo，导出 Execution/Response/Fragmentation/Separation/Period 图，验证点选实例、图例开关、Zoom/Fit、MainForm 标题/显示/范围同步。
 - `tools/ActorDataProbe.cs`：加载 demo，验证 Export Actor Data 文件内容（统计/TAB/SPACE）、默认全选、Name filter 与对话框布局截图。
 - `tools/WarningsProbe.cs`：复制 demo 并把中段起所有记录 count +2 制造一次 counter gap，验证 warning 时间/文本、视图行、双击事件与截图。
@@ -390,6 +392,7 @@
 - Trace Overview：demo 元数据 source 全路径、Platform `Zephyr-v3.0.0`、PSF `0x0A`、word 4、records 196812、freq 32768 Hz、objects 16；注入 2 warnings/2 bookmarks 后树计数正确，Timeline 0:00.000.000/0:13.958.313，Warnings 0:01.000.000/0:02.000.000，Bookmarks 0:00.500.000/0:01.500.000，窗口截图验证。
 - Event Log Start/End 与标记：probe 验证首/末行为 `=== Trace Start ===`（0.501373 s）/ `=== Trace End ===`（14.459686 s），关闭 Show Start and End 后回到 197,204 行；截图验证 Event Text 左侧事件类型色条与文本不重叠，Actor 列隐藏时 actor 标记生效。
 - 工作区/布局：`tools/WorkspaceProbe.cs` in-process 验证 settings.json 的 Large/Compact/横向/Flat/背景图例/Small Markers/Auto hide 与 Event Log 列显隐/Sync 恢复；Recent Traces 菜单与 `--open` 正确写入并置顶（缺失路径提示后移除）；Trace View PNG 导出（1121×616）；启动 autosave 恢复、Reset/命名布局换新 DockPanel 后 6 个内容、布局外的 Stack Usage 保持 detached 且可经 ShowPanel 重开；Manage Layouts 列表 Default 列已截图。
+- 子面板关闭：`tools/PanelCloseProbe.exe` 全过（修前 5 FAIL：dock.Top=47 < toolbar.Bottom=76、dock.Bottom=1040 > status.Top=1018，Document strip / PaneCaption 与工具栏重叠；修后 dock 76..1018、caption/tab strip 均在工具栏下方可见；Event Log caption 按钮关闭只隐藏自身并可重开、TabStrip TryCloseTab 关闭活动页、逐面板关闭全部可见内容且其它保持可见、全部关闭后从 Views 重开主 Trace View）；真实窗口截图确认 Trace View / Communication Flow / Memory Heap Utilization、Actor Instance Graphs / Filter 页签与 Trace Details 标题 + X 可见，UI 关闭 Trace Details 后其余面板保持。
 - Layout ZIP：`tools/LayoutArchiveProbe.exe` 5 项全过——Layout 菜单含 Export/Import；导出 ZIP 含 `WindowLayout.layout`（14,326 B XML）与 `ZTraceStudio.layout.json`（97 B）；ApplyDefaultLayout 隐藏 Stack Usage 后导入恢复其可见；非 ZIP 文件被拒绝。
 - 截图验证：`tools/capture_window.ps1 -Arguments "--live --horizontal"`（或 `--open <file>`）。
 
