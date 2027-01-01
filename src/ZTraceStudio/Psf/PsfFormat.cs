@@ -162,6 +162,12 @@ public sealed class PsfLoadOptions
     // Optional live record cache; file loads leave this null.
     public PsfRecordCache RecordCache;
 
+    // Optional inclusive time window in seconds. The projector still scans
+    // the PSF (stage 1), but only retains labels, fragments, instances and
+    // logs for this window. Used by TraceArchive for section replay.
+    public double? RangeStartSeconds;
+    public double? RangeEndSeconds;
+
     // Resolves function addresses carried by Percepio "fn" user events to
     // names from the firmware ELF. Null keeps the raw hex addresses visible.
     public Func<ulong, string> FunctionSymbols;

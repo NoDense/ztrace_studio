@@ -20,6 +20,12 @@ public sealed class LiveSettings
     public string RttAddress { get; set; } = "0x20000110";
     /// <summary>Zephyr zephyr.elf used when RTT address is auto.</summary>
     public string FirmwareElf { get; set; } = "";
+    /// <summary>
+    /// Folder for always-on live PSF capture and its derived sidecar files.
+    /// Empty asks the user once at Connect. Keeping it next to the PSF also
+    /// keeps the cache off the system SSD.
+    /// </summary>
+    public string CaptureDirectory { get; set; } = "";
     public int RttSize { get; set; } = 0x1000;
     public int AdapterKhz { get; set; } = 4000;
     public int PollingIntervalMs { get; set; } = 5;

@@ -7,6 +7,7 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 - **多种数据来源**：flat `.psf`、`.psfs` snapshot、原始 RAM dump（`.bin`），以及通过 OpenOCD RTT 的实时采集；支持保存与录制为 `.psf`。
 - **时间戳兼容**：PSF timestamp type 1–6（free-running、OS timer、custom periodic，递增/递减）。
 - **实时采集**：自动启动 OpenOCD、RTT stop/start 同步、断线/目标复位后自动重连、滚动解析与录制；裁剪历史时保留 actor 元数据，实时 Event Log 保留最新 100k 行。Trace > Live Configuration... 可配置 host/port/channel、RTT 控制块（可自动从 firmware ELF 的 `_SEGGER_RTT` 解析）、adapter/polling、OpenOCD interface/target、采集缓冲（2–16 MB）。
+- **自动落盘与分段回放**：Connect 后自动把完整原始 PSF 顺序写到 `Live capture folder`（首次 Connect 选择并记住，通常沿用上次 PSF 所在盘），live 内存仍只保留最近尾部；Disconnect 后自动打开 Trace Preview，按 ≤10 s / ≤20,000 records 的段选择加载，早期被 30k Label 上限裁掉的标签也能从磁盘重新读出。`Trace > Trace Preview from Last Archive...`（Ctrl+Shift+P）可随时换段。当前为阶段 1：加载会顺序扫描整份 PSF，检查点索引待做。
 - **Trace View**：竖向/横向布局、Gantt/Flat 模式、缩放、平移、Fit/Follow、playhead、可见窗口时间标签、事件标签 750 ms ease-out-sine 位移动画、时间区间选择与 Measure、多选与右键菜单；横向右侧 Dynamic 图例支持勾选显隐与右键 Show All / Show None / Show Only。
 - **显示设置**：Display Size（Minimum/Small/Medium/Large）、Dynamic / Background Legend、Show Actor Names / Show Events / Show Bookmarks、Small Fragment Markers、Event Hotspots、Instance Lines、Hide Inactive Actors（Always/Never/Auto）；显示选项与横竖/Gantt/Flat、Event Log 列显隐随设置持久化。
 - **时间显示**：Trace Time / Native Ticks / Event Index 格式；相对最早/最后事件、绝对偏移与自定义 Relative Time Zero，统一作用于所有视图与时间输入。

@@ -91,6 +91,7 @@ public sealed class MainForm : Form
     private bool _liveUpdateQueued;
     private LiveSettings _liveSettings = LiveSettingsStore.Load();
     private LiveSettings _activeLiveSettings;
+    private string _lastArchivePath;
     private readonly System.Windows.Forms.Timer _openOcdWatchdog = new()
     {
         Interval = 5000,
@@ -193,7 +194,7 @@ public sealed class MainForm : Form
             }
         };
         FormClosing += (_, _) => SaveLayoutState();
-        FormClosed += (_, _) => DisconnectLive();
+        FormClosed += (_, _) => DisconnectLive(reviewArchive: false);
     }
 
     protected override void Dispose(bool disposing)
@@ -756,6 +757,12 @@ public sealed class MainForm : Form
             (_, _) => ShowLiveConfiguration()));
         trace.DropDownItems.Add(new ToolStripMenuItem("Start/Stop Recording", null,
             (_, _) => ToggleRecording()));
+        trace.DropDownItems.Add(new ToolStripSeparator());
+        var archivePreviewItem = new ToolStripMenuItem(
+            "Trace Preview from Last Archive...", null,
+            (_, _) => ShowLastArchivePreview());
+        archivePreviewItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.P;
+        trace.DropDownItems.Add(archivePreviewItem);
 
         var help = new ToolStripMenuItem("&Help");
         help.DropDownItems.Add(new ToolStripMenuItem("About ZTrace Studio", null,
@@ -1890,7 +1897,7 @@ public sealed class MainForm : Form
 
     private void OpenTraceFile(string path)
     {
-        if (_live != null) DisconnectLive();
+        if (_live != null) DisconnectLive(reviewArchive: false);
         try
         {
             var options = new PsfLoadOptions
@@ -2094,6 +2101,7 @@ public sealed class MainForm : Form
             LiveSettings settings = (_liveSettings ?? new LiveSettings())
                 .Clone();
             _activeLiveSettings = settings;
+            string captureDirectory = ResolveCaptureDirectory(settings);
             var start = await Task.Run(() =>
                 OpenOcdRunner.EnsureRunning(settings));
             if (_cancelConnect || IsDisposed)
@@ -2109,12 +2117,22 @@ public sealed class MainForm : Form
                 LoadFunctionSymbols(settings.FirmwareElf));
             _live.Updated += Live_Updated;
             _live.Status += Live_Status;
+            if (!string.IsNullOrWhiteSpace(captureDirectory))
+            {
+                // The archive starts on the first valid PSF header and keeps
+                // writing raw stream bytes even when the live in-memory view
+                // trims its 4 MB tail.
+                _live.EnableAutoRecording(captureDirectory);
+            }
             _live.Connect(settings.Host, settings.Port);
             _disconnectButton.Enabled = true;
             // Only supervise an OpenOCD instance this app started.
             if (_openOcd != null) _openOcdWatchdog.Start();
             _status.Text = $"Live RTT {settings.Host}:{settings.Port} · " +
-                           "waiting for PSF data";
+                           "waiting for PSF data" +
+                           (captureDirectory == null
+                               ? "  (auto archive disabled)"
+                               : "");
         }
         catch (Exception ex)
         {
@@ -2141,6 +2159,56 @@ public sealed class MainForm : Form
                 if (_connectMenuItem != null)
                     _connectMenuItem.Enabled = _live == null;
             }
+        }
+    }
+
+    /// <summary>
+    /// Resolves the always-on capture folder. If none is configured, asks once
+    /// and remembers it. The PSF and its future sidecar index/preview files
+    /// stay in this same folder (normally the HDD that owns the trace).
+    /// </summary>
+    private string ResolveCaptureDirectory(LiveSettings settings)
+    {
+        string dir = (settings.CaptureDirectory ?? "").Trim();
+        if (dir.Length == 0)
+        {
+            string initial = "";
+            if (!string.IsNullOrWhiteSpace(_trace?.SourcePath))
+                initial = Path.GetDirectoryName(_trace.SourcePath) ?? "";
+            if (initial.Length == 0 &&
+                !string.IsNullOrWhiteSpace(settings.FirmwareElf))
+                initial = Path.GetDirectoryName(settings.FirmwareElf) ?? "";
+            using var dialog = new FolderBrowserDialog
+            {
+                Description = "Folder for the automatic live PSF archive " +
+                    "(the same folder will hold its sidecar files)",
+                ShowNewFolderButton = true,
+            };
+            if (initial.Length > 0 && Directory.Exists(initial))
+                dialog.SelectedPath = initial;
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+            {
+                _status.Text = "No capture folder selected; full history " +
+                               "will not be saved";
+                return null;
+            }
+            dir = dialog.SelectedPath.Trim();
+            settings.CaptureDirectory = dir;
+            _liveSettings.CaptureDirectory = dir;
+            LiveSettingsStore.Save(_liveSettings);
+        }
+        try
+        {
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Could not use the capture folder:\n" + ex.Message +
+                "\n\n" + dir,
+                "ZTrace Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return null;
         }
     }
 
@@ -2224,7 +2292,11 @@ public sealed class MainForm : Form
         {
             BeginInvoke(new Action(() =>
             {
-                if (!IsDisposed) _status.Text = message;
+                if (IsDisposed) return;
+                _status.Text = message;
+                // Auto archive starts on the first PSF header and may stop on
+                // a reconnect; keep the Record indicator in sync with it.
+                if (_live != null) SetRecordingUi(_live.IsRecording);
             }));
         }
         catch (InvalidOperationException)
@@ -2232,7 +2304,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private void DisconnectLive()
+    private void DisconnectLive(bool reviewArchive = true)
     {
         if (_connecting)
         {
@@ -2244,11 +2316,16 @@ public sealed class MainForm : Form
         }
         _openOcdWatchdog.Stop();
         _restartingOpenOcd = false;
+        string archivePath = null;
         if (_live != null)
         {
+            archivePath = _live.LastRecordingPath;
             // Keep the last stream so Save Trace As still works after
             // disconnecting.
             _rawTraceBytes = _live.GetSnapshot() ?? _rawTraceBytes;
+            // Must happen before StopRecording/Dispose: a final read chunk
+            // must not re-arm auto recording after the user stopped.
+            _live.DisableAutoRecording();
             if (_live.IsRecording)
             {
                 _live.StopRecording();
@@ -2273,6 +2350,92 @@ public sealed class MainForm : Form
         _connectButton.Enabled = true;
         if (_connectMenuItem != null) _connectMenuItem.Enabled = true;
         _status.Text = "Live stopped (trace remains on screen)";
+        if (reviewArchive && !string.IsNullOrWhiteSpace(archivePath) &&
+            File.Exists(archivePath))
+        {
+            _lastArchivePath = archivePath;
+            _ = ReviewArchiveAsync(archivePath);
+        }
+    }
+
+    private void ShowLastArchivePreview()
+    {
+        if (string.IsNullOrWhiteSpace(_lastArchivePath) ||
+            !File.Exists(_lastArchivePath))
+        {
+            _status.Text = "No live archive yet — Connect Live first.";
+            return;
+        }
+        _ = ReviewArchiveAsync(_lastArchivePath);
+    }
+
+    /// <summary>
+    /// Post-disconnect Trace Preview: read the archive summary off the UI
+    /// thread, let the user pick a time section, then load only that section.
+    /// The PSF is the source of truth; a malformed/failed section load never
+    /// replaces the currently displayed trace.
+    /// </summary>
+    private async Task ReviewArchiveAsync(string archivePath)
+    {
+        try
+        {
+            _status.Text = "Building archive preview: " +
+                           Path.GetFileName(archivePath) + " ...";
+            _lastArchivePath = archivePath;
+            TraceArchiveInfo info = await Task.Run(
+                () => TraceArchive.ReadInfo(archivePath));
+            if (IsDisposed) return;
+
+            using var dialog = new TracePreviewForm(archivePath, info,
+                _trace?.End ?? info.EndSeconds);
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            TraceSection section = dialog.SelectedSection;
+            if (section == null) return;
+            await LoadArchiveSectionAsync(archivePath, section);
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "Archive preview failed";
+            if (!IsDisposed)
+            {
+                MessageBox.Show(this,
+                    "Could not open the live archive:\n" + ex.Message,
+                    "ZTrace Studio", MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+    }
+
+    private async Task LoadArchiveSectionAsync(string archivePath,
+        TraceSection section)
+    {
+        try
+        {
+            _status.Text = "Loading archive section " + section.RangeText + " ...";
+            PsfLoadResult result = await Task.Run(() => TraceArchive.LoadSection(
+                archivePath, section.StartSeconds, section.EndSeconds));
+            if (IsDisposed) return;
+
+            result.Trace.Name = Path.GetFileName(archivePath) + " [" +
+                                section.RangeText + "]";
+            _rawTraceBytes = null;
+            ApplyTrace(result.Trace, result.Warnings.Count);
+            _status.Text = "Archive section " + section.RangeText + " · " +
+                           result.RecordCount.ToString("N0") + " records · " +
+                           result.LabelCount.ToString("N0") + " labels · " +
+                           result.Warnings.Count + " warnings";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "Archive section load failed";
+            if (!IsDisposed)
+            {
+                MessageBox.Show(this,
+                    "Could not load the selected archive section:\n" + ex.Message,
+                    "ZTrace Studio", MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
     }
 
     private void SaveTraceAs()

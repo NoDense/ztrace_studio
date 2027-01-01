@@ -24,21 +24,48 @@ public sealed class PsfDemoTraceProjector
         var firstConverter = new PsfTimestampConverter(doc.Header.Timestamp);
         double minTime = double.PositiveInfinity;
         double maxTime = double.NegativeInfinity;
+        var recordTimes = new double[records.Count];
+        for (int i = 0; i < records.Count; i++)
+        {
+            PsfRecord record = records[i];
+            double t = firstConverter.ToSeconds(record.RawTimestamp);
+            recordTimes[i] = t;
+            if (t < minTime) minTime = t;
+            if (t > maxTime) maxTime = t;
+            objects.Observe(record);
+        }
+
+        if (records.Count == 0)
+            throw new InvalidOperationException("PSF contains no events");
+
+        // Section replay (TraceArchive): keep the original timestamps but only
+        // materialise the requested window. Without a window this is the old
+        // whole-trace path exactly.
+        bool ranged = options.RangeStartSeconds.HasValue ||
+                      options.RangeEndSeconds.HasValue;
+        double startTime = Math.Max(minTime,
+            options.RangeStartSeconds ?? minTime);
+        double endTime = Math.Min(maxTime,
+            options.RangeEndSeconds ?? maxTime);
+        if (endTime < startTime)
+            throw new ArgumentException("The selected trace section is empty.");
+
         var counters = new Dictionary<int, int>();
         var warningRows = new List<TraceWarning>();
         var stamps = new List<TraceRecordStamp>();
         int recordCount = 0;
-
-        foreach (var record in records)
+        for (int i = 0; i < records.Count; i++)
         {
+            PsfRecord record = records[i];
+            double t = recordTimes[i];
+            if (t < startTime || t > endTime) continue;
+
             recordCount++;
-            objects.Observe(record);
-            double t = firstConverter.ToSeconds(record.RawTimestamp);
-            if (t < minTime) minTime = t;
-            if (t > maxTime) maxTime = t;
             stamps.Add(new TraceRecordStamp
             {
                 Time = t,
+                // Index refers to the filtered record stream handled by this
+                // projection (TimeFormat event-index mode uses this array).
                 Index = recordCount - 1,
             });
 
@@ -65,7 +92,8 @@ public sealed class PsfDemoTraceProjector
         }
 
         if (recordCount == 0)
-            throw new InvalidOperationException("PSF contains no events");
+            throw new InvalidOperationException(
+                "The selected PSF section contains no events");
 
         objects.FillPrioritiesFromEntryStates();
 
@@ -79,8 +107,8 @@ public sealed class PsfDemoTraceProjector
             SymbolCount = doc.Entries.Count,
             ObjectCount = objects.Objects.Count(),
             TimestampFrequency = firstConverter.Frequency,
-            Start = minTime,
-            End = maxTime,
+            Start = startTime,
+            End = endTime,
             CoreCount = Math.Max(1, doc.Header.Cores),
             TickSeconds = firstConverter.Frequency > 0
                 ? 1.0 / firstConverter.Frequency
@@ -106,10 +134,28 @@ public sealed class PsfDemoTraceProjector
         }
         var tracker = new TraceInstanceTracker(actorsByHandle);
 
-        var converter = new PsfTimestampConverter(doc.Header.Timestamp);
         ulong current = 2; // TRACE_HANDLE_NO_TASK
+        if (ranged)
+        {
+            // A section begins mid-stream: recover the running actor from
+            // the last switch before the window. The lightweight warm-up
+            // only reads switch records; stage 2 will persist this state in
+            // index checkpoints so no prefix scan is needed at all.
+            for (int i = 0; i < records.Count; i++)
+            {
+                if (recordTimes[i] >= startTime) break;
+                PsfRecord r = records[i];
+                if ((r.Code == 0x033 || r.Code == 0x034 ||
+                     r.Code == 0x035 || r.Code == 0x036 ||
+                     r.Code == 0x037) && r.Params.Length > 0)
+                {
+                    current = r.Params[0];
+                }
+            }
+        }
         var isrStack = new Stack<ulong>();
         var fragmentStart = new Dictionary<ulong, double>();
+        if (ranged && current != 2) fragmentStart[current] = startTime;
         var formatter = new PsfEventFormatter(objects, doc.Header.WordWidth,
             options.FunctionSymbols);
         var heaps = new TraceHeapTracker();
@@ -118,9 +164,12 @@ public sealed class PsfDemoTraceProjector
             heaps.ObserveEntry(entry);
         }
 
-        foreach (var record in records)
+        for (int recordIndex = 0; recordIndex < records.Count; recordIndex++)
         {
-            double t = converter.ToSeconds(record.RawTimestamp);
+            PsfRecord record = records[recordIndex];
+            double t = recordTimes[recordIndex];
+            if (t < startTime) continue;
+            if (t > endTime) break;
             tracker.Observe(record, t, current);
             if (record.Code == 0x0EA && record.Params.Length >= 2 &&
                 actorsByHandle.TryGetValue(record.Params[0], out var stackActor))
@@ -167,10 +216,10 @@ public sealed class PsfDemoTraceProjector
 
         }
 
-        var lastFragment = CloseCurrent(maxTime, current, fragmentStart,
+        var lastFragment = CloseCurrent(endTime, current, fragmentStart,
             actorsByHandle, 0);
         tracker.OnFragmentClosed(current, lastFragment);
-        tracker.Finish(maxTime);
+        tracker.Finish(endTime);
         heaps.Finish(trace.Start);
         trace.Heaps.AddRange(heaps.Heaps);
 
