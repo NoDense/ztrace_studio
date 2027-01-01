@@ -18,10 +18,15 @@ public sealed class PsfDemoTraceProjector
         {
             objects.ObserveEntry(entry);
         }
+        // A TraceArchive slice starts at an index checkpoint; restore the
+        // object table that was in effect before its first record.
+        objects.RestoreMetadata(options.InitialState?.Objects);
         SeedActorCache(objects, options.ActorCache);
         List<PsfRecord> records = LoadRecords(doc, options.RecordCache);
 
         var firstConverter = new PsfTimestampConverter(doc.Header.Timestamp);
+        if (options.InitialState?.TimestampState != null)
+            firstConverter.RestoreState(options.InitialState.TimestampState);
         double minTime = double.PositiveInfinity;
         double maxTime = double.NegativeInfinity;
         var recordTimes = new double[records.Count];
@@ -134,7 +139,7 @@ public sealed class PsfDemoTraceProjector
         }
         var tracker = new TraceInstanceTracker(actorsByHandle);
 
-        ulong current = 2; // TRACE_HANDLE_NO_TASK
+        ulong current = options.InitialState?.CurrentHandle ?? 2; // TRACE_HANDLE_NO_TASK
         if (ranged)
         {
             // A section begins mid-stream: recover the running actor from

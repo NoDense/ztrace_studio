@@ -171,6 +171,22 @@ public sealed class PsfLoadOptions
     // Resolves function addresses carried by Percepio "fn" user events to
     // names from the firmware ELF. Null keeps the raw hex addresses visible.
     public Func<ulong, string> FunctionSymbols;
+
+    // Seeded by TraceArchive when loading a slice whose first record starts
+    // at an index checkpoint. Null keeps normal whole-file semantics.
+    public PsfProjectionSeed InitialState;
+}
+
+/// <summary>
+/// State needed to continue projection at an index checkpoint without
+/// scanning the records before it: the running actor, timestamp converter
+/// wraps and object metadata.
+/// </summary>
+public sealed class PsfProjectionSeed
+{
+    public ulong CurrentHandle { get; set; } = 2;
+    public PsfTimestampState TimestampState { get; set; }
+    public PsfObjectState[] Objects { get; set; }
 }
 
 public sealed class PsfLoadResult

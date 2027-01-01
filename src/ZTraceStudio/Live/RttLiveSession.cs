@@ -389,6 +389,13 @@ public sealed class RttLiveSession : IDisposable
             Thread.Sleep(1000);
             if (!_running) break;
 
+            // Start the archive on the next parse tick rather than right
+            // after the first successful parse. A pending start-handshake
+            // retry can still deliver a fresh header milliseconds later;
+            // waiting lets TrimToLatestTrace pick that final header so we
+            // do not leave a tiny duplicate prefix archive behind.
+            lock (_gate) TryStartAutoRecordingLocked();
+
             // The socket can stay open while the PSF stream is unusable
             // (mid-stream attach, corrupted session). Force a new handshake.
             if (_started &&
@@ -455,10 +462,6 @@ public sealed class RttLiveSession : IDisposable
             }
             if (stale) return;
             _started = true;
-            lock (_gate)
-            {
-                TryStartAutoRecordingLocked();
-            }
             _lastParseSuccessUtc = DateTime.UtcNow;
             _lastParseError = null;
             Updated?.Invoke(this, new LiveTraceUpdate

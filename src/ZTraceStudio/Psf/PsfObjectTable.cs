@@ -29,6 +29,23 @@ public sealed class PsfObject
         Kind == PsfObjectKind.Thread || Kind == PsfObjectKind.Isr;
 }
 
+/// <summary>
+/// Serialisable metadata snapshot of a kernel object at an archive
+/// checkpoint. Histories and states are intentionally excluded: a loaded
+/// section rebuilds those from the records it contains.
+/// </summary>
+public sealed class PsfObjectState
+{
+    public ulong Handle { get; set; }
+    public string Name { get; set; } = "";
+    public int? Priority { get; set; }
+    public int? StackSize { get; set; }
+    public PsfObjectKind Kind { get; set; }
+    public string Group { get; set; } = "";
+    public ulong[] EntryStates { get; set; } = Array.Empty<ulong>();
+    public uint EntryOptions { get; set; }
+}
+
 public sealed class PsfObjectTable
 {
     private readonly Dictionary<ulong, PsfObject> _byHandle = new();
@@ -51,6 +68,45 @@ public sealed class PsfObjectTable
 
     public bool TryGet(ulong handle, out PsfObject obj) =>
         _byHandle.TryGetValue(handle, out obj);
+
+    public PsfObjectState[] ExportMetadata()
+    {
+        return _byHandle.Values.Select(obj => new PsfObjectState
+        {
+            Handle = obj.Handle,
+            Name = obj.Name,
+            Priority = obj.Priority,
+            StackSize = obj.StackSize,
+            Kind = obj.Kind,
+            Group = obj.Group,
+            EntryStates = (ulong[])obj.EntryStates.Clone(),
+            EntryOptions = obj.EntryOptions,
+        }).ToArray();
+    }
+
+    /// <summary>
+    /// Restores metadata captured by <see cref="ExportMetadata"/> before a
+    /// section projector starts. Runtime histories stay empty so every view
+    /// still reflects only the loaded section.
+    /// </summary>
+    public void RestoreMetadata(IEnumerable<PsfObjectState> states)
+    {
+        if (states == null) return;
+        foreach (PsfObjectState state in states)
+        {
+            if (state == null) continue;
+            PsfObject obj = GetOrAdd(state.Handle);
+            obj.Name = state.Name ?? "";
+            obj.Priority = state.Priority;
+            obj.StackSize = state.StackSize;
+            obj.Kind = state.Kind;
+            obj.Group = state.Group ?? "";
+            obj.EntryStates = state.EntryStates == null
+                ? Array.Empty<ulong>()
+                : (ulong[])state.EntryStates.Clone();
+            obj.EntryOptions = state.EntryOptions;
+        }
+    }
 
     public string Resolve(ulong handle)
     {

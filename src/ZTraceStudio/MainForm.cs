@@ -89,6 +89,7 @@ public sealed class MainForm : Form
     private ToolStripMenuItem _connectMenuItem;
     private LiveTraceUpdate _pendingLiveUpdate;
     private bool _liveUpdateQueued;
+    private int _liveUpdateEpoch;
     private LiveSettings _liveSettings = LiveSettingsStore.Load();
     private LiveSettings _activeLiveSettings;
     private string _lastArchivePath;
@@ -2090,6 +2091,8 @@ public sealed class MainForm : Form
     private async void ConnectLiveAsync()
     {
         if (_live != null || _connecting) return;
+        _liveUpdateEpoch++;
+        _pendingLiveUpdate = null;
         _connecting = true;
         _cancelConnect = false;
         LoadBookmarksFor(null);
@@ -2255,12 +2258,14 @@ public sealed class MainForm : Form
         _pendingLiveUpdate = update;
         if (_liveUpdateQueued) return;
         _liveUpdateQueued = true;
+        int updateEpoch = _liveUpdateEpoch;
         TryBeginInvoke(new Action(() =>
         {
             _liveUpdateQueued = false;
             LiveTraceUpdate latest = _pendingLiveUpdate;
             _pendingLiveUpdate = null;
-            if (IsDisposed || _live == null || latest == null) return;
+            if (IsDisposed || _live == null || latest == null ||
+                updateEpoch != _liveUpdateEpoch) return;
             ApplyTrace(latest.Result.Trace, latest.Result.Warnings.Count,
                 live: true);
             _status.Text = $"Live RTT · {latest.Result.RecordCount} records · " +
@@ -2316,6 +2321,10 @@ public sealed class MainForm : Form
         }
         _openOcdWatchdog.Stop();
         _restartingOpenOcd = false;
+        // Invalidate a queued Live_Updated callback from the closing session
+        // so it cannot later replace a loaded archive section with a stale tail.
+        _liveUpdateEpoch++;
+        _pendingLiveUpdate = null;
         string archivePath = null;
         if (_live != null)
         {
@@ -2412,8 +2421,10 @@ public sealed class MainForm : Form
         try
         {
             _status.Text = "Loading archive section " + section.RangeText + " ...";
+            var functionSymbols = LoadFunctionSymbols(_liveSettings.FirmwareElf);
             PsfLoadResult result = await Task.Run(() => TraceArchive.LoadSection(
-                archivePath, section.StartSeconds, section.EndSeconds));
+                archivePath, section.StartSeconds, section.EndSeconds,
+                functionSymbols));
             if (IsDisposed) return;
 
             result.Trace.Name = Path.GetFileName(archivePath) + " [" +

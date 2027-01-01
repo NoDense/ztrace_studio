@@ -912,11 +912,23 @@ public sealed class EventLogPanel : DockContent
     private void ScrollToBottom()
     {
         if (_grid.RowCount == 0) return;
-        int displayed = Math.Max(1, _grid.DisplayedRowCount(false));
+        // During a live update the grid can briefly be unlaid/layout-hidden
+        // (for example while another modal dialog is open). Setting the row
+        // index then throws "No room is available to display rows."
+        if (!_grid.IsHandleCreated) return;
+        int displayed = _grid.DisplayedRowCount(false);
+        if (displayed <= 0) return;
         int index = Math.Max(0, _grid.RowCount - displayed);
         if (_grid.FirstDisplayedScrollingRowIndex != index)
         {
-            _grid.FirstDisplayedScrollingRowIndex = index;
+            try
+            {
+                _grid.FirstDisplayedScrollingRowIndex = index;
+            }
+            catch (InvalidOperationException)
+            {
+                // Layout can change between the check and the setter.
+            }
         }
     }
 

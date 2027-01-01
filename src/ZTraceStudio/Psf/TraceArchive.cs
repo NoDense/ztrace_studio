@@ -11,6 +11,11 @@ public sealed class TraceSection
     public double StartSeconds { get; set; }
     public double EndSeconds { get; set; }
     public int RecordCount { get; set; }
+
+    /// <summary>Index of this section's first record in the source PSF.</summary>
+    public int StartRecordIndex { get; set; }
+
+    /// <summary>Seconds since trace start, used only for the preview list.</summary>
     public double DisplayStartSeconds { get; set; }
     public double DisplayEndSeconds { get; set; }
 
@@ -25,8 +30,8 @@ public sealed class TraceSection
 
 /// <summary>
 /// Lightweight description of a recorded PSF used by the post-disconnect
-/// Trace Preview. Stage 1 scans the file; a persisted checkpoint index is
-/// the planned stage-2 optimisation (see docs/ztrace_label_paging_research.md).
+/// Trace Preview. The retained index (same folder, .zti) supplies sections,
+/// checkpoints and object metadata without re-scanning the whole PSF.
 /// </summary>
 public sealed class TraceArchiveInfo
 {
@@ -34,10 +39,13 @@ public sealed class TraceArchiveInfo
     public double EndSeconds { get; set; }
     public int RecordCount { get; set; }
     public double[] RecordTimes { get; set; } = Array.Empty<double>();
+    public List<TraceSection> Sections { get; set; } = new();
 
     public List<TraceSection> CreateSections(double seconds,
         int maxRecords = TraceArchive.DefaultSectionRecords)
     {
+        if (Sections.Count > 0) return Sections;
+
         const double minSectionSeconds = 0.1;
         double width = Math.Max(minSectionSeconds, seconds);
         var sections = new List<TraceSection>();
@@ -48,6 +56,7 @@ public sealed class TraceArchiveInfo
                 StartSeconds = StartSeconds,
                 EndSeconds = Math.Max(StartSeconds, EndSeconds),
                 RecordCount = RecordCount,
+                StartRecordIndex = 0,
                 DisplayStartSeconds = 0,
                 DisplayEndSeconds = Math.Max(0, EndSeconds - StartSeconds),
             });
@@ -85,6 +94,7 @@ public sealed class TraceArchiveInfo
                 StartSeconds = start,
                 EndSeconds = end,
                 RecordCount = index - before,
+                StartRecordIndex = before,
                 DisplayStartSeconds = start - StartSeconds,
                 DisplayEndSeconds = end - StartSeconds,
             });
@@ -98,6 +108,7 @@ public sealed class TraceArchiveInfo
                 StartSeconds = StartSeconds,
                 EndSeconds = EndSeconds,
                 RecordCount = RecordCount,
+                StartRecordIndex = 0,
                 DisplayStartSeconds = 0,
                 DisplayEndSeconds = EndSeconds - StartSeconds,
             });
@@ -107,9 +118,10 @@ public sealed class TraceArchiveInfo
 }
 
 /// <summary>
-/// Read-only archive helpers for a finished PSF capture. Section loads reuse
-/// the existing PsfTraceLoader/projector; the PSF stays the single source of
-/// truth and no derived cache is required yet.
+/// Archive helpers for a finished PSF capture. A small .zti sidecar in the
+/// same directory caches section boundaries, checkpoint state and object
+/// metadata. The PSF stays the single source of truth: a missing/stale
+/// sidecar is rebuilt on demand from the file.
 /// </summary>
 public static class TraceArchive
 {
@@ -118,36 +130,27 @@ public static class TraceArchive
 
     public static TraceArchiveInfo ReadInfo(string path)
     {
-        byte[] data = File.ReadAllBytes(path);
-        PsfDocument document = PsfReader.Parse(data);
-        var converter = new PsfTimestampConverter(document.Header.Timestamp);
-        List<PsfRecord> records =
-            document.ReadRecordsFrom(document.EventDataOffset, out _);
-        if (records.Count == 0)
-            throw new InvalidOperationException("PSF archive contains no events.");
-
-        double[] times = new double[records.Count];
-        double start = double.PositiveInfinity;
-        double end = double.NegativeInfinity;
-        for (int i = 0; i < records.Count; i++)
-        {
-            double t = converter.ToSeconds(records[i].RawTimestamp);
-            times[i] = t;
-            if (t < start) start = t;
-            if (t > end) end = t;
-        }
-        return new TraceArchiveInfo
-        {
-            StartSeconds = start,
-            EndSeconds = end,
-            RecordCount = records.Count,
-            RecordTimes = times,
-        };
+        TraceArchiveIndex index = TraceArchiveIndexStore.LoadOrBuild(path);
+        return index.ToInfo();
     }
 
     public static PsfLoadResult LoadSection(string path, double startSeconds,
-        double endSeconds)
+        double endSeconds, Func<ulong, string> functionSymbols = null)
     {
+        TraceArchiveIndex index = TraceArchiveIndexStore.LoadOrBuild(path);
+        int checkpointIndex = index.FindCheckpointIndex(startSeconds);
+        TraceIndexCheckpoint checkpoint = index.Checkpoints[checkpointIndex];
+
+        // Include every record of the requested window plus enough following
+        // records for the range filter. The next section's checkpoint is a
+        // clean record boundary, so stop there (or at EOF for the last one).
+        int stopIndex = index.FindStopCheckpoint(checkpointIndex, endSeconds);
+        long cutoff = stopIndex >= 0
+            ? index.Checkpoints[stopIndex].FileOffset
+            : index.SourceLength;
+        byte[] slice = ReadSlice(path, index.EventDataOffset,
+            checkpoint.FileOffset, cutoff);
+
         // The range projector only materialises events inside this window, so
         // its label budget can safely be unbounded for the loaded section.
         var options = new PsfLoadOptions
@@ -156,8 +159,55 @@ public static class TraceArchive
             RangeEndSeconds = endSeconds,
             MaxEventLabels = int.MaxValue,
             MaxLogEntries = int.MaxValue,
+            FunctionSymbols = functionSymbols,
+            InitialState = new PsfProjectionSeed
+            {
+                CurrentHandle = checkpoint.CurrentHandle,
+                TimestampState = checkpoint.TimestampState,
+                Objects = index.Objects.ToArray(),
+            },
         };
-        return PsfTraceLoader.Load(path, options);
+        PsfLoadResult result = PsfTraceLoader.Load(slice,
+            Path.GetFileName(path), options);
+        result.Trace.SourcePath = Path.GetFullPath(path);
+        return result;
+    }
+
+    /// <summary>
+    /// Reads the immutable header/entry table from the beginning of the file
+    /// followed by only the requested record byte range, producing a valid
+    /// in-memory flat PSF for the existing loader.
+    /// </summary>
+    private static byte[] ReadSlice(string path, int eventDataOffset,
+        long from, long to)
+    {
+        if (from < eventDataOffset || to < from)
+            throw new InvalidDataException("Invalid archive slice offsets.");
+        long total = (long)eventDataOffset + (to - from);
+        if (total > int.MaxValue)
+            throw new NotSupportedException(
+                "The selected archive slice is too large to load.");
+
+        var data = new byte[(int)total];
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.Read);
+        ReadExactly(stream, data, 0, eventDataOffset);
+        stream.Position = from;
+        ReadExactly(stream, data, eventDataOffset, (int)(to - from));
+        return data;
+    }
+
+    private static void ReadExactly(Stream stream, byte[] buffer, int offset,
+        int count)
+    {
+        while (count > 0)
+        {
+            int read = stream.Read(buffer, offset, count);
+            if (read <= 0) throw new EndOfStreamException(
+                "The archive ended before the indexed section.");
+            offset += read;
+            count -= read;
+        }
     }
 
     public static string FormatTime(double seconds)

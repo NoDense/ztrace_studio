@@ -3,6 +3,19 @@ using System;
 namespace ZTraceStudio.Psf;
 
 /// <summary>
+/// Serialisable converter state at an archive checkpoint. Restoring it makes
+/// timestamps in a sliced file match a continuous scan from the start.
+/// </summary>
+public sealed class PsfTimestampState
+{
+    public ulong Wraps { get; set; }
+    public uint LastRaw { get; set; }
+    public bool Seen { get; set; }
+    public long OsTicks { get; set; }
+    public long LastPeriodic { get; set; }
+}
+
+/// <summary>
 /// PSF timestamp conversion. Official Tracealyzer selects a converter from
 /// the header timer type:
 ///   1 free-running 32-bit increasing
@@ -46,6 +59,28 @@ public sealed class PsfTimestampConverter
             }
             return EffectiveFrequency > 0;
         }
+    }
+
+    public PsfTimestampState CaptureState()
+    {
+        return new PsfTimestampState
+        {
+            Wraps = _wraps,
+            LastRaw = _lastRaw,
+            Seen = _seen,
+            OsTicks = _osTicks,
+            LastPeriodic = _lastPeriodic,
+        };
+    }
+
+    public void RestoreState(PsfTimestampState state)
+    {
+        if (state == null) return;
+        _wraps = state.Wraps;
+        _lastRaw = state.LastRaw;
+        _seen = state.Seen;
+        _osTicks = state.OsTicks;
+        _lastPeriodic = state.LastPeriodic;
     }
 
     /// <summary>Effective timer frequency (Hz), including OS-timer fallback.</summary>
