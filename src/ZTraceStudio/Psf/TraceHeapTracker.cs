@@ -5,6 +5,32 @@ using ZTraceStudio.Model;
 
 namespace ZTraceStudio.Psf;
 
+public sealed class TraceHeapTrackerState
+{
+    public int ColorIndex { get; set; }
+    public List<TraceHeapState> Heaps { get; set; } = new();
+}
+
+public sealed class TraceHeapState
+{
+    public ulong Handle { get; set; }
+    public string Name { get; set; } = "";
+    public long MaxSize { get; set; }
+    public long InitialCurrent { get; set; }
+    public long Current { get; set; }
+    public long HighWaterMark { get; set; }
+    public int ColorArgb { get; set; }
+    public bool IsSystemHeap { get; set; }
+    public List<TraceHeapAllocationState> Allocations { get; set; } = new();
+    public List<long> PendingSizes { get; set; } = new();
+}
+
+public sealed class TraceHeapAllocationState
+{
+    public ulong Pointer { get; set; }
+    public long Size { get; set; }
+}
+
 /// <summary>
 /// Builds Memory Heap Utilization series from heap entry states and the
 /// Zephyr heap service events. EntryOptions bit 0x80000000 marks a heap
@@ -37,6 +63,91 @@ public sealed class TraceHeapTracker
     private int _colorIndex;
 
     public IReadOnlyList<TraceHeap> Heaps => _heaps;
+
+    /// <summary>
+    /// Captures the allocation map and pending-size queues at a checkpoint.
+    /// Samples are intentionally not copied: a loaded section starts its
+    /// own series from the restored Current/HighWaterMark values.
+    /// </summary>
+    public TraceHeapTrackerState CaptureState()
+    {
+        var snapshot = new TraceHeapTrackerState { ColorIndex = _colorIndex };
+        foreach (TraceHeap heap in _heaps)
+        {
+            var item = new TraceHeapState
+            {
+                Handle = heap.Handle,
+                Name = heap.Name,
+                MaxSize = heap.MaxSize,
+                InitialCurrent = heap.InitialCurrent,
+                Current = heap.Current,
+                HighWaterMark = heap.HighWaterMark,
+                ColorArgb = heap.Color.ToArgb(),
+                IsSystemHeap = ReferenceEquals(heap, _systemHeap),
+            };
+            if (_allocations.TryGetValue(heap,
+                    out Dictionary<ulong, long> allocations))
+            {
+                foreach (KeyValuePair<ulong, long> pair in allocations)
+                {
+                    item.Allocations.Add(new TraceHeapAllocationState
+                    {
+                        Pointer = pair.Key,
+                        Size = pair.Value,
+                    });
+                }
+            }
+            if (_pendingSizes.TryGetValue(heap, out Queue<long> pending))
+                item.PendingSizes.AddRange(pending);
+            snapshot.Heaps.Add(item);
+        }
+        return snapshot;
+    }
+
+    public void RestoreState(TraceHeapTrackerState snapshot)
+    {
+        if (snapshot?.Heaps == null) return;
+        _heaps.Clear();
+        _byHandle.Clear();
+        _allocations.Clear();
+        _pendingSizes.Clear();
+        _systemHeap = null;
+        _colorIndex = snapshot.ColorIndex;
+        foreach (TraceHeapState item in snapshot.Heaps)
+        {
+            if (item == null) continue;
+            var heap = new TraceHeap
+            {
+                Handle = item.Handle,
+                Name = item.Name ?? "",
+                MaxSize = item.MaxSize,
+                // The loaded section begins at this value; Finish() will add
+                // the initial sample from InitialCurrent.
+                InitialCurrent = item.Current,
+                Current = item.Current,
+                HighWaterMark = item.HighWaterMark,
+                Color = Color.FromArgb(item.ColorArgb),
+            };
+            _heaps.Add(heap);
+            if (item.IsSystemHeap) _systemHeap = heap;
+            else _byHandle[heap.Handle] = heap;
+            var allocations = new Dictionary<ulong, long>();
+            if (item.Allocations != null)
+            {
+                foreach (TraceHeapAllocationState a in item.Allocations)
+                {
+                    if (a != null) allocations[a.Pointer] = a.Size;
+                }
+            }
+            _allocations[heap] = allocations;
+            var pending = new Queue<long>();
+            if (item.PendingSizes != null)
+            {
+                foreach (long size in item.PendingSizes) pending.Enqueue(size);
+            }
+            _pendingSizes[heap] = pending;
+        }
+    }
 
     public void Observe(PsfRecord record, double time,
         PsfObjectTable objects, PsfEventFormatter formatter)

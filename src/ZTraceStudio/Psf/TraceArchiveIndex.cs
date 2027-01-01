@@ -38,6 +38,7 @@ public sealed class PsfProjectorCheckpointState
     public List<ulong> IsrStack { get; set; } = new();
     public List<TraceFragmentStartState> FragmentStarts { get; set; } = new();
     public TraceInstanceTrackerState Instances { get; set; }
+    public TraceHeapTrackerState Heaps { get; set; }
 }
 
 /// <summary>
@@ -46,7 +47,7 @@ public sealed class PsfProjectorCheckpointState
 /// </summary>
 public sealed class TraceArchiveIndex
 {
-    public const int CurrentVersion = 6;
+    public const int CurrentVersion = 7;
 
     public int Version { get; set; } = CurrentVersion;
     public long SourceLength { get; set; }
@@ -158,6 +159,7 @@ public static class TraceArchiveIndexStore
                 if (checkpoint == null || checkpoint.TimestampState == null ||
                     checkpoint.Objects == null || checkpoint.State == null ||
                     checkpoint.State.Instances == null ||
+                    checkpoint.State.Heaps == null ||
                     checkpoint.FileOffset <= 0 ||
                     checkpoint.Time < 0)
                     return null;

@@ -34,6 +34,8 @@ public sealed class TraceArchiveIndexBuilder
     private readonly Dictionary<ulong, double> _fragmentStart = new();
     private readonly Dictionary<ulong, TraceActor> _trackerActors = new();
     private readonly TraceInstanceTracker _tracker;
+    private readonly TraceHeapTracker _heapTracker;
+    private readonly PsfEventFormatter _heapFormatter;
     private double? _statsBusyStart;
 
     private double _sectionStartTime;
@@ -53,6 +55,12 @@ public sealed class TraceArchiveIndexBuilder
         }
         _tracker = new TraceInstanceTracker(_trackerActors);
         SyncTrackerActors();
+        _heapTracker = new TraceHeapTracker();
+        if (entries != null)
+        {
+            foreach (PsfEntry entry in entries) _heapTracker.ObserveEntry(entry);
+        }
+        _heapFormatter = new PsfEventFormatter(_objects, header.WordWidth);
     }
 
     public int RecordCount => _recordCount;
@@ -126,6 +134,7 @@ public sealed class TraceArchiveIndexBuilder
                             Start = pair.Value,
                         }).ToList(),
                     Instances = _tracker.CaptureState(),
+                    Heaps = _heapTracker.CaptureState(),
                 },
             });
             // CPU busy is the fraction of the section during which the
@@ -157,6 +166,7 @@ public sealed class TraceArchiveIndexBuilder
         // current actor, so the old actor is still current here.
         _tracker.Observe(record, t, _current);
         SimulateSchedulerSwitch(record, t);
+        _heapTracker.Observe(record, t, _objects, _heapFormatter);
 
         _recordCount++;
         _sectionRecordCount++;

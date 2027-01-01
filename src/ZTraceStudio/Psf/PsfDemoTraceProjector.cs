@@ -185,6 +185,8 @@ public sealed class PsfDemoTraceProjector
         {
             heaps.ObserveEntry(entry);
         }
+        if (options.InitialState?.State?.Heaps != null)
+            heaps.RestoreState(options.InitialState.State.Heaps);
 
         for (int recordIndex = 0; recordIndex < records.Count; recordIndex++)
         {
