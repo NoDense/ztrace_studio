@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 
 namespace ZTraceStudio.Psf;
@@ -13,6 +14,9 @@ namespace ZTraceStudio.Psf;
 /// </summary>
 public sealed class TraceArchiveLiveIndexer : IDisposable
 {
+    private static readonly object RegistryGate = new();
+    private static readonly System.Collections.Generic.List<
+        TraceArchiveLiveIndexer> Active = new();
     private readonly string _path;
     private readonly object _gate = new();
     private PsfRecordStream _stream;
@@ -29,6 +33,29 @@ public sealed class TraceArchiveLiveIndexer : IDisposable
         _stream = stream;
         _builder = new TraceArchiveIndexBuilder(stream.Header,
             stream.Entries, stream.EventDataOffset);
+        lock (RegistryGate) Active.Add(this);
+    }
+
+    /// <summary>
+    /// Stops every still-live indexer for this PSF and finalises its .zti.
+    /// This is the safety net for Disconnect: an indexer thread must never
+    /// overwrite a finished index with a later Resume snapshot.
+    /// </summary>
+    public static void FinishAllForPath(string path)
+    {
+        System.Collections.Generic.List<TraceArchiveLiveIndexer> list;
+        lock (RegistryGate)
+        {
+            list = Active.Where(i =>
+                string.Equals(i._path, path, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+        foreach (TraceArchiveLiveIndexer indexer in list)
+        {
+            try { indexer.FinishAndSave(); }
+            catch { }
+            finally { indexer.Dispose(); }
+        }
     }
 
     /// <summary>
@@ -141,5 +168,6 @@ public sealed class TraceArchiveLiveIndexer : IDisposable
         try { _thread?.Join(3000); } catch { }
         _stream?.Dispose();
         _stream = null;
+        lock (RegistryGate) Active.Remove(this);
     }
 }

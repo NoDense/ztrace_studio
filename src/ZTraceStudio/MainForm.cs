@@ -2483,18 +2483,11 @@ public sealed class MainForm : Form
             _lastArchivePath = archivePath;
             TraceArchiveInfo info = await Task.Run(() =>
             {
-                if (liveIndexer != null)
-                {
-                    try { liveIndexer.FinishAndSave(); }
-                    catch
-                    {
-                        // Fall back to the normal full streaming build below.
-                    }
-                    finally
-                    {
-                        liveIndexer.Dispose();
-                    }
-                }
+                // Safety net: finalize every indexer thread still registered
+                // for this PSF, not only the MainForm field captured at
+                // Disconnect. Otherwise a surviving worker could overwrite
+                // the complete index with a later partial snapshot.
+                TraceArchiveLiveIndexer.FinishAllForPath(archivePath);
                 return TraceArchive.ReadInfo(archivePath);
             });
             if (IsDisposed) return;
