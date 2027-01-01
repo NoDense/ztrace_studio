@@ -48,10 +48,12 @@ public sealed class PsfDemoTraceProjector
         // whole-trace path exactly.
         bool ranged = options.RangeStartSeconds.HasValue ||
                       options.RangeEndSeconds.HasValue;
-        double startTime = Math.Max(minTime,
-            options.RangeStartSeconds ?? minTime);
-        double endTime = Math.Min(maxTime,
-            options.RangeEndSeconds ?? maxTime);
+        // Keep the caller's section boundary even when it lies between the
+        // last record of this slice and the first record of the next one.
+        // (Clamping it to maxTime would turn a half-open end into excluding
+        // this slice's own last record.)
+        double startTime = ranged ? options.RangeStartSeconds ?? minTime : minTime;
+        double endTime = ranged ? options.RangeEndSeconds ?? maxTime : maxTime;
         if (endTime < startTime)
             throw new ArgumentException("The selected trace section is empty.");
 
@@ -63,7 +65,8 @@ public sealed class PsfDemoTraceProjector
         {
             PsfRecord record = records[i];
             double t = recordTimes[i];
-            if (t < startTime || t > endTime) continue;
+            if (t < startTime || t > endTime ||
+                (!options.RangeEndInclusive && t >= endTime)) continue;
 
             recordCount++;
             stamps.Add(new TraceRecordStamp
@@ -174,7 +177,8 @@ public sealed class PsfDemoTraceProjector
             PsfRecord record = records[recordIndex];
             double t = recordTimes[recordIndex];
             if (t < startTime) continue;
-            if (t > endTime) break;
+            if (t > endTime ||
+                (!options.RangeEndInclusive && t >= endTime)) break;
             tracker.Observe(record, t, current);
             if (record.Code == 0x0EA && record.Params.Length >= 2 &&
                 actorsByHandle.TryGetValue(record.Params[0], out var stackActor))

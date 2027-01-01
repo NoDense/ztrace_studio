@@ -167,6 +167,9 @@ public sealed class PsfLoadOptions
     // logs for this window. Used by TraceArchive for section replay.
     public double? RangeStartSeconds;
     public double? RangeEndSeconds;
+    // Non-final archive sections use a half-open end: the first record of the
+    // next section has exactly that timestamp and belongs to the next section.
+    public bool RangeEndInclusive = true;
 
     // Resolves function addresses carried by Percepio "fn" user events to
     // names from the firmware ELF. Null keeps the raw hex addresses visible.

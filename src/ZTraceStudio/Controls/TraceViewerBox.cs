@@ -208,6 +208,13 @@ public sealed class TraceViewerBox : Control
 
     public event EventHandler<TraceSelectionEventArgs> SelectionChanged;
     public event EventHandler ViewChanged;
+
+    /// <summary>
+    /// Raised when a pan/wheel/scrollbar gesture reaches an edge of the
+    /// loaded trace. Direction is -1 (start) or +1 (end); archive replay uses
+    /// it to load the adjacent section seamlessly.
+    /// </summary>
+    public event Action<int> ViewBoundaryRequested;
     public event EventHandler VisibilityChanged;
 
     /// <summary>View > Add Field... / Setup Fields... requested.</summary>
@@ -694,6 +701,11 @@ public sealed class TraceViewerBox : Control
         NormalizeWindow();
         Invalidate();
         ViewChanged?.Invoke(this, EventArgs.Empty);
+        if (seconds > 0 &&
+            _viewEnd >= _trace.End - 1e-9) ViewBoundaryRequested?.Invoke(1);
+        else if (seconds < 0 &&
+                 _viewEnd - _windowSeconds <= _trace.Start + 1e-9)
+            ViewBoundaryRequested?.Invoke(-1);
     }
 
     /// <summary>Sets actor visibility from the Docked Legend.</summary>
@@ -1216,6 +1228,7 @@ public sealed class TraceViewerBox : Control
     {
         if (_syncingScroll || _trace == null || _vertical != vertical)
             return;
+        double oldStart = ViewStart;
         double window = _windowSeconds;
         double maxStart = Math.Max(_trace.Start, _trace.End - window);
         double start = _trace.Start + bar.Value / 1000.0;
@@ -1225,6 +1238,13 @@ public sealed class TraceViewerBox : Control
         NormalizeWindow();
         Invalidate();
         ViewChanged?.Invoke(this, EventArgs.Empty);
+        double newStart = ViewStart;
+        if (newStart < oldStart - 1e-12 &&
+            newStart <= _trace.Start + 1e-9)
+            ViewBoundaryRequested?.Invoke(-1);
+        else if (newStart > oldStart + 1e-12 &&
+                 newStart + window >= _trace.End - 1e-9)
+            ViewBoundaryRequested?.Invoke(1);
     }
 
     protected override void OnResize(EventArgs e)
@@ -4169,6 +4189,11 @@ public sealed class TraceViewerBox : Control
             NormalizeWindow();
             Invalidate();
             ViewChanged?.Invoke(this, EventArgs.Empty);
+            if (delta > 0 && _viewEnd >= _trace.End - 1e-9)
+                ViewBoundaryRequested?.Invoke(1);
+            else if (delta < 0 &&
+                     _viewEnd - _windowSeconds <= _trace.Start + 1e-9)
+                ViewBoundaryRequested?.Invoke(-1);
         }
     }
 

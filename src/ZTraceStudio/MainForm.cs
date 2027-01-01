@@ -93,6 +93,12 @@ public sealed class MainForm : Form
     private LiveSettings _liveSettings = LiveSettingsStore.Load();
     private LiveSettings _activeLiveSettings;
     private string _lastArchivePath;
+    private TraceArchiveLiveIndexer _liveIndexer;
+    private string _liveIndexerPath;
+    private string _archiveSectionsPath;
+    private List<TraceSection> _archiveSections;
+    private int _archiveSectionIndex = -1;
+    private bool _archiveSectionLoading;
     private readonly System.Windows.Forms.Timer _openOcdWatchdog = new()
     {
         Interval = 5000,
@@ -1753,6 +1759,8 @@ public sealed class MainForm : Form
                 _finder.ViewStart = _traceDoc.Viewer.ViewStart;
             }
         };
+        _traceDoc.Viewer.ViewBoundaryRequested +=
+            direction => RequestAdjacentArchiveSection(direction);
         _traceDoc.Viewer.ViewOptionsChanged += (_, _) =>
         {
             SyncHideInactiveMenu();
@@ -1899,6 +1907,12 @@ public sealed class MainForm : Form
     private void OpenTraceFile(string path)
     {
         if (_live != null) DisconnectLive(reviewArchive: false);
+        ClearArchiveNavigation();
+        if (IsArchiveCandidate(path))
+        {
+            _ = OpenArchiveFileAsync(path);
+            return;
+        }
         try
         {
             var options = new PsfLoadOptions
@@ -1925,6 +1939,41 @@ public sealed class MainForm : Form
                 $"Could not load {Path.GetFileName(path)}:\n{ex.Message}",
                 "ZTrace Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    /// <summary>
+    /// Flat PSFs with a sidecar (or large captures such as crash leftovers)
+    /// go through the index/preview path. Small unindexed files keep the
+    /// immediate whole-file load shortcut.
+    /// </summary>
+    private static bool IsArchiveCandidate(string path)
+    {
+        if (!string.Equals(Path.GetExtension(path), ".psf",
+                StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (File.Exists(TraceArchiveIndexStore.IndexPathFor(path))) return true;
+        try
+        {
+            return new FileInfo(path).Length >= 4L * 1024 * 1024;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    private async Task OpenArchiveFileAsync(string path)
+    {
+        LoadBookmarksFor(path);
+        AddRecentTrace(path);
+        await ReviewArchiveAsync(path);
+    }
+
+    private void ClearArchiveNavigation()
+    {
+        _archiveSectionsPath = null;
+        _archiveSections = null;
+        _archiveSectionIndex = -1;
     }
 
     /// <summary>
@@ -2091,6 +2140,8 @@ public sealed class MainForm : Form
     private async void ConnectLiveAsync()
     {
         if (_live != null || _connecting) return;
+        ClearArchiveNavigation();
+        DropLiveIndexer();
         _liveUpdateEpoch++;
         _pendingLiveUpdate = null;
         _connecting = true;
@@ -2268,6 +2319,7 @@ public sealed class MainForm : Form
                 updateEpoch != _liveUpdateEpoch) return;
             ApplyTrace(latest.Result.Trace, latest.Result.Warnings.Count,
                 live: true);
+            SyncLiveIndexer();
             _status.Text = $"Live RTT · {latest.Result.RecordCount} records · " +
                            $"{latest.Result.Trace.Actors.Count} actors · " +
                            $"{latest.Result.Trace.Events.Count} events · " +
@@ -2276,6 +2328,35 @@ public sealed class MainForm : Form
                                ? $" · {latest.Result.Warnings.Count} warnings"
                                : "");
         }));
+    }
+
+    /// <summary>
+    /// Keeps a background index builder in step with the current auto-archive
+    /// file. The path appears after the first parsed header; if the file is
+    /// not readable yet the next live update retries.
+    /// </summary>
+    private void SyncLiveIndexer()
+    {
+        string path = _live?.LastRecordingPath;
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (path == _liveIndexerPath && _liveIndexer != null) return;
+        if (_liveIndexer != null)
+        {
+            _liveIndexer.Dispose();
+            _liveIndexer = null;
+            _liveIndexerPath = null;
+        }
+        TraceArchiveLiveIndexer indexer = TraceArchiveLiveIndexer.TryStart(path);
+        if (indexer == null) return;
+        _liveIndexer = indexer;
+        _liveIndexerPath = path;
+    }
+
+    private void DropLiveIndexer()
+    {
+        try { _liveIndexer?.Dispose(); } catch { }
+        _liveIndexer = null;
+        _liveIndexerPath = null;
     }
 
     private void TryBeginInvoke(Action action)
@@ -2321,6 +2402,7 @@ public sealed class MainForm : Form
         }
         _openOcdWatchdog.Stop();
         _restartingOpenOcd = false;
+        ClearArchiveNavigation();
         // Invalidate a queued Live_Updated callback from the closing session
         // so it cannot later replace a loaded archive section with a stale tail.
         _liveUpdateEpoch++;
@@ -2344,6 +2426,9 @@ public sealed class MainForm : Form
         _live?.Dispose();
         _live = null;
         _activeLiveSettings = null;
+        TraceArchiveLiveIndexer finishedIndexer = _liveIndexer;
+        _liveIndexer = null;
+        _liveIndexerPath = null;
         if (_openOcd != null)
         {
             try
@@ -2363,7 +2448,11 @@ public sealed class MainForm : Form
             File.Exists(archivePath))
         {
             _lastArchivePath = archivePath;
-            _ = ReviewArchiveAsync(archivePath);
+            _ = ReviewArchiveAsync(archivePath, finishedIndexer);
+        }
+        else
+        {
+            try { finishedIndexer?.Dispose(); } catch { }
         }
     }
 
@@ -2384,15 +2473,30 @@ public sealed class MainForm : Form
     /// The PSF is the source of truth; a malformed/failed section load never
     /// replaces the currently displayed trace.
     /// </summary>
-    private async Task ReviewArchiveAsync(string archivePath)
+    private async Task ReviewArchiveAsync(string archivePath,
+        TraceArchiveLiveIndexer liveIndexer = null)
     {
         try
         {
             _status.Text = "Building archive preview: " +
                            Path.GetFileName(archivePath) + " ...";
             _lastArchivePath = archivePath;
-            TraceArchiveInfo info = await Task.Run(
-                () => TraceArchive.ReadInfo(archivePath));
+            TraceArchiveInfo info = await Task.Run(() =>
+            {
+                if (liveIndexer != null)
+                {
+                    try { liveIndexer.FinishAndSave(); }
+                    catch
+                    {
+                        // Fall back to the normal full streaming build below.
+                    }
+                    finally
+                    {
+                        liveIndexer.Dispose();
+                    }
+                }
+                return TraceArchive.ReadInfo(archivePath);
+            });
             if (IsDisposed) return;
 
             using var dialog = new TracePreviewForm(archivePath, info,
@@ -2400,7 +2504,9 @@ public sealed class MainForm : Form
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             TraceSection section = dialog.SelectedSection;
             if (section == null) return;
-            await LoadArchiveSectionAsync(archivePath, section);
+            int index = info.Sections.IndexOf(section);
+            if (index < 0) return;
+            await LoadArchiveSectionAsync(archivePath, info.Sections, index);
         }
         catch (Exception ex)
         {
@@ -2416,8 +2522,13 @@ public sealed class MainForm : Form
     }
 
     private async Task LoadArchiveSectionAsync(string archivePath,
-        TraceSection section)
+        List<TraceSection> sections, int index, bool paging = false)
     {
+        if (sections == null || index < 0 || index >= sections.Count) return;
+        TraceSection section = sections[index];
+        double originalWindow = _traceDoc.Viewer.WindowSeconds;
+        int originalIndex = _archiveSectionIndex;
+        _archiveSectionLoading = true;
         try
         {
             _status.Text = "Loading archive section " + section.RangeText + " ...";
@@ -2431,6 +2542,30 @@ public sealed class MainForm : Form
                                 section.RangeText + "]";
             _rawTraceBytes = null;
             ApplyTrace(result.Trace, result.Warnings.Count);
+            _archiveSectionsPath = archivePath;
+            _archiveSections = sections;
+            _archiveSectionIndex = index;
+            if (paging && originalIndex >= 0 && index != originalIndex)
+            {
+                // Continue at the same visual edge: entering the next section
+                // shows its beginning; going backwards shows its tail.
+                double window = originalWindow;
+                double viewStart, viewEnd;
+                if (index > originalIndex)
+                {
+                    viewStart = result.Trace.Start;
+                    viewEnd = Math.Min(result.Trace.End,
+                        result.Trace.Start + window);
+                }
+                else
+                {
+                    viewEnd = result.Trace.End;
+                    viewStart = Math.Max(result.Trace.Start,
+                        result.Trace.End - window);
+                }
+                if (viewEnd > viewStart)
+                    _traceDoc.Viewer.SetView(viewStart, viewEnd);
+            }
             _status.Text = "Archive section " + section.RangeText + " · " +
                            result.RecordCount.ToString("N0") + " records · " +
                            result.LabelCount.ToString("N0") + " labels · " +
@@ -2447,6 +2582,22 @@ public sealed class MainForm : Form
                     MessageBoxIcon.Warning);
             }
         }
+        finally
+        {
+            _archiveSectionLoading = false;
+        }
+    }
+
+    private void RequestAdjacentArchiveSection(int direction)
+    {
+        if (_traceIsLive || _archiveSectionLoading ||
+            _archiveSections == null ||
+            string.IsNullOrWhiteSpace(_archiveSectionsPath))
+            return;
+        int next = _archiveSectionIndex + direction;
+        if (next < 0 || next >= _archiveSections.Count) return;
+        _ = LoadArchiveSectionAsync(_archiveSectionsPath, _archiveSections,
+            next, paging: true);
     }
 
     private void SaveTraceAs()

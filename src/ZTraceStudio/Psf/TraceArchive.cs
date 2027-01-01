@@ -157,6 +157,7 @@ public static class TraceArchive
         {
             RangeStartSeconds = startSeconds,
             RangeEndSeconds = endSeconds,
+            RangeEndInclusive = endSeconds >= index.EndSeconds - 1e-9,
             MaxEventLabels = int.MaxValue,
             MaxLogEntries = int.MaxValue,
             FunctionSymbols = functionSymbols,
@@ -164,7 +165,7 @@ public static class TraceArchive
             {
                 CurrentHandle = checkpoint.CurrentHandle,
                 TimestampState = checkpoint.TimestampState,
-                Objects = index.Objects.ToArray(),
+                Objects = checkpoint.Objects.ToArray(),
             },
         };
         PsfLoadResult result = PsfTraceLoader.Load(slice,

@@ -17,6 +17,7 @@ public sealed class TraceIndexCheckpoint
     public long FileOffset { get; set; }
     public ulong CurrentHandle { get; set; } = 2;
     public PsfTimestampState TimestampState { get; set; }
+    public List<PsfObjectState> Objects { get; set; } = new();
 }
 
 /// <summary>
@@ -25,7 +26,7 @@ public sealed class TraceIndexCheckpoint
 /// </summary>
 public sealed class TraceArchiveIndex
 {
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     public int Version { get; set; } = CurrentVersion;
     public long SourceLength { get; set; }
@@ -34,7 +35,6 @@ public sealed class TraceArchiveIndex
     public double StartSeconds { get; set; }
     public double EndSeconds { get; set; }
     public int RecordCount { get; set; }
-    public List<PsfObjectState> Objects { get; set; } = new();
     public List<TraceSection> Sections { get; set; } = new();
     public List<TraceIndexCheckpoint> Checkpoints { get; set; } = new();
 
@@ -92,7 +92,7 @@ public static class TraceArchiveIndexStore
         index = Build(psfPath);
         try
         {
-            Save(psfPath, index);
+            SaveIndex(psfPath, index);
         }
         catch (IOException)
         {
@@ -114,7 +114,7 @@ public static class TraceArchiveIndexStore
             TraceArchiveIndex index = JsonConvert.DeserializeObject<
                 TraceArchiveIndex>(File.ReadAllText(indexPath));
             if (index == null || index.Version != TraceArchiveIndex.CurrentVersion ||
-                index.Checkpoints == null || index.Objects == null ||
+                index.Checkpoints == null ||
                 index.Sections == null || index.Checkpoints.Count == 0 ||
                 index.Checkpoints.Count != index.Sections.Count ||
                 index.RecordCount <= 0 || index.EventDataOffset <= 0)
@@ -122,10 +122,10 @@ public static class TraceArchiveIndexStore
             foreach (TraceIndexCheckpoint checkpoint in index.Checkpoints)
             {
                 if (checkpoint == null || checkpoint.TimestampState == null ||
-                    checkpoint.FileOffset <= 0 || checkpoint.Time < 0)
+                    checkpoint.Objects == null || checkpoint.FileOffset <= 0 ||
+                    checkpoint.Time < 0)
                     return null;
             }
-            if (index.Objects.Contains(null)) return null;
 
             var file = new FileInfo(psfPath);
             if (!file.Exists || file.Length != index.SourceLength ||
@@ -142,7 +142,7 @@ public static class TraceArchiveIndexStore
         }
     }
 
-    private static void Save(string psfPath, TraceArchiveIndex index)
+    public static void SaveIndex(string psfPath, TraceArchiveIndex index)
     {
         string indexPath = IndexPathFor(psfPath);
         string tempPath = indexPath + ".tmp";
@@ -157,94 +157,16 @@ public static class TraceArchiveIndexStore
     private static TraceArchiveIndex Build(string psfPath)
     {
         var file = new FileInfo(psfPath);
-        long sourceLength = file.Length;
-        long sourceWriteUtcTicks = file.LastWriteTimeUtc.Ticks;
-        byte[] data = File.ReadAllBytes(psfPath);
-        PsfDocument document = PsfReader.Parse(data);
-        List<PsfRecord> records =
-            document.ReadRecordsFrom(document.EventDataOffset, out _);
-        if (records.Count == 0)
-            throw new InvalidOperationException("PSF archive contains no events.");
-
-        // Pass 1: timestamps and the final object metadata. Using final
-        // metadata for every checkpoint matches the whole-file projector
-        // (which also observes all records before creating actors).
-        var converter = new PsfTimestampConverter(document.Header.Timestamp);
-        var times = new double[records.Count];
-        double start = double.PositiveInfinity;
-        double end = double.NegativeInfinity;
-        var objects = new PsfObjectTable(document.Header.WordWidth);
-        foreach (PsfEntry entry in document.Entries)
-            objects.ObserveEntry(entry);
-        for (int i = 0; i < records.Count; i++)
-        {
-            double t = converter.ToSeconds(records[i].RawTimestamp);
-            times[i] = t;
-            if (t < start) start = t;
-            if (t > end) end = t;
-            objects.Observe(records[i]);
-        }
-        objects.FillPrioritiesFromEntryStates();
-
-        double[] recordTimes = times;
-        TraceArchiveInfo infoForSections = new TraceArchiveInfo
-        {
-            StartSeconds = start,
-            EndSeconds = end,
-            RecordCount = records.Count,
-            RecordTimes = recordTimes,
-        };
-        List<TraceSection> sections = infoForSections.CreateSections(
-            TraceArchive.DefaultSectionSeconds, TraceArchive.DefaultSectionRecords);
-
-        // Pass 2: capture the state before each section's first record. The
-        // current actor follows the same lightweight switch rule as the
-        // ranged projector; timestamp state captures wrap counters as well.
-        var checkpoints = new List<TraceIndexCheckpoint>();
-        var stateConverter = new PsfTimestampConverter(document.Header.Timestamp);
-        ulong current = 2;
-        int sectionIndex = 0;
-        for (int i = 0; i < records.Count; i++)
-        {
-            while (sectionIndex < sections.Count &&
-                   sections[sectionIndex].StartRecordIndex == i)
-            {
-                TraceSection section = sections[sectionIndex];
-                checkpoints.Add(new TraceIndexCheckpoint
-                {
-                    Time = section.StartSeconds,
-                    FileOffset = records[i].Offset,
-                    CurrentHandle = current,
-                    TimestampState = stateConverter.CaptureState(),
-                });
-                sectionIndex++;
-            }
-
-            stateConverter.ToSeconds(records[i].RawTimestamp);
-            PsfRecord record = records[i];
-            if ((record.Code == 0x033 || record.Code == 0x034 ||
-                 record.Code == 0x035 || record.Code == 0x036 ||
-                 record.Code == 0x037) && record.Params.Length > 0)
-            {
-                current = record.Params[0];
-            }
-        }
-        if (checkpoints.Count != sections.Count)
-            throw new InvalidOperationException(
-                "Could not build archive checkpoints for every section.");
-
-        return new TraceArchiveIndex
-        {
-            Version = TraceArchiveIndex.CurrentVersion,
-            SourceLength = sourceLength,
-            SourceWriteUtcTicks = sourceWriteUtcTicks,
-            EventDataOffset = document.EventDataOffset,
-            StartSeconds = start,
-            EndSeconds = end,
-            RecordCount = records.Count,
-            Objects = objects.ExportMetadata().ToList(),
-            Sections = sections,
-            Checkpoints = checkpoints,
-        };
+        using PsfRecordStream stream = PsfRecordStream.Open(psfPath);
+        var builder = new TraceArchiveIndexBuilder(stream.Header, stream.Entries,
+            stream.EventDataOffset);
+        stream.ReadAvailable(builder.Consume);
+        TraceArchiveIndex index = builder.Finish();
+        // Capture the source identity after the scan; the final writer closes
+        // before indexing in normal Disconnect flow.
+        file.Refresh();
+        index.SourceLength = file.Length;
+        index.SourceWriteUtcTicks = file.LastWriteTimeUtc.Ticks;
+        return index;
     }
 }
