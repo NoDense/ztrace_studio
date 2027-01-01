@@ -92,7 +92,6 @@ public sealed class MainForm : Form
     private int _liveUpdateEpoch;
     private LiveSettings _liveSettings = LiveSettingsStore.Load();
     private LiveSettings _activeLiveSettings;
-    private string _lastArchivePath;
     private TraceArchiveLiveIndexer _liveIndexer;
     private string _liveIndexerPath;
     private string _archiveSectionsPath;
@@ -764,12 +763,6 @@ public sealed class MainForm : Form
             (_, _) => ShowLiveConfiguration()));
         trace.DropDownItems.Add(new ToolStripMenuItem("Start/Stop Recording", null,
             (_, _) => ToggleRecording()));
-        trace.DropDownItems.Add(new ToolStripSeparator());
-        var archivePreviewItem = new ToolStripMenuItem(
-            "Trace Preview from Last Archive...", null,
-            (_, _) => ShowLastArchivePreview());
-        archivePreviewItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.P;
-        trace.DropDownItems.Add(archivePreviewItem);
 
         var help = new ToolStripMenuItem("&Help");
         help.DropDownItems.Add(new ToolStripMenuItem("About ZTrace Studio", null,
@@ -1966,7 +1959,7 @@ public sealed class MainForm : Form
     {
         LoadBookmarksFor(path);
         AddRecentTrace(path);
-        await ReviewArchiveAsync(path);
+            await ReviewArchiveAsync(path);
     }
 
     private void ClearArchiveNavigation()
@@ -2447,8 +2440,7 @@ public sealed class MainForm : Form
         if (reviewArchive && !string.IsNullOrWhiteSpace(archivePath) &&
             File.Exists(archivePath))
         {
-            _lastArchivePath = archivePath;
-            _ = ReviewArchiveAsync(archivePath, finishedIndexer);
+            _ = ReviewArchiveAsync(archivePath);
         }
         else
         {
@@ -2456,31 +2448,20 @@ public sealed class MainForm : Form
         }
     }
 
-    private void ShowLastArchivePreview()
-    {
-        if (string.IsNullOrWhiteSpace(_lastArchivePath) ||
-            !File.Exists(_lastArchivePath))
-        {
-            _status.Text = "No live archive yet — Connect Live first.";
-            return;
-        }
-        _ = ReviewArchiveAsync(_lastArchivePath);
-    }
-
     /// <summary>
-    /// Post-disconnect Trace Preview: read the archive summary off the UI
-    /// thread, let the user pick a time section, then load only that section.
-    /// The PSF is the source of truth; a malformed/failed section load never
-    /// replaces the currently displayed trace.
+    /// Post-disconnect archive replay entry. Sections are an internal loading
+    /// unit only: there is no chooser. It immediately loads the section
+    /// containing the previous view (the last section for a fresh live
+    /// capture); adjacent sections then arrive automatically when the
+    /// viewport reaches a boundary. The PSF is the source of truth; a
+    /// malformed/failed section load never replaces the current trace.
     /// </summary>
-    private async Task ReviewArchiveAsync(string archivePath,
-        TraceArchiveLiveIndexer liveIndexer = null)
+    private async Task ReviewArchiveAsync(string archivePath)
     {
         try
         {
-            _status.Text = "Building archive preview: " +
+            _status.Text = "Preparing replay: " +
                            Path.GetFileName(archivePath) + " ...";
-            _lastArchivePath = archivePath;
             TraceArchiveInfo info = await Task.Run(() =>
             {
                 // Safety net: finalize every indexer thread still registered
@@ -2492,14 +2473,11 @@ public sealed class MainForm : Form
             });
             if (IsDisposed) return;
 
-            using var dialog = new TracePreviewForm(archivePath, info,
+            int defaultIndex = ChooseDefaultArchiveSection(info,
                 _trace?.End ?? info.EndSeconds);
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            TraceSection section = dialog.SelectedSection;
-            if (section == null) return;
-            int index = info.Sections.IndexOf(section);
-            if (index < 0) return;
-            await LoadArchiveSectionAsync(archivePath, info.Sections, index);
+            if (defaultIndex >= 0)
+                await LoadArchiveSectionAsync(archivePath, info.Sections,
+                    defaultIndex);
         }
         catch (Exception ex)
         {
@@ -2507,11 +2485,31 @@ public sealed class MainForm : Form
             if (!IsDisposed)
             {
                 MessageBox.Show(this,
-                    "Could not open the live archive:\n" + ex.Message,
+                    "Could not open the archive:\n" + ex.Message,
                     "ZTrace Studio", MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }
         }
+    }
+
+    private static int ChooseDefaultArchiveSection(TraceArchiveInfo info,
+        double preferredSeconds)
+    {
+        if (info.Sections.Count == 0) return -1;
+        int selected = info.Sections.Count - 1;
+        if (double.IsNaN(preferredSeconds) || double.IsInfinity(preferredSeconds))
+            return selected;
+        for (int i = 0; i < info.Sections.Count; i++)
+        {
+            TraceSection section = info.Sections[i];
+            if (preferredSeconds < section.StartSeconds) break;
+            if (preferredSeconds <= section.EndSeconds)
+            {
+                selected = i;
+                break;
+            }
+        }
+        return selected;
     }
 
     private async Task LoadArchiveSectionAsync(string archivePath,
@@ -2524,15 +2522,14 @@ public sealed class MainForm : Form
         _archiveSectionLoading = true;
         try
         {
-            _status.Text = "Loading archive section " + section.RangeText + " ...";
+            _status.Text = "Loading replay range " + section.RangeText + " ...";
             var functionSymbols = LoadFunctionSymbols(_liveSettings.FirmwareElf);
             PsfLoadResult result = await Task.Run(() => TraceArchive.LoadSection(
                 archivePath, section.StartSeconds, section.EndSeconds,
                 functionSymbols));
             if (IsDisposed) return;
 
-            result.Trace.Name = Path.GetFileName(archivePath) + " [" +
-                                section.RangeText + "]";
+            result.Trace.Name = Path.GetFileName(archivePath);
             _rawTraceBytes = null;
             ApplyTrace(result.Trace, result.Warnings.Count);
             _archiveSectionsPath = archivePath;
@@ -2559,18 +2556,18 @@ public sealed class MainForm : Form
                 if (viewEnd > viewStart)
                     _traceDoc.Viewer.SetView(viewStart, viewEnd);
             }
-            _status.Text = "Archive section " + section.RangeText + " · " +
+            _status.Text = "Replay " + section.RangeText + " · " +
                            result.RecordCount.ToString("N0") + " records · " +
                            result.LabelCount.ToString("N0") + " labels · " +
                            result.Warnings.Count + " warnings";
         }
         catch (Exception ex)
         {
-            _status.Text = "Archive section load failed";
+            _status.Text = "Replay range load failed";
             if (!IsDisposed)
             {
                 MessageBox.Show(this,
-                    "Could not load the selected archive section:\n" + ex.Message,
+                    "Could not load the archive replay range:\n" + ex.Message,
                     "ZTrace Studio", MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }

@@ -4076,11 +4076,13 @@ public sealed class TraceViewerBox : Control
         if (_middleDragging)
         {
             double delta = PixelDeltaToTime(e.Location, _middleDragStart);
+            var (oldStart, oldEnd) = Window();
             _follow = false;
             _viewEnd = _middleDragEnd - delta;
             NormalizeWindow();
             Invalidate();
             ViewChanged?.Invoke(this, EventArgs.Empty);
+            RequestEdgeBoundary(oldStart, oldEnd);
             return;
         }
         if (_intervalArmed)
@@ -4110,11 +4112,24 @@ public sealed class TraceViewerBox : Control
             return;
         }
         double dragDelta = PixelDeltaToTime(e.Location, _dragStart);
+        var (dragOldStart, dragOldEnd) = Window();
         _follow = false;
         _viewEnd = _dragStartEnd - dragDelta;
         NormalizeWindow();
         Invalidate();
         ViewChanged?.Invoke(this, EventArgs.Empty);
+        RequestEdgeBoundary(dragOldStart, dragOldEnd);
+    }
+
+    private void RequestEdgeBoundary(double oldStart, double oldEnd)
+    {
+        if (_trace == null) return;
+        var (start, end) = Window();
+        if (end > oldEnd + 1e-12 && end >= _trace.End - 1e-9)
+            ViewBoundaryRequested?.Invoke(1);
+        else if (start < oldStart - 1e-12 &&
+                 start <= _trace.Start + 1e-9)
+            ViewBoundaryRequested?.Invoke(-1);
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
