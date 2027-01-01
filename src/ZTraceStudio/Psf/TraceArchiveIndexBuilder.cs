@@ -25,6 +25,8 @@ public sealed class TraceArchiveIndexBuilder
     private double _startTime;
     private double _lastRecordTime;
     private ulong _current = 2;
+    private readonly Stack<ulong> _isrStack = new();
+    private readonly Dictionary<ulong, double> _fragmentStart = new();
 
     private double _sectionStartTime;
     private int _sectionStartRecordIndex;
@@ -96,6 +98,18 @@ public sealed class TraceArchiveIndexBuilder
                 CurrentHandle = _current,
                 TimestampState = stateBefore,
                 Objects = _objects.ExportMetadata().ToList(),
+                State = new PsfProjectorCheckpointState
+                {
+                    // Stack<T>.ToArray() is top-first; persist bottom-to-top
+                    // so new Stack<ulong>(list) restores it directly.
+                    IsrStack = new List<ulong>(_isrStack.Reverse()),
+                    FragmentStarts = _fragmentStart.Select(pair =>
+                        new TraceFragmentStartState
+                        {
+                            Handle = pair.Key,
+                            Start = pair.Value,
+                        }).ToList(),
+                },
             });
         }
 
@@ -117,14 +131,47 @@ public sealed class TraceArchiveIndexBuilder
         _lastSequence[record.Core] = record.Sequence;
 
         _objects.Observe(record);
-        if ((record.Code == 0x033 || record.Code == 0x034 ||
-             record.Code == 0x035 || record.Code == 0x036 ||
-             record.Code == 0x037) && record.Params.Length > 0)
-            _current = record.Params[0];
+        SimulateSchedulerSwitch(record, t);
 
         _recordCount++;
         _sectionRecordCount++;
         _lastRecordTime = t;
+    }
+
+    /// <summary>
+    /// Mirrors the scheduler-context part of the projector's HandleSwitch:
+    /// current actor, ISR stack and the start of the open fragment. No model
+    /// lists are built here; only state needed by a later checkpoint load.
+    /// </summary>
+    private void SimulateSchedulerSwitch(PsfRecord record, double t)
+    {
+        switch (record.Code)
+        {
+            case 0x033:
+                if (record.Params.Length < 1) return;
+                _fragmentStart.Remove(_current);
+                _isrStack.Push(_current);
+                _current = record.Params[0];
+                _fragmentStart[_current] = t;
+                break;
+            case 0x034:
+                if (record.Params.Length < 1) return;
+                _fragmentStart.Remove(_current);
+                if (_isrStack.Count > 0) _isrStack.Pop();
+                _current = record.Params[0];
+                _fragmentStart[_current] = t;
+                break;
+            case 0x035:
+            case 0x036:
+            case 0x037:
+                if (record.Params.Length < 1) return;
+                _fragmentStart.Remove(_current);
+                if (record.Code == 0x037 && record.ParamWordCount == 1)
+                    _isrStack.Clear();
+                _current = record.Params[0];
+                _fragmentStart[_current] = t;
+                break;
+        }
     }
 
     public TraceArchiveIndex Finish()

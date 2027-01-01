@@ -179,6 +179,7 @@ public static class TraceArchive
                 CurrentHandle = checkpoint.CurrentHandle,
                 TimestampState = checkpoint.TimestampState,
                 Objects = checkpoint.Objects.ToArray(),
+                State = checkpoint.State,
             },
         };
         PsfLoadResult result = PsfTraceLoader.Load(slice,

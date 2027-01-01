@@ -18,6 +18,24 @@ public sealed class TraceIndexCheckpoint
     public ulong CurrentHandle { get; set; } = 2;
     public PsfTimestampState TimestampState { get; set; }
     public List<PsfObjectState> Objects { get; set; } = new();
+    public PsfProjectorCheckpointState State { get; set; }
+}
+
+public sealed class TraceFragmentStartState
+{
+    public ulong Handle { get; set; }
+    public double Start { get; set; }
+}
+
+/// <summary>
+/// Scheduler context carried across a checkpoint. IsrStack is stored
+/// bottom-to-top; FragmentStarts holds the open fragment's start for each
+/// actor. Instance tracker/heap state is not part of this schema yet.
+/// </summary>
+public sealed class PsfProjectorCheckpointState
+{
+    public List<ulong> IsrStack { get; set; } = new();
+    public List<TraceFragmentStartState> FragmentStarts { get; set; } = new();
 }
 
 /// <summary>
@@ -26,7 +44,7 @@ public sealed class TraceIndexCheckpoint
 /// </summary>
 public sealed class TraceArchiveIndex
 {
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     public int Version { get; set; } = CurrentVersion;
     public long SourceLength { get; set; }
@@ -122,7 +140,8 @@ public static class TraceArchiveIndexStore
             foreach (TraceIndexCheckpoint checkpoint in index.Checkpoints)
             {
                 if (checkpoint == null || checkpoint.TimestampState == null ||
-                    checkpoint.Objects == null || checkpoint.FileOffset <= 0 ||
+                    checkpoint.Objects == null || checkpoint.State == null ||
+                    checkpoint.FileOffset <= 0 ||
                     checkpoint.Time < 0)
                     return null;
             }

@@ -161,9 +161,21 @@ public sealed class PsfDemoTraceProjector
                 }
             }
         }
-        var isrStack = new Stack<ulong>();
+        PsfProjectorCheckpointState savedState = options.InitialState?.State;
+        var isrStack = savedState?.IsrStack != null
+            ? new Stack<ulong>(savedState.IsrStack)
+            : new Stack<ulong>();
         var fragmentStart = new Dictionary<ulong, double>();
-        if (ranged && current != 2) fragmentStart[current] = startTime;
+        if (savedState?.FragmentStarts != null)
+        {
+            foreach (TraceFragmentStartState open in savedState.FragmentStarts)
+                fragmentStart[open.Handle] = open.Start;
+        }
+        else if (ranged && current != 2)
+        {
+            // Fallback for older checkpoints without scheduler state.
+            fragmentStart[current] = startTime;
+        }
         var formatter = new PsfEventFormatter(objects, doc.Header.WordWidth,
             options.FunctionSymbols);
         var heaps = new TraceHeapTracker();

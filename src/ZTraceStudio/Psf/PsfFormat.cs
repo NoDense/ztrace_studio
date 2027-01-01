@@ -190,6 +190,7 @@ public sealed class PsfProjectionSeed
     public ulong CurrentHandle { get; set; } = 2;
     public PsfTimestampState TimestampState { get; set; }
     public PsfObjectState[] Objects { get; set; }
+    public PsfProjectorCheckpointState State { get; set; }
 }
 
 public sealed class PsfLoadResult
