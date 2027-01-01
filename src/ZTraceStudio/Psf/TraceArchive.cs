@@ -11,6 +11,9 @@ public sealed class TraceSection
     public double StartSeconds { get; set; }
     public double EndSeconds { get; set; }
     public int RecordCount { get; set; }
+    public int ContextSwitchCount { get; set; }
+    public int UserEventCount { get; set; }
+    public int WarningCount { get; set; }
 
     /// <summary>Index of this section's first record in the source PSF.</summary>
     public int StartRecordIndex { get; set; }
@@ -25,7 +28,17 @@ public sealed class TraceSection
 
     public override string ToString() =>
         RangeText + "  (" + RecordCount.ToString("N0", CultureInfo.InvariantCulture) +
-        " records)";
+        " records" +
+        (ContextSwitchCount > 0
+            ? " · " + ContextSwitchCount.ToString("N0", CultureInfo.InvariantCulture) + " switches"
+            : "") +
+        (UserEventCount > 0
+            ? " · " + UserEventCount.ToString("N0", CultureInfo.InvariantCulture) + " user"
+            : "") +
+        (WarningCount > 0
+            ? " · " + WarningCount.ToString("N0", CultureInfo.InvariantCulture) + " warnings"
+            : "") +
+        ")";
 }
 
 /// <summary>

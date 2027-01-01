@@ -18,6 +18,7 @@ public sealed class TraceArchiveIndexBuilder
     private readonly List<TraceSection> _sections = new();
     private readonly List<TraceIndexCheckpoint> _checkpoints = new();
     private readonly int _eventDataOffset;
+    private readonly Dictionary<int, int> _lastSequence = new();
 
     private bool _hasRecords;
     private int _recordCount;
@@ -78,6 +79,9 @@ public sealed class TraceArchiveIndexBuilder
             _sectionStartTime = t;
             _sectionStartRecordIndex = _recordCount;
             _sectionRecordCount = 0;
+            // Preview counters match the projector's section-local sequence
+            // counter: the first record of a section never warns about a gap.
+            _lastSequence.Clear();
             _sections.Add(new TraceSection
             {
                 StartSeconds = t,
@@ -94,6 +98,23 @@ public sealed class TraceArchiveIndexBuilder
                 Objects = _objects.ExportMetadata().ToList(),
             });
         }
+
+        TraceSection currentSection = _sections[_sections.Count - 1];
+        if (record.Code >= 0x033 && record.Code <= 0x037)
+            currentSection.ContextSwitchCount++;
+        if (record.Code >= 0x90 && record.Code <= 0x97)
+            currentSection.UserEventCount++;
+        else if (ZephyrEventTable.Events.TryGetValue(record.Code, out Ev ev) &&
+                 ev.Kind == EvKind.User)
+            currentSection.UserEventCount++;
+        if (_lastSequence.TryGetValue(record.Core, out int previousSequence))
+        {
+            int expected = (previousSequence + 1) &
+                           (_header.Cores > 1 ? 0x0FFF : 0xFFFF);
+            if (record.Sequence != expected)
+                currentSection.WarningCount++;
+        }
+        _lastSequence[record.Core] = record.Sequence;
 
         _objects.Observe(record);
         if ((record.Code == 0x033 || record.Code == 0x034 ||

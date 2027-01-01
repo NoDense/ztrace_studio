@@ -26,7 +26,7 @@ public sealed class TraceIndexCheckpoint
 /// </summary>
 public sealed class TraceArchiveIndex
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     public int Version { get; set; } = CurrentVersion;
     public long SourceLength { get; set; }
