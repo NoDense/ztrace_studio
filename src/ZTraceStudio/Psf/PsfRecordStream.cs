@@ -27,6 +27,18 @@ public sealed class PsfRecordStream : IDisposable
     public IReadOnlyList<PsfEntry> Entries => _entries;
     public int EventDataOffset { get; }
 
+    /// <summary>
+    /// Moves to a known record boundary (used when resuming a partial
+    /// live-index snapshot).
+    /// </summary>
+    public void Seek(long offset)
+    {
+        if (offset < EventDataOffset)
+            throw new ArgumentOutOfRangeException(nameof(offset));
+        NextOffset = offset;
+        _pending = Array.Empty<byte>();
+    }
+
     private PsfRecordStream(string path, PsfHeader header,
         List<PsfEntry> entries, int eventDataOffset)
     {

@@ -20,6 +20,8 @@ public sealed class TraceArchiveLiveIndexer : IDisposable
     private Thread _thread;
     private volatile bool _stopping;
     private Exception _error;
+    private DateTime _lastPartialSaveUtc = DateTime.MinValue;
+    private const int PartialSaveIntervalMs = 3000;
 
     private TraceArchiveLiveIndexer(string path, PsfRecordStream stream)
     {
@@ -74,6 +76,28 @@ public sealed class TraceArchiveLiveIndexer : IDisposable
                 {
                     if (_stopping) break;
                     _stream.ReadAvailable(_builder.Consume);
+                    if (_builder.RecordCount > 0 &&
+                        (DateTime.UtcNow - _lastPartialSaveUtc).TotalMilliseconds
+                        >= PartialSaveIntervalMs)
+                    {
+                        try
+                        {
+                            TraceArchiveIndex snapshot =
+                                _builder.CreateSnapshot(_stream.NextOffset,
+                                    File.GetLastWriteTimeUtc(_path).Ticks);
+                            if (snapshot != null)
+                            {
+                                TraceArchiveIndexStore.SaveIndex(_path, snapshot);
+                                _lastPartialSaveUtc = DateTime.UtcNow;
+                            }
+                        }
+                        catch (Exception ex) when (ex is IOException ||
+                                                   ex is UnauthorizedAccessException)
+                        {
+                            // A snapshot is optional; Disconnect will retry
+                            // the final save and a crash can still rebuild.
+                        }
+                    }
                 }
             }
             catch (Exception ex) when (ex is IOException ||

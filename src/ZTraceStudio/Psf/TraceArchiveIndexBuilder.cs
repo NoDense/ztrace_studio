@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using ZTraceStudio.Model;
@@ -64,6 +65,106 @@ public sealed class TraceArchiveIndexBuilder
     }
 
     public int RecordCount => _recordCount;
+
+    /// <summary>
+    /// Creates a resumable index for the bytes consumed so far. Used by the
+    /// live indexer to persist periodic crash-recovery snapshots. The offset
+    /// must equal the PsfRecordStream's next record boundary.
+    /// </summary>
+    public TraceArchiveIndex CreateSnapshot(long sourceLength,
+        long sourceWriteUtcTicks)
+    {
+        if (!_hasRecords) return null;
+        var state = new PsfProjectorCheckpointState
+        {
+            IsrStack = new List<ulong>(_isrStack.Reverse()),
+            FragmentStarts = _fragmentStart.Select(pair =>
+                new TraceFragmentStartState
+                {
+                    Handle = pair.Key,
+                    Start = pair.Value,
+                }).ToList(),
+            Instances = _tracker.CaptureState(),
+            Heaps = _heapTracker.CaptureState(),
+        };
+        var resume = new TraceArchiveResumeState
+        {
+            RecordCount = _recordCount,
+            StartTime = _startTime,
+            LastRecordTime = _lastRecordTime,
+            SectionStartTime = _sectionStartTime,
+            SectionStartRecordIndex = _sectionStartRecordIndex,
+            SectionRecordCount = _sectionRecordCount,
+            CurrentHandle = _current,
+            StatsBusyStart = _statsBusyStart,
+            TimestampState = _converter.CaptureState(),
+            Objects = _objects.ExportMetadata().ToList(),
+            State = state,
+            LastSequence = _lastSequence.Select(pair =>
+                new TraceSequenceState
+                {
+                    Core = pair.Key,
+                    Sequence = pair.Value,
+                }).ToList(),
+        };
+        return new TraceArchiveIndex
+        {
+            Version = TraceArchiveIndex.CurrentVersion,
+            SourceLength = sourceLength,
+            SourceWriteUtcTicks = sourceWriteUtcTicks,
+            EventDataOffset = _eventDataOffset,
+            StartSeconds = _startTime,
+            EndSeconds = _lastRecordTime,
+            RecordCount = _recordCount,
+            Sections = new List<TraceSection>(_sections),
+            Checkpoints = new List<TraceIndexCheckpoint>(_checkpoints),
+            Resume = resume,
+        };
+    }
+
+    /// <summary>
+    /// Reconstructs a builder from a partial index's Resume state. The caller
+    /// seeks its PsfRecordStream to <see cref="TraceArchiveIndex.SourceLength"/>
+    /// and feeds only the remaining records.
+    /// </summary>
+    public static TraceArchiveIndexBuilder Resume(PsfHeader header,
+        IReadOnlyList<PsfEntry> entries, int eventDataOffset,
+        TraceArchiveIndex partial)
+    {
+        TraceArchiveResumeState r = partial?.Resume;
+        if (r == null || r.TimestampState == null ||
+            r.State == null || r.State.Instances == null ||
+            r.State.Heaps == null || r.Objects == null ||
+            r.LastSequence == null)
+            throw new InvalidDataException("Archive index has no resume state.");
+        var builder = new TraceArchiveIndexBuilder(header, entries,
+            eventDataOffset);
+        builder._converter.RestoreState(r.TimestampState);
+        builder._objects.RestoreMetadata(r.Objects);
+        builder.SyncTrackerActors();
+        builder._tracker.RestoreState(r.State.Instances);
+        foreach (ulong handle in r.State.IsrStack ?? new List<ulong>())
+            builder._isrStack.Push(handle);
+        foreach (TraceFragmentStartState fs in r.State.FragmentStarts ??
+                 new List<TraceFragmentStartState>())
+            builder._fragmentStart[fs.Handle] = fs.Start;
+        builder._heapTracker.RestoreState(r.State.Heaps);
+        foreach (TraceSequenceState sequence in r.LastSequence)
+            if (sequence != null) builder._lastSequence[sequence.Core] =
+                sequence.Sequence;
+        builder._hasRecords = true;
+        builder._recordCount = r.RecordCount;
+        builder._startTime = r.StartTime;
+        builder._lastRecordTime = r.LastRecordTime;
+        builder._sectionStartTime = r.SectionStartTime;
+        builder._sectionStartRecordIndex = r.SectionStartRecordIndex;
+        builder._sectionRecordCount = r.SectionRecordCount;
+        builder._current = r.CurrentHandle;
+        builder._statsBusyStart = r.StatsBusyStart;
+        builder._sections.AddRange(partial.Sections);
+        builder._checkpoints.AddRange(partial.Checkpoints);
+        return builder;
+    }
 
     public void Consume(PsfRecord record)
     {

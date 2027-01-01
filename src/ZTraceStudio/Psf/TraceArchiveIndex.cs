@@ -41,13 +41,41 @@ public sealed class PsfProjectorCheckpointState
     public TraceHeapTrackerState Heaps { get; set; }
 }
 
+public sealed class TraceSequenceState
+{
+    public int Core { get; set; }
+    public int Sequence { get; set; }
+}
+
+/// <summary>
+/// Builder state at the last completely consumed record of a live-capture
+/// snapshot. A non-null Resume on TraceArchiveIndex marks a partial sidecar;
+/// opening it lets the streaming builder continue from SourceLength instead
+/// of rebuilding from the first PSF byte.
+/// </summary>
+public sealed class TraceArchiveResumeState
+{
+    public int RecordCount { get; set; }
+    public double StartTime { get; set; }
+    public double LastRecordTime { get; set; }
+    public double SectionStartTime { get; set; }
+    public int SectionStartRecordIndex { get; set; }
+    public int SectionRecordCount { get; set; }
+    public ulong CurrentHandle { get; set; }
+    public double? StatsBusyStart { get; set; }
+    public PsfTimestampState TimestampState { get; set; }
+    public List<PsfObjectState> Objects { get; set; } = new();
+    public PsfProjectorCheckpointState State { get; set; }
+    public List<TraceSequenceState> LastSequence { get; set; } = new();
+}
+
 /// <summary>
 /// Persisted sidecar for a finished PSF. It is disposable derived data:
 /// delete it or change the PSF and it is rebuilt from the PSF itself.
 /// </summary>
 public sealed class TraceArchiveIndex
 {
-    public const int CurrentVersion = 7;
+    public const int CurrentVersion = 8;
 
     public int Version { get; set; } = CurrentVersion;
     public long SourceLength { get; set; }
@@ -58,6 +86,7 @@ public sealed class TraceArchiveIndex
     public int RecordCount { get; set; }
     public List<TraceSection> Sections { get; set; } = new();
     public List<TraceIndexCheckpoint> Checkpoints { get; set; } = new();
+    public TraceArchiveResumeState Resume { get; set; }
 
     public TraceArchiveInfo ToInfo()
     {
@@ -108,20 +137,44 @@ public static class TraceArchiveIndexStore
     public static TraceArchiveIndex LoadOrBuild(string psfPath)
     {
         TraceArchiveIndex index = TryLoad(psfPath);
-        if (index != null) return index;
-
-        index = Build(psfPath);
-        try
+        bool needsSave = false;
+        if (index != null && index.Resume != null)
         {
-            SaveIndex(psfPath, index);
+            try
+            {
+                index = ResumeAndFinish(psfPath, index);
+                needsSave = true;
+            }
+            catch (Exception ex) when (ex is IOException ||
+                                       ex is InvalidDataException ||
+                                       ex is InvalidOperationException ||
+                                       ex is ArgumentException ||
+                                       ex is JsonException ||
+                                       ex is UnauthorizedAccessException)
+            {
+                // A truncated/hand-edited sidecar must never block the PSF.
+                index = null;
+            }
         }
-        catch (IOException)
+        if (index == null)
         {
-            // The PSF remains readable without its disposable sidecar.
+            index = Build(psfPath);
+            needsSave = true;
         }
-        catch (UnauthorizedAccessException)
+        if (needsSave)
         {
-            // Same: rebuild on the next request if the folder becomes writable.
+            try
+            {
+                SaveIndex(psfPath, index);
+            }
+            catch (IOException)
+            {
+                // The PSF remains readable without its disposable sidecar.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Same: rebuild on the next request if the folder becomes writable.
+            }
         }
         return index;
     }
@@ -164,10 +217,27 @@ public static class TraceArchiveIndexStore
                     checkpoint.Time < 0)
                     return null;
             }
+            if (index.Resume != null)
+            {
+                TraceArchiveResumeState r = index.Resume;
+                if (r.TimestampState == null || r.Objects == null ||
+                    r.State == null || r.State.Instances == null ||
+                    r.State.Heaps == null || r.LastSequence == null)
+                    return null;
+            }
 
             var file = new FileInfo(psfPath);
-            if (!file.Exists || file.Length != index.SourceLength ||
-                file.LastWriteTimeUtc.Ticks != index.SourceWriteUtcTicks)
+            if (!file.Exists) return null;
+            if (index.Resume != null)
+            {
+                // A periodic live snapshot stores only a consumed prefix.
+                // The appended tail will be replayed from SourceLength.
+                if (index.SourceLength < index.EventDataOffset ||
+                    file.Length < index.SourceLength)
+                    return null;
+            }
+            else if (file.Length != index.SourceLength ||
+                     file.LastWriteTimeUtc.Ticks != index.SourceWriteUtcTicks)
                 return null;
             return index;
         }
@@ -178,6 +248,22 @@ public static class TraceArchiveIndexStore
             // Corrupt/stale sidecars must never prevent opening the PSF.
             return null;
         }
+    }
+
+    private static TraceArchiveIndex ResumeAndFinish(string psfPath,
+        TraceArchiveIndex partial)
+    {
+        using PsfRecordStream stream = PsfRecordStream.Open(psfPath);
+        stream.Seek(partial.SourceLength);
+        TraceArchiveIndexBuilder builder = TraceArchiveIndexBuilder.Resume(
+            stream.Header, stream.Entries, stream.EventDataOffset, partial);
+        stream.ReadAvailable(builder.Consume);
+        TraceArchiveIndex index = builder.Finish();
+        var file = new FileInfo(psfPath);
+        file.Refresh();
+        index.SourceLength = file.Length;
+        index.SourceWriteUtcTicks = file.LastWriteTimeUtc.Ticks;
+        return index;
     }
 
     public static void SaveIndex(string psfPath, TraceArchiveIndex index)
