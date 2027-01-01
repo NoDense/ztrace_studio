@@ -4,6 +4,32 @@ using ZTraceStudio.Model;
 
 namespace ZTraceStudio.Psf;
 
+public sealed class TraceInstanceTrackerState
+{
+    public List<TraceInstanceActorState> Actors { get; set; } = new();
+}
+
+public sealed class TraceInstanceActorState
+{
+    public ulong Handle { get; set; }
+    public bool Blocked { get; set; }
+    public bool EndNow { get; set; }
+    public bool EndNext { get; set; }
+    public double? PendingReady { get; set; }
+    public bool HasOpen { get; set; }
+    public double OpenStart { get; set; }
+    public double OpenEnd { get; set; }
+    public bool OpenIncomplete { get; set; }
+    public List<TraceFragmentSpanState> OpenFragments { get; set; } = new();
+}
+
+public sealed class TraceFragmentSpanState
+{
+    public double Start { get; set; }
+    public double End { get; set; }
+    public int Core { get; set; }
+}
+
 /// <summary>
 /// Groups execution fragments into official actor instances (ac0).
 ///
@@ -43,6 +69,87 @@ internal sealed class TraceInstanceTracker
             _states[handle] = state;
         }
         return state;
+    }
+
+    /// <summary>Copies the per-actor runtime flags/open instance for a checkpoint.</summary>
+    public TraceInstanceTrackerState CaptureState()
+    {
+        var snapshot = new TraceInstanceTrackerState();
+        foreach (KeyValuePair<ulong, State> pair in _states)
+        {
+            State state = pair.Value;
+            var item = new TraceInstanceActorState
+            {
+                Handle = pair.Key,
+                Blocked = state.Blocked,
+                EndNow = state.EndNow,
+                EndNext = state.EndNext,
+                PendingReady = state.PendingReady,
+            };
+            if (state.Open != null)
+            {
+                item.HasOpen = true;
+                item.OpenStart = state.Open.Start;
+                item.OpenEnd = state.Open.End;
+                item.OpenIncomplete = state.Open.Incomplete;
+                foreach (TraceFragment fragment in state.Open.Fragments)
+                {
+                    item.OpenFragments.Add(new TraceFragmentSpanState
+                    {
+                        Start = fragment.Start,
+                        End = fragment.End,
+                        Core = fragment.Core,
+                    });
+                }
+            }
+            snapshot.Actors.Add(item);
+        }
+        return snapshot;
+    }
+
+    /// <summary>
+    /// Rebuilds tracker state after a section start. The restored open
+    /// instance keeps its fragments (so Execution remains correct); closed
+    /// instances from before the section are intentionally not carried over.
+    /// </summary>
+    public void RestoreState(TraceInstanceTrackerState snapshot)
+    {
+        if (snapshot?.Actors == null) return;
+        foreach (TraceInstanceActorState item in snapshot.Actors)
+        {
+            if (item == null || !_actors.TryGetValue(item.Handle, out TraceActor actor))
+                continue;
+            State state = StateOf(item.Handle);
+            state.Blocked = item.Blocked;
+            state.EndNow = item.EndNow;
+            state.EndNext = item.EndNext;
+            state.PendingReady = item.PendingReady;
+            if (!item.HasOpen) continue;
+            var instance = new TraceInstance
+            {
+                Actor = actor,
+                Index = actor.Instances.Count,
+                Start = item.OpenStart,
+                End = item.OpenEnd,
+                Incomplete = item.OpenIncomplete,
+            };
+            if (item.OpenFragments != null)
+            {
+                foreach (TraceFragmentSpanState span in item.OpenFragments)
+                {
+                    if (span == null) continue;
+                    instance.Fragments.Add(new TraceFragment
+                    {
+                        Start = span.Start,
+                        End = span.End,
+                        Core = span.Core,
+                        Actor = actor,
+                    });
+                }
+            }
+            actor.Instances.Add(instance);
+            state.Open = instance;
+        }
     }
 
     /// <summary>

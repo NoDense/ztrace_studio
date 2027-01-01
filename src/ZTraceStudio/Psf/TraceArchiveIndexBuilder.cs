@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ZTraceStudio.Model;
 
 namespace ZTraceStudio.Psf;
 
@@ -27,6 +28,8 @@ public sealed class TraceArchiveIndexBuilder
     private ulong _current = 2;
     private readonly Stack<ulong> _isrStack = new();
     private readonly Dictionary<ulong, double> _fragmentStart = new();
+    private readonly Dictionary<ulong, TraceActor> _trackerActors = new();
+    private readonly TraceInstanceTracker _tracker;
 
     private double _sectionStartTime;
     private int _sectionStartRecordIndex;
@@ -43,6 +46,8 @@ public sealed class TraceArchiveIndexBuilder
         {
             foreach (PsfEntry entry in entries) _objects.ObserveEntry(entry);
         }
+        _tracker = new TraceInstanceTracker(_trackerActors);
+        SyncTrackerActors();
     }
 
     public int RecordCount => _recordCount;
@@ -109,6 +114,7 @@ public sealed class TraceArchiveIndexBuilder
                             Handle = pair.Key,
                             Start = pair.Value,
                         }).ToList(),
+                    Instances = _tracker.CaptureState(),
                 },
             });
         }
@@ -131,6 +137,10 @@ public sealed class TraceArchiveIndexBuilder
         _lastSequence[record.Core] = record.Sequence;
 
         _objects.Observe(record);
+        SyncTrackerActors();
+        // Projector order: tracker.Observe before HandleSwitch updates the
+        // current actor, so the old actor is still current here.
+        _tracker.Observe(record, t, _current);
         SimulateSchedulerSwitch(record, t);
 
         _recordCount++;
@@ -145,18 +155,39 @@ public sealed class TraceArchiveIndexBuilder
     /// </summary>
     private void SimulateSchedulerSwitch(PsfRecord record, double t)
     {
+        if (record.Code < 0x033 || record.Code > 0x037 ||
+            record.Params.Length < 1)
+            return;
+
+        TraceFragment fragment = null;
+        if (_current != 2 &&
+            _fragmentStart.TryGetValue(_current, out double fragmentStart))
+        {
+            _fragmentStart.Remove(_current);
+            if (t > fragmentStart &&
+                _trackerActors.TryGetValue(_current, out TraceActor actor))
+            {
+                fragment = new TraceFragment
+                {
+                    Start = fragmentStart,
+                    End = t,
+                    Actor = actor,
+                    Core = record.Core,
+                };
+            }
+        }
+        _tracker.OnFragmentClosed(_current, fragment);
+        _tracker.OnSwitchAway(_current, t, record.Code,
+            record.ParamWordCount);
+
         switch (record.Code)
         {
             case 0x033:
-                if (record.Params.Length < 1) return;
-                _fragmentStart.Remove(_current);
                 _isrStack.Push(_current);
                 _current = record.Params[0];
                 _fragmentStart[_current] = t;
                 break;
             case 0x034:
-                if (record.Params.Length < 1) return;
-                _fragmentStart.Remove(_current);
                 if (_isrStack.Count > 0) _isrStack.Pop();
                 _current = record.Params[0];
                 _fragmentStart[_current] = t;
@@ -164,13 +195,37 @@ public sealed class TraceArchiveIndexBuilder
             case 0x035:
             case 0x036:
             case 0x037:
-                if (record.Params.Length < 1) return;
-                _fragmentStart.Remove(_current);
                 if (record.Code == 0x037 && record.ParamWordCount == 1)
                     _isrStack.Clear();
                 _current = record.Params[0];
                 _fragmentStart[_current] = t;
                 break;
+        }
+        _tracker.OnSwitchTo(_current, t, record.Code,
+            record.ParamWordCount);
+    }
+
+    private void SyncTrackerActors()
+    {
+        foreach (PsfObject obj in _objects.Objects)
+        {
+            if (!obj.IsActor) continue;
+            if (!_trackerActors.TryGetValue(obj.Handle, out TraceActor actor))
+            {
+                actor = new TraceActor
+                {
+                    Name = obj.Name,
+                    IsIsr = obj.Kind == PsfObjectKind.Isr,
+                    Priority = obj.Priority ?? 0,
+                };
+                _trackerActors[obj.Handle] = actor;
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(obj.Name)) actor.Name = obj.Name;
+                actor.IsIsr = obj.Kind == PsfObjectKind.Isr;
+                if (obj.Priority.HasValue) actor.Priority = obj.Priority.Value;
+            }
         }
     }
 

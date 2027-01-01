@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using Newtonsoft.Json;
@@ -36,6 +37,7 @@ public sealed class PsfProjectorCheckpointState
 {
     public List<ulong> IsrStack { get; set; } = new();
     public List<TraceFragmentStartState> FragmentStarts { get; set; } = new();
+    public TraceInstanceTrackerState Instances { get; set; }
 }
 
 /// <summary>
@@ -44,7 +46,7 @@ public sealed class PsfProjectorCheckpointState
 /// </summary>
 public sealed class TraceArchiveIndex
 {
-    public const int CurrentVersion = 4;
+    public const int CurrentVersion = 5;
 
     public int Version { get; set; } = CurrentVersion;
     public long SourceLength { get; set; }
@@ -129,8 +131,22 @@ public static class TraceArchiveIndexStore
         if (!File.Exists(indexPath)) return null;
         try
         {
+            byte[] raw = File.ReadAllBytes(indexPath);
+            string json;
+            if (raw.Length >= 2 && raw[0] == 0x1f && raw[1] == 0x8b)
+            {
+                using var compressed = new MemoryStream(raw);
+                using var gzip = new GZipStream(compressed,
+                    CompressionMode.Decompress);
+                using var reader = new StreamReader(gzip, Encoding.UTF8);
+                json = reader.ReadToEnd();
+            }
+            else
+            {
+                json = Encoding.UTF8.GetString(raw);
+            }
             TraceArchiveIndex index = JsonConvert.DeserializeObject<
-                TraceArchiveIndex>(File.ReadAllText(indexPath));
+                TraceArchiveIndex>(json);
             if (index == null || index.Version != TraceArchiveIndex.CurrentVersion ||
                 index.Checkpoints == null ||
                 index.Sections == null || index.Checkpoints.Count == 0 ||
@@ -141,6 +157,7 @@ public static class TraceArchiveIndexStore
             {
                 if (checkpoint == null || checkpoint.TimestampState == null ||
                     checkpoint.Objects == null || checkpoint.State == null ||
+                    checkpoint.State.Instances == null ||
                     checkpoint.FileOffset <= 0 ||
                     checkpoint.Time < 0)
                     return null;
@@ -166,7 +183,12 @@ public static class TraceArchiveIndexStore
         string indexPath = IndexPathFor(psfPath);
         string tempPath = indexPath + ".tmp";
         string json = JsonConvert.SerializeObject(index, Formatting.None);
-        File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
+        using (var file = File.Create(tempPath))
+        using (var gzip = new GZipStream(file, CompressionLevel.Optimal))
+        {
+            gzip.Write(bytes, 0, bytes.Length);
+        }
         if (File.Exists(indexPath))
             File.Replace(tempPath, indexPath, null);
         else

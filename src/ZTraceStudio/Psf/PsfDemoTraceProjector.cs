@@ -141,6 +141,8 @@ public sealed class PsfDemoTraceProjector
             }
         }
         var tracker = new TraceInstanceTracker(actorsByHandle);
+        if (options.InitialState?.State?.Instances != null)
+            tracker.RestoreState(options.InitialState.State.Instances);
 
         ulong current = options.InitialState?.CurrentHandle ?? 2; // TRACE_HANDLE_NO_TASK
         if (ranged)
