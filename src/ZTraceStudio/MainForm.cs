@@ -2023,6 +2023,19 @@ public sealed class MainForm : Form
 
     public void StartLive() => ConnectLiveAsync();
 
+    /// <summary>
+    /// One-run live override from --elf: resolve _SEGGER_RTT from the same
+    /// zephyr.elf that was flashed. The override is not persisted to
+    /// live-settings.json; the normal Live Configuration remains untouched.
+    /// </summary>
+    public void ApplyLiveElfOverride(string elfPath)
+    {
+        if (string.IsNullOrWhiteSpace(elfPath)) return;
+        _liveSettings = (_liveSettings ?? new LiveSettings()).Clone();
+        _liveSettings.FirmwareElf = Path.GetFullPath(elfPath);
+        _liveSettings.RttAddress = "auto";
+    }
+
     private void ShowLiveConfiguration()
     {
         using var dialog = new LiveConfigurationForm(_liveSettings);

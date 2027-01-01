@@ -31,7 +31,7 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 - **字段分组**：View > Add Field / Setup Fields 管理命名字段、字段顺序与 actor 分配，配置持久化并在横向图例/字段分隔线中显示。
 - **界面布局**：可停靠面板、面板显隐、布局保存/恢复、Manage Layouts（新建/重命名/移除/设默认）、默认布局与 Clear Default Layout、窗口位置记忆。
 - **文件工作流**：Recent Traces 最近打开列表、拖放 `.psf/.psfs/.bin` 打开、Export Trace View Image（PNG）、Tools > Export Actor Data（Actor 多选/过滤、TAB/SPACE、统计摘要）。
-- **命令行**：`--live` 实时连接、`--horizontal` 横向启动、`--open <file>` 启动时打开 trace。
+- **命令行**：`--live` 实时连接、`--horizontal` 横向启动、`--open <file>` 启动时打开 trace、`--elf <zephyr.elf>` 为本次实时采集从对应固件 ELF 自动解析 `_SEGGER_RTT`（不写回配置）。
 
 ## 构建
 
@@ -51,6 +51,7 @@ src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe
 src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe
 src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe --open trace.psf
 src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe --live --horizontal
+src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe --live --elf D:/zephyr_app/build_alarm_manager_percepio/zephyr/zephyr.elf
 ```
 
 ## 目录

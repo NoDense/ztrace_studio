@@ -22,7 +22,7 @@
 - 实时链路：OpenOCD `interface/stlink-dap.cfg` + `target/stm32f4x.cfg`，`_SEGGER_RTT` 地址 `0x20000110`，`rtt polling_interval 5`（默认 100 ms 会丢约 90% 事件），RTT server 端口 9090 / channel 1。
 - 录制/采集配置默认值：host 127.0.0.1、port 9090、channel 1、CB 0x20000110、RTT size 0x1000、adapter 4000 kHz、polling 5 ms、capture buffer 4 MB、stlink-dap、stm32f4x；Trace > Live Configuration... 可修改并写入 `%APPDATA%\ZTraceStudio\live-settings.json`，下次 Connect Live/OpenOCD 重启生效。可选择 zephyr.elf 并用 `_SEGGER_RTT` 符号自动填地址（地址留空或 `auto` 时连接前解析）。
 - 本机 OpenOCD：`D:/zephyr-sdk/hosttools/openocd/bin/openocd.exe`；烧录经 `D:/zephyr-rtos/.venv/Scripts/west.exe`，需从 `D:/zephyr-rtos` 目录执行。
-- 命令行：`--live` 实时连接、`--horizontal` 横向启动、`--open <file.psf|.psfs|.bin>` 启动时打开 trace。
+- 命令行：`--live` 实时连接、`--horizontal` 横向启动、`--open <file.psf|.psfs|.bin>` 启动时打开 trace、`--elf <zephyr.elf>` 为本次实时采集从固件 ELF 自动解析 `_SEGGER_RTT`（不写回配置）。
 
 ## 已实现（不要重复实现）
 
