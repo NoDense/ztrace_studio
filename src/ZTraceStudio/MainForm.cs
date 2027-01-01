@@ -1893,7 +1893,12 @@ public sealed class MainForm : Form
         if (_live != null) DisconnectLive();
         try
         {
-            var result = PsfTraceLoader.Load(path);
+            var options = new PsfLoadOptions
+            {
+                FunctionSymbols = LoadFunctionSymbols(
+                    (_activeLiveSettings ?? _liveSettings)?.FirmwareElf),
+            };
+            var result = PsfTraceLoader.Load(path, options);
             _rawTraceBytes = result.RawBytes;
             ApplyTrace(result.Trace, result.Warnings.Count);
             LoadBookmarksFor(path);
@@ -1911,6 +1916,25 @@ public sealed class MainForm : Form
             MessageBox.Show(this,
                 $"Could not load {Path.GetFileName(path)}:\n{ex.Message}",
                 "ZTrace Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    /// <summary>
+    /// Returns an address-to-function resolver for the Percepio "fn" user
+    /// events, or null when no ELF is configured/readable (raw addresses are
+    /// then displayed unchanged).
+    /// </summary>
+    private static Func<ulong, string> LoadFunctionSymbols(string elfPath)
+    {
+        if (string.IsNullOrWhiteSpace(elfPath) || !File.Exists(elfPath))
+            return null;
+        try
+        {
+            return FunctionSymbols.Load(elfPath).Resolve;
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -2081,7 +2105,8 @@ public sealed class MainForm : Form
             }
             _openOcd = start.Process;
             _live = new RttLiveSession(
-                Math.Max(2, settings.BufferMb) * 1024 * 1024);
+                Math.Max(2, settings.BufferMb) * 1024 * 1024,
+                LoadFunctionSymbols(settings.FirmwareElf));
             _live.Updated += Live_Updated;
             _live.Status += Live_Status;
             _live.Connect(settings.Host, settings.Port);

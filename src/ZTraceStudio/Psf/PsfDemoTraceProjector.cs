@@ -110,7 +110,8 @@ public sealed class PsfDemoTraceProjector
         ulong current = 2; // TRACE_HANDLE_NO_TASK
         var isrStack = new Stack<ulong>();
         var fragmentStart = new Dictionary<ulong, double>();
-        var formatter = new PsfEventFormatter(objects, doc.Header.WordWidth);
+        var formatter = new PsfEventFormatter(objects, doc.Header.WordWidth,
+            options.FunctionSymbols);
         var heaps = new TraceHeapTracker();
         foreach (PsfEntry entry in doc.Entries)
         {

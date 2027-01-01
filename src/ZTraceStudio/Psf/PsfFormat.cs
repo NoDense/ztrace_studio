@@ -161,6 +161,10 @@ public sealed class PsfLoadOptions
 
     // Optional live record cache; file loads leave this null.
     public PsfRecordCache RecordCache;
+
+    // Resolves function addresses carried by Percepio "fn" user events to
+    // names from the firmware ELF. Null keeps the raw hex addresses visible.
+    public Func<ulong, string> FunctionSymbols;
 }
 
 public sealed class PsfLoadResult

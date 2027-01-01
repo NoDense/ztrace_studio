@@ -60,7 +60,8 @@ public sealed class RttLiveSession : IDisposable
     private string _host = "127.0.0.1";
     private int _port = 9090;
 
-    public RttLiveSession(int maxBufferBytes = 4 * 1024 * 1024)
+    public RttLiveSession(int maxBufferBytes = 4 * 1024 * 1024,
+        Func<ulong, string> functionSymbols = null)
     {
         _maxBufferBytes = maxBufferBytes;
         _options = new PsfLoadOptions
@@ -72,6 +73,7 @@ public sealed class RttLiveSession : IDisposable
             MaxLogEntries = 100000,
             KeepLatestLogEntries = true,
             RecordCache = _recordCache,
+            FunctionSymbols = functionSymbols,
         };
     }
 
