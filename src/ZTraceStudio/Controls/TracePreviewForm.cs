@@ -68,11 +68,15 @@ public sealed class TracePreviewForm : Form
                 info.RecordCount, TraceArchive.DefaultSectionSeconds,
                 TraceArchive.DefaultSectionRecords),
         };
+        summary.Text += "   |   bar = busy";
         layout.Controls.Add(summary, 0, 1);
 
         _sections.Dock = DockStyle.Fill;
         _sections.IntegralHeight = false;
         _sections.Font = new Font("Consolas", 10f);
+        _sections.DrawMode = DrawMode.OwnerDrawFixed;
+        _sections.ItemHeight = 28;
+        _sections.DrawItem += DrawSectionItem;
         _sections.DoubleClick += (_, _) => AcceptSelected();
         layout.Controls.Add(_sections, 0, 2);
 
@@ -123,6 +127,55 @@ public sealed class TracePreviewForm : Form
     private void UpdateLoadEnabled()
     {
         _load.Enabled = _sections.SelectedItem != null;
+    }
+
+    private void DrawSectionItem(object sender, DrawItemEventArgs e)
+    {
+        e.DrawBackground();
+        if (e.Index < 0 || e.Index >= _sections.Items.Count) return;
+        TraceSection section = (TraceSection)_sections.Items[e.Index];
+        bool selected = (e.State & DrawItemState.Selected) != 0;
+        Color foreground = selected
+            ? SystemColors.HighlightText
+            : SystemColors.ControlText;
+        Color muted = selected
+            ? SystemColors.HighlightText
+            : SystemColors.GrayText;
+
+        int barWidth = 110;
+        int barLeft = e.Bounds.Right - barWidth - 26;
+        var textBounds = new Rectangle(e.Bounds.X + 3, e.Bounds.Y,
+            Math.Max(60, barLeft - e.Bounds.X - 8), e.Bounds.Height);
+        string text = section.RangeText + "   " +
+            section.RecordCount.ToString("N0", CultureInfo.InvariantCulture) +
+            " records   " + section.WarningCount.ToString(
+                "N0", CultureInfo.InvariantCulture) + " warnings";
+        TextRenderer.DrawText(e.Graphics, text, e.Font, textBounds, foreground,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.EndEllipsis);
+
+        // CPU busy mini bar: non-idle fraction of this section.
+        int barTop = e.Bounds.Y + (e.Bounds.Height - 9) / 2;
+        var bar = new Rectangle(barLeft, barTop, barWidth, 9);
+        using (var background = new SolidBrush(selected
+                   ? Color.FromArgb(0x66, 0x77, 0x88)
+                   : Color.FromArgb(0xE2, 0xE6, 0xEB)))
+        using (var fill = new SolidBrush(selected
+                   ? Color.FromArgb(0xBD, 0xD7, 0xFF)
+                   : Color.FromArgb(0x36, 0x9E, 0x4D)))
+        {
+            e.Graphics.FillRectangle(background, bar);
+            int filled = (int)Math.Round(barWidth * section.BusyPercent / 100.0);
+            if (filled > 0)
+                e.Graphics.FillRectangle(fill, barLeft, barTop, filled, bar.Height);
+        }
+        var percentBounds = new Rectangle(e.Bounds.Right - 36, e.Bounds.Y,
+            38, e.Bounds.Height);
+        TextRenderer.DrawText(e.Graphics,
+            section.BusyPercent.ToString("0", CultureInfo.InvariantCulture) + "%",
+            e.Font, percentBounds, muted,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+        e.DrawFocusRectangle();
     }
 
     private void AcceptSelected()

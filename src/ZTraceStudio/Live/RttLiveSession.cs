@@ -50,6 +50,7 @@ public sealed class RttLiveSession : IDisposable
     private bool _recordingIsAuto;
     private string _autoRecordDirectory;
     private string _lastRecordingPath;
+    private DateTime _headerObservedUtc = DateTime.MinValue;
     private Thread _thread;
     private Thread _parseThread;
     private volatile bool _running;
@@ -188,6 +189,11 @@ public sealed class RttLiveSession : IDisposable
         // emit several fresh headers; writing each one would leave tiny junk
         // segments before the real session begins.
         if (!_started) return;
+        // A retry sent just before the first successful parse can still
+        // deliver another header a few ms later. Wait for a short quiet
+        // window; the buffer is still full from the header, so no data is lost.
+        if ((DateTime.UtcNow - _headerObservedUtc).TotalMilliseconds < 400)
+            return;
         if (_buffer.Count < 4 || !IsPsfHeaderAt(0)) return;
 
         try
@@ -461,7 +467,9 @@ public sealed class RttLiveSession : IDisposable
                 }
             }
             if (stale) return;
+            bool wasStarted = _started;
             _started = true;
+            if (!wasStarted) _headerObservedUtc = DateTime.UtcNow;
             _lastParseSuccessUtc = DateTime.UtcNow;
             _lastParseError = null;
             Updated?.Invoke(this, new LiveTraceUpdate
@@ -502,6 +510,7 @@ public sealed class RttLiveSession : IDisposable
             if (i > 0)
             {
                 _buffer.RemoveRange(0, i);
+                _headerObservedUtc = DateTime.UtcNow;
                 _sessionGeneration++;
                 // Threads of a restarted session are new objects; names and
                 // metadata from the previous one must not leak into them.

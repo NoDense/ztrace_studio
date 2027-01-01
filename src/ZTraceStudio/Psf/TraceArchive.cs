@@ -14,6 +14,18 @@ public sealed class TraceSection
     public int ContextSwitchCount { get; set; }
     public int UserEventCount { get; set; }
     public int WarningCount { get; set; }
+    public double BusySeconds { get; set; }
+
+    public double BusyPercent
+    {
+        get
+        {
+            double duration = EndSeconds - StartSeconds;
+            return duration > 1e-9
+                ? Math.Max(0, Math.Min(100, 100.0 * BusySeconds / duration))
+                : 0;
+        }
+    }
 
     /// <summary>Index of this section's first record in the source PSF.</summary>
     public int StartRecordIndex { get; set; }
@@ -29,6 +41,7 @@ public sealed class TraceSection
     public override string ToString() =>
         RangeText + "  (" + RecordCount.ToString("N0", CultureInfo.InvariantCulture) +
         " records" +
+        " · " + BusyPercent.ToString("0.0", CultureInfo.InvariantCulture) + "% busy" +
         (ContextSwitchCount > 0
             ? " · " + ContextSwitchCount.ToString("N0", CultureInfo.InvariantCulture) + " switches"
             : "") +

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using ZTraceStudio.Model;
 
 namespace ZTraceStudio.Psf;
@@ -13,6 +14,9 @@ namespace ZTraceStudio.Psf;
 /// </summary>
 public sealed class TraceArchiveIndexBuilder
 {
+    private static readonly Regex IdleRegex = new(
+        @"^(.*)Idle( Task)?[ ]?[0-9]*$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private readonly PsfHeader _header;
     private readonly PsfTimestampConverter _converter;
     private readonly PsfObjectTable _objects;
@@ -30,6 +34,7 @@ public sealed class TraceArchiveIndexBuilder
     private readonly Dictionary<ulong, double> _fragmentStart = new();
     private readonly Dictionary<ulong, TraceActor> _trackerActors = new();
     private readonly TraceInstanceTracker _tracker;
+    private double? _statsBusyStart;
 
     private double _sectionStartTime;
     private int _sectionStartRecordIndex;
@@ -74,6 +79,12 @@ public sealed class TraceArchiveIndexBuilder
             if (_hasRecords)
             {
                 TraceSection previous = _sections[_sections.Count - 1];
+                if (_statsBusyStart.HasValue)
+                {
+                    previous.BusySeconds += Math.Max(0,
+                        t - _statsBusyStart.Value);
+                    _statsBusyStart = null;
+                }
                 previous.EndSeconds = t;
                 previous.DisplayEndSeconds = t - _startTime;
                 previous.RecordCount = _sectionRecordCount;
@@ -117,6 +128,10 @@ public sealed class TraceArchiveIndexBuilder
                     Instances = _tracker.CaptureState(),
                 },
             });
+            // CPU busy is the fraction of the section during which the
+            // current actor is neither no-task/startup nor an idle task.
+            // This matches the CPU Load view's non-idle actor accounting.
+            _statsBusyStart = IsBusyHandle(_current) ? t : (double?)null;
         }
 
         TraceSection currentSection = _sections[_sections.Count - 1];
@@ -159,6 +174,13 @@ public sealed class TraceArchiveIndexBuilder
             record.Params.Length < 1)
             return;
 
+        TraceSection currentSection = _sections[_sections.Count - 1];
+        if (_statsBusyStart.HasValue)
+        {
+            currentSection.BusySeconds += Math.Max(0,
+                t - _statsBusyStart.Value);
+            _statsBusyStart = null;
+        }
         TraceFragment fragment = null;
         if (_current != 2 &&
             _fragmentStart.TryGetValue(_current, out double fragmentStart))
@@ -201,8 +223,24 @@ public sealed class TraceArchiveIndexBuilder
                 _fragmentStart[_current] = t;
                 break;
         }
+        if (IsBusyHandle(_current)) _statsBusyStart = t;
         _tracker.OnSwitchTo(_current, t, record.Code,
             record.ParamWordCount);
+    }
+
+    private bool IsBusyHandle(ulong handle)
+    {
+        if (handle == 2) return false;
+        string name = _trackerActors.TryGetValue(handle, out TraceActor actor)
+            ? actor.Name
+            : _objects.Resolve(handle);
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        if (name.Equals("IDLE", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("idle", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("Idle Task", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("NULLTASK", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return !IdleRegex.IsMatch(name);
     }
 
     private void SyncTrackerActors()
@@ -234,6 +272,12 @@ public sealed class TraceArchiveIndexBuilder
         if (!_hasRecords)
             throw new InvalidOperationException("PSF archive contains no events.");
         TraceSection last = _sections[_sections.Count - 1];
+        if (_statsBusyStart.HasValue)
+        {
+            last.BusySeconds += Math.Max(0,
+                _lastRecordTime - _statsBusyStart.Value);
+            _statsBusyStart = null;
+        }
         last.EndSeconds = _lastRecordTime;
         last.DisplayEndSeconds = _lastRecordTime - _startTime;
         last.RecordCount = _sectionRecordCount;
