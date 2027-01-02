@@ -2484,12 +2484,22 @@ public sealed class MainForm : Form
                 return TraceArchive.ReadInfo(archivePath);
             });
             if (IsDisposed) return;
-
-            int defaultIndex = ChooseDefaultArchiveSection(info,
-                _trace?.End ?? info.EndSeconds);
-            if (defaultIndex >= 0)
-                await LoadArchiveSectionAsync(archivePath, info.Sections,
-                    defaultIndex);
+            _status.Text = "Loading full trace " +
+                           Path.GetFileName(archivePath) + " ...";
+            var options = new PsfLoadOptions
+            {
+                FunctionSymbols = LoadFunctionSymbols(_liveSettings.FirmwareElf),
+                MaxEventLabels = int.MaxValue,
+                MaxLogEntries = int.MaxValue,
+            };
+            PsfLoadResult result = await Task.Run(() =>
+                PsfTraceLoader.Load(archivePath, options));
+            if (IsDisposed) return;
+            _rawTraceBytes = result.RawBytes;
+            ApplyTrace(result.Trace, result.Warnings.Count);
+            ClearArchiveNavigation();
+            _status.Text = "Full trace · " + result.Trace.Name + " · " +
+                           result.RecordCount.ToString("N0") + " records";
         }
         catch (Exception ex)
         {
