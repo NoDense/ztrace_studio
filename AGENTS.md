@@ -399,6 +399,16 @@
 - Layout ZIP：`tools/LayoutArchiveProbe.exe` 5 项全过——Layout 菜单含 Export/Import；导出 ZIP 含 `WindowLayout.layout`（14,326 B XML）与 `ZTraceStudio.layout.json`（97 B）；ApplyDefaultLayout 隐藏 Stack Usage 后导入恢复其可见；非 ZIP 文件被拒绝。
 - 截图验证：`tools/capture_window.ps1 -Arguments "--live --horizontal"`（或 `--open <file>`）。
 
+## RTT 采集可靠性闭环（2027-01-03）
+
+**当前 RTT 采集不是天然无损的。** `NO_BLOCK_SKIP` 在 RTT up buffer 满时直接丢字节；`TraceWarnings` 里的 counter gap 只能看到 PSF 序列缺口，不能替代固件侧短写计数。
+
+- 固件：给实际被编译的 `D:/zephyr-rtos/modules/debug/segger/SEGGER/SEGGER_RTT.c` 的 `SEGGER_RTT_WriteNoLock()` `NO_BLOCK_SKIP` 分支加计数器：`g_ztrace_rtt_drop_writes`、`g_ztrace_rtt_drop_bytes`（`__atomic_fetch_add`）。不要改 Percepio TraceRecorder 自带的 `streamports/Jlink_RTT/SEGGER_RTT.c`，那份不参与此构建（`compile_commands.json` 可确认）。
+- 主机：**不要在采集中途用 mdw 读目标**（会扰动采集、增加丢包）。采集结束后用 OpenOCD 4444 telnet 发 `halt`，再 `mdw <addr> 1` 读计数器；读后 `reset run`。地址从同一次烧录的 `zephyr.elf` 用 `arm-zephyr-eabi-nm` 取（当前 `alarm_manager_percepio`：`g_ztrace_rtt_drop_bytes=0x2000cf7c`、`g_ztrace_rtt_drop_writes=0x2000cf80`，重编译后以 nm 为准）。
+- 闭环流程：`west flash -d D:/zephyr_app/build_alarm_manager_percepio` → 隐藏窗口 `ZTraceStudio.exe --live` 采集 → 等待完毕 → telnet `halt` → `mdw` 两计数器 → 停止 ZTrace → `TraceArchive.ReadInfo` 汇总各 section 的 `RecordCount` / `WarningCount` → `reset run`。
+- PASS 判定：`TraceWarnings == 0 && drop_writes == 0 && drop_bytes == 0`。counter gap 与短写次数不是一对一：一次短写可能丢掉多个事件。
+- 2027-01-03 首轮有效基线（alarm_manager_percepio、RTT up 8192 B、polling 5 ms、NO_BLOCK_SKIP）：约 24.4 s → 94,707 records、112 warnings；halt 后读得 `drop_bytes=0x114d0=70,864`、`drop_writes=0xb1e=2,846` → **FAIL**。当前配置不得称为可靠无损采集。
+
 ## 工作约定
 
 - UI 几何/行为以官方反编译结果和 `docs/design` 为准；不要自创样式，不要缩小/折叠隐藏 actor 的列。
