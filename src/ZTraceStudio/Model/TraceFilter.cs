@@ -29,6 +29,13 @@ public sealed class TraceFilterState
 {
     public List<string> HiddenActors { get; set; } = new();
     public List<string> HiddenCategories { get; set; } = new();
+    /// <summary>
+    /// Hidden kernel-object keys (see <see cref="TraceObjectKeys"/>), used by
+    /// the Filter view's object groups.
+    /// </summary>
+    public List<string> HiddenObjects { get; set; } = new();
+    /// <summary>Hidden user-event channel names.</summary>
+    public List<string> HiddenChannels { get; set; } = new();
 }
 
 public sealed class TraceFilter
@@ -36,11 +43,65 @@ public sealed class TraceFilter
     private readonly HashSet<string> _hiddenActors =
         new(StringComparer.Ordinal);
     private readonly HashSet<TraceEventCategory> _hiddenCategories = new();
+    private readonly HashSet<string> _hiddenObjects =
+        new(StringComparer.Ordinal);
+    private readonly HashSet<string> _hiddenChannels =
+        new(StringComparer.Ordinal);
 
     public bool IsActorVisible(TraceActor actor) => actor == null || actor.Visible;
 
     public bool IsCategoryVisible(TraceEventCategory category) =>
         !_hiddenCategories.Contains(category);
+
+    public bool IsObjectVisible(string key) =>
+        string.IsNullOrEmpty(key) || !_hiddenObjects.Contains(key);
+
+    public IReadOnlyCollection<string> HiddenObjects => _hiddenObjects;
+
+    public void SetObjectVisible(string key, bool visible)
+    {
+        if (string.IsNullOrEmpty(key)) return;
+        if (visible) _hiddenObjects.Remove(key);
+        else _hiddenObjects.Add(key);
+    }
+
+    /// <summary>Replaces the retained object selection from saved state.</summary>
+    public void SetHiddenObjects(IEnumerable<string> keys)
+    {
+        _hiddenObjects.Clear();
+        if (keys == null) return;
+        foreach (string key in keys)
+        {
+            if (!string.IsNullOrEmpty(key)) _hiddenObjects.Add(key);
+        }
+    }
+
+    public void ClearHiddenObjects() => _hiddenObjects.Clear();
+
+    public bool IsChannelVisible(string channel) =>
+        string.IsNullOrEmpty(channel) ||
+        !_hiddenChannels.Contains(channel);
+
+    public IReadOnlyCollection<string> HiddenChannels => _hiddenChannels;
+
+    public void SetChannelVisible(string channel, bool visible)
+    {
+        if (string.IsNullOrEmpty(channel)) return;
+        if (visible) _hiddenChannels.Remove(channel);
+        else _hiddenChannels.Add(channel);
+    }
+
+    public void SetHiddenChannels(IEnumerable<string> channels)
+    {
+        _hiddenChannels.Clear();
+        if (channels == null) return;
+        foreach (string channel in channels)
+        {
+            if (!string.IsNullOrEmpty(channel)) _hiddenChannels.Add(channel);
+        }
+    }
+
+    public void ClearHiddenChannels() => _hiddenChannels.Clear();
 
     public void SetCategoryVisible(TraceEventCategory category, bool visible)
     {
@@ -94,12 +155,16 @@ public sealed class TraceFilter
     public bool IsEventVisible(TraceEventLabel label) =>
         label != null &&
         IsActorVisible(label.Actor) &&
-        IsCategoryVisible(CategoryOf(label.Kind));
+        IsCategoryVisible(CategoryOf(label.Kind)) &&
+        IsObjectVisible(label.ObjectKey) &&
+        IsChannelVisible(label.Channel);
 
     public bool IsLogEntryVisible(TraceLogEntry entry) =>
         entry != null &&
         IsActorVisible(entry.Actor) &&
-        IsCategoryVisible(CategoryOf(entry.Kind));
+        IsCategoryVisible(CategoryOf(entry.Kind)) &&
+        IsObjectVisible(entry.ObjectKey) &&
+        IsChannelVisible(entry.Channel);
 
     /// <summary>
     /// Synthesized context-switch rows belong to the Scheduling category.

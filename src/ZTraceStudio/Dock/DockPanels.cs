@@ -10,6 +10,7 @@ using Newtonsoft.Json;
 using WeifenLuo.WinFormsUI.Docking;
 using ZTraceStudio.Controls;
 using ZTraceStudio.Model;
+using ZTraceStudio.Theme;
 
 namespace ZTraceStudio.Dock;
 
@@ -23,8 +24,10 @@ public sealed class TraceViewDocument : DockContent
         Text = "Trace View - Vertical";
         TabText = "Trace View - Vertical";
         HideOnClose = true;
-        CloseButton = false;
-        CloseButtonVisible = false;
+        // The VS2013 document strip always paints an X on the active tab;
+        // the main view now honours it (HideOnClose) and reopens from Views.
+        CloseButton = true;
+        CloseButtonVisible = true;
         BackColor = Color.White;
         Padding = new Padding(4);
         Viewer = new TraceViewerBox { Dock = DockStyle.Fill };
@@ -164,6 +167,9 @@ public sealed class StackUsageDocument : DockContent
 {
     public StackUsagePanel Panel { get; }
 
+    private readonly ToolStripTextBox _range = new();
+    private readonly ToolStripButton _sync = new();
+
     public StackUsageDocument()
     {
         Text = "Stack Usage - Unused Stack";
@@ -174,31 +180,87 @@ public sealed class StackUsageDocument : DockContent
         BackColor = Color.White;
         Padding = new Padding(2);
 
-        var header = new Panel
+        var tools = new ToolStrip
         {
             Dock = DockStyle.Top,
-            Height = 27,
+            GripStyle = ToolStripGripStyle.Hidden,
             BackColor = Color.White,
+            Padding = new Padding(2, 2, 2, 2),
+            ImageScalingSize = new Size(16, 16),
+            RenderMode = ToolStripRenderMode.System,
         };
-        var sync = new CheckBox
+        var zoomOut = new ToolStripButton(null,
+            IconFactory.Create(IconFactory.Kind.ZoomOut))
         {
-            Text = "Sync",
-            Checked = true,
-            AutoSize = true,
-            Location = new Point(6, 5),
-            Font = new Font("Segoe UI", 8.5f),
+            ToolTipText = "Zoom Out",
         };
-        var tip = new ToolTip();
-        tip.SetToolTip(sync, "Sync the time range with the Trace View");
-        sync.CheckedChanged += (_, _) => Panel.SyncToView = sync.Checked;
-        header.Controls.Add(sync);
+        zoomOut.Click += (_, _) => Panel.ZoomOut();
+        var zoomIn = new ToolStripButton(null,
+            IconFactory.Create(IconFactory.Kind.ZoomIn))
+        {
+            ToolTipText = "Zoom In",
+        };
+        zoomIn.Click += (_, _) => Panel.ZoomIn();
+        _range.ReadOnly = true;
+        _range.AutoSize = false;
+        _range.Width = 230;
+        _range.ToolTipText = "Visible time range";
+        _sync.Text = "Sync";
+        _sync.CheckOnClick = true;
+        _sync.Checked = true;
+        _sync.ToolTipText = "Sync the time range with the Trace View";
+        _sync.CheckedChanged += (_, _) =>
+        {
+            Panel.SyncToView = _sync.Checked;
+            UpdateRange();
+        };
+        var view = new ToolStripDropDownButton("View");
+        var fit = new ToolStripMenuItem("Fit Full Trace");
+        fit.Click += (_, _) => Panel.FitToFull();
+        var syncItem = new ToolStripMenuItem("Sync with Trace View")
+        {
+            CheckOnClick = true,
+            Checked = true,
+        };
+        syncItem.Click += (_, _) => _sync.Checked = syncItem.Checked;
+        view.DropDownItems.Add(fit);
+        view.DropDownItems.Add(new ToolStripSeparator());
+        view.DropDownItems.Add(syncItem);
+        view.DropDownOpening += (_, _) =>
+            syncItem.Checked = _sync.Checked;
+        tools.Items.Add(zoomOut);
+        tools.Items.Add(zoomIn);
+        tools.Items.Add(_range);
+        tools.Items.Add(_sync);
+        tools.Items.Add(view);
 
         Panel = new StackUsagePanel { Dock = DockStyle.Fill };
+        Panel.RangeChanged += (_, _) => UpdateRange();
         Controls.Add(Panel);
-        Controls.Add(header);
+        Controls.Add(tools);
+        UpdateRange();
     }
 
     protected override string GetPersistString() => "StackUsage";
+
+    public void RefreshTimeFormat()
+    {
+        UpdateRange();
+        Panel.Invalidate();
+    }
+
+    private void UpdateRange()
+    {
+        if (Panel.RangeEnd > Panel.RangeStart)
+        {
+            _range.Text = TraceFormat.Clock(Panel.RangeStart) +
+                          " - " + TraceFormat.Clock(Panel.RangeEnd);
+        }
+        else
+        {
+            _range.Text = "";
+        }
+    }
 }
 
 public sealed class EventLogPanel : DockContent
@@ -226,8 +288,10 @@ public sealed class EventLogPanel : DockContent
     private readonly CheckBox _userEventsButton = new();
     private readonly CheckBox _serviceButton = new();
     private readonly CheckBox _infoButton = new();
+    private readonly Button _applyFilterButton = new();
     private readonly ToolTip _categoryTip = new();
     private bool _syncingCategoryButtons;
+    private string _appliedQuickText = "";
 
     public event EventHandler<TraceEventLabel> EventActivated;
 
@@ -281,7 +345,29 @@ public sealed class EventLogPanel : DockContent
         _filter.Width = 220;
         _filter.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _filter.Location = new Point(Width - 370, 5);
-        _filter.TextChanged += (_, _) => ApplyFilter();
+        _filter.TextChanged += (_, _) =>
+        {
+            // Official quick filter is applied explicitly (Apply button or
+            // Enter), not on every keystroke.
+            _applyFilterButton.Enabled = !string.Equals(
+                _filter.Text.Trim(), _appliedQuickText,
+                StringComparison.Ordinal);
+        };
+        _filter.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            ApplyQuickFilter();
+        };
+
+        _applyFilterButton.Text = "Apply";
+        _applyFilterButton.Width = 56;
+        _applyFilterButton.Height = 24;
+        _applyFilterButton.Anchor = AnchorStyles.Top |
+                                    AnchorStyles.Right;
+        _applyFilterButton.Location = new Point(Width - 140, 3);
+        _applyFilterButton.Enabled = false;
+        _applyFilterButton.Click += (_, _) => ApplyQuickFilter();
 
         var advanced = new Button
         {
@@ -311,6 +397,7 @@ public sealed class EventLogPanel : DockContent
         header.Controls.Add(_serviceButton);
         header.Controls.Add(_infoButton);
         header.Controls.Add(_filter);
+        header.Controls.Add(_applyFilterButton);
         header.Controls.Add(_kind);
         header.Controls.Add(advanced);
         header.Resize += (_, _) =>
@@ -319,8 +406,10 @@ public sealed class EventLogPanel : DockContent
                 header.Width - 8 - advanced.Width);
             _kind.Left = Math.Max(120,
                 advanced.Left - 10 - _kind.Width);
+            _applyFilterButton.Left = Math.Max(120,
+                _kind.Left - 6 - _applyFilterButton.Width);
             _filter.Left = Math.Max(120,
-                _kind.Left - 10 - _filter.Width);
+                _applyFilterButton.Left - 4 - _filter.Width);
             // The official quick category buttons sit between the title and
             // the right-hand search controls; hide them when the dock is too
             // narrow to avoid overlapping the filter box.
@@ -511,6 +600,17 @@ public sealed class EventLogPanel : DockContent
 
     public List<TraceActor> ActorList =>
         _trace?.Actors ?? new List<TraceActor>();
+
+    /// <summary>User-event channels in the retained log for Sources tree.</summary>
+    public IEnumerable<string> UserEventChannels =>
+        _trace == null
+            ? Enumerable.Empty<string>()
+            : _trace.Log
+                .Where(entry => entry.Kind == EventKind.UserEvent &&
+                    !string.IsNullOrEmpty(entry.Channel))
+                .Select(entry => entry.Channel)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Snapshot of the applied advanced filter for the dialog.</summary>
     public EventLogFilterState AdvancedFilterState =>
@@ -812,11 +912,23 @@ public sealed class EventLogPanel : DockContent
     private void ScrollToBottom()
     {
         if (_grid.RowCount == 0) return;
-        int displayed = Math.Max(1, _grid.DisplayedRowCount(false));
+        // During a live update the grid can briefly be unlaid/layout-hidden
+        // (for example while another modal dialog is open). Setting the row
+        // index then throws "No room is available to display rows."
+        if (!_grid.IsHandleCreated) return;
+        int displayed = _grid.DisplayedRowCount(false);
+        if (displayed <= 0) return;
         int index = Math.Max(0, _grid.RowCount - displayed);
         if (_grid.FirstDisplayedScrollingRowIndex != index)
         {
-            _grid.FirstDisplayedScrollingRowIndex = index;
+            try
+            {
+                _grid.FirstDisplayedScrollingRowIndex = index;
+            }
+            catch (InvalidOperationException)
+            {
+                // Layout can change between the check and the setter.
+            }
         }
     }
 
@@ -825,6 +937,14 @@ public sealed class EventLogPanel : DockContent
     /// state without rebuilding the row source.
     /// </summary>
     public void RefreshView() => ApplyFilter();
+
+    /// <summary>Applies the pending quick text filter (official Apply).</summary>
+    public void ApplyQuickFilter()
+    {
+        _appliedQuickText = _filter.Text.Trim();
+        _applyFilterButton.Enabled = false;
+        ApplyFilter();
+    }
 
     /// <summary>
     /// Selects and reveals the row backing a Trace View event. Rows that are
@@ -892,7 +1012,7 @@ public sealed class EventLogPanel : DockContent
 
     private void ApplyFilter()
     {
-        string text = _filter.Text.Trim();
+        string text = _appliedQuickText;
         string kind = _kind.SelectedItem as string ?? "All events";
         int top = _grid.RowCount > 0
             ? _grid.FirstDisplayedScrollingRowIndex
@@ -934,6 +1054,12 @@ public sealed class EventLogPanel : DockContent
                         {
                             continue;
                         }
+                        string objectKey = row.Entry?.ObjectKey ??
+                            row.Event?.ObjectKey ?? "";
+                        if (!Filter.IsObjectVisible(objectKey)) continue;
+                        string channel = row.Entry?.Channel ??
+                            row.Event?.Channel ?? "";
+                        if (!Filter.IsChannelVisible(channel)) continue;
                     }
                 }
                 if (text.Length > 0 &&
@@ -995,6 +1121,13 @@ public sealed class EventLogPanel : DockContent
         string actor = AdvancedActor(row);
         if (!string.IsNullOrEmpty(actor) &&
             _advancedState.HiddenActors.Contains(actor))
+        {
+            return true;
+        }
+        string channel = row.Entry?.Channel ??
+            row.Event?.Channel ?? "";
+        if (!string.IsNullOrEmpty(channel) &&
+            _advancedState.HiddenChannels.Contains(channel))
         {
             return true;
         }
@@ -2178,6 +2311,23 @@ public sealed class ActorInformationPanel : DockContent
         }
     }
 
+    /// <summary>
+    /// Focuses an actor from the canvas object menu. With a time from the
+    /// menu context the containing instance is selected in the Instance
+    /// Details tree; otherwise the actor summary is shown.
+    /// </summary>
+    public void ShowActor(TraceActor actor, double? selectTime = null)
+    {
+        if (actor == null || _trace == null) return;
+        TraceActor target = _trace.Actors.Contains(actor)
+            ? actor
+            : _trace.Actors.FirstOrDefault(a => string.Equals(
+                a.Name, actor.Name, StringComparison.Ordinal));
+        if (target == null) return;
+        SelectComboActor(target);
+        SetActor(target, selectTime);
+    }
+
     private void SelectComboActor(TraceActor actor)
     {
         _updating = true;
@@ -2650,6 +2800,7 @@ public sealed class FilterPanel : DockContent
     private readonly TextBox _search = new();
     private readonly ToolTip _toolTip = new();
     private readonly TraceFilter _filter = new();
+    private readonly HashSet<TreeNode> _partialNodes = new();
     private DemoTrace _trace;
     private bool _syncing;
 
@@ -2669,7 +2820,7 @@ public sealed class FilterPanel : DockContent
 
         var actorTitle = new Label
         {
-            Text = "Actors",
+            Text = "Filter Objects",
             Dock = DockStyle.Top,
             Height = 22,
             Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
@@ -2684,7 +2835,19 @@ public sealed class FilterPanel : DockContent
         _actorsTree.HideSelection = false;
         _actorsTree.ItemHeight = 20;
         _actorsTree.Font = new Font("Segoe UI", 8.5f);
+        // OwnerDrawText keeps the native checkbox/expand glyphs and lets us
+        // paint the dash of a partially checked group over the checkbox.
+        _actorsTree.DrawMode = TreeViewDrawMode.OwnerDrawText;
+        _actorsTree.DrawNode += DrawFilterNode;
         _actorsTree.AfterCheck += (_, e) => ActorNodeChecked(e.Node);
+        _actorsTree.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Space || _actorsTree.SelectedNode == null)
+                return;
+            TreeNode node = _actorsTree.SelectedNode;
+            node.Checked = !node.Checked;
+            e.Handled = true;
+        };
 
         var eventTitle = new Label
         {
@@ -2758,15 +2921,15 @@ public sealed class FilterPanel : DockContent
         };
         var all = new Button
         {
-            Text = "All",
-            Size = new Size(56, 24),
+            Text = "Enable All",
+            Size = new Size(78, 24),
             Margin = new Padding(0, 3, 4, 0),
         };
         all.Click += (_, _) => SetAll(true);
         var none = new Button
         {
-            Text = "None",
-            Size = new Size(56, 24),
+            Text = "Disable All",
+            Size = new Size(78, 24),
             Margin = new Padding(0, 3, 4, 0),
         };
         none.Click += (_, _) => SetAll(false);
@@ -2784,8 +2947,8 @@ public sealed class FilterPanel : DockContent
             Margin = new Padding(0, 3, 0, 0),
         };
         load.Click += (_, _) => LoadWithDialog();
-        _toolTip.SetToolTip(all, "Enable all actors and event types");
-        _toolTip.SetToolTip(none, "Disable all actors and event types");
+        _toolTip.SetToolTip(all, "Enable all filter objects and event types");
+        _toolTip.SetToolTip(none, "Disable all filter objects and event types");
         _toolTip.SetToolTip(save, "Save this filter to a JSON file");
         _toolTip.SetToolTip(load, "Load a filter from a JSON file");
         tools.Controls.Add(all);
@@ -2799,6 +2962,18 @@ public sealed class FilterPanel : DockContent
         Controls.Add(actorTitle);
         Controls.Add(tools);
         Controls.Add(searchPanel);
+        ClientSizeChanged += (_, _) => UpdateFilterTreeHeight();
+        UpdateFilterTreeHeight();
+    }
+
+    /// <summary>
+    /// Keep both the object tree and the Event Types list usable when the
+    /// panel is docked at its default height.
+    /// </summary>
+    private void UpdateFilterTreeHeight()
+    {
+        int height = Math.Max(100, ClientSize.Height - 220);
+        if (_actorsTree.Height != height) _actorsTree.Height = height;
     }
 
     protected override string GetPersistString() => "FilterTool";
@@ -2832,16 +3007,57 @@ public sealed class FilterPanel : DockContent
         }
     }
 
+    /// <summary>Object leaves currently listed in the filter tree.</summary>
+    public int DisplayedObjectCount
+    {
+        get
+        {
+            int count = 0;
+            foreach (TreeNode node in _actorsTree.Nodes)
+                count += CountObjectNodes(node);
+            return count;
+        }
+    }
+
+    private static int CountObjectNodes(TreeNode node)
+    {
+        int count = node.Tag is ObjectTag ? 1 : 0;
+        foreach (TreeNode child in node.Nodes)
+            count += CountObjectNodes(child);
+        return count;
+    }
+
+    /// <summary>User-event channel leaves currently listed.</summary>
+    public int DisplayedChannelCount
+    {
+        get
+        {
+            int count = 0;
+            foreach (TreeNode node in _actorsTree.Nodes)
+                count += CountChannelNodes(node);
+            return count;
+        }
+    }
+
+    private static int CountChannelNodes(TreeNode node)
+    {
+        int count = node.Tag is ChannelTag ? 1 : 0;
+        foreach (TreeNode child in node.Nodes)
+            count += CountChannelNodes(child);
+        return count;
+    }
+
     public void SetActorSearch(string text) => _search.Text = text ?? "";
 
     /// <summary>
-    /// Official filter hierarchy: actors are grouped under Tasks and ISRs
-    /// (the kernel-object groups have no lanes to filter in this view).
-    /// Group check boxes apply to all children; a partly checked group
-    /// shows unchecked because TreeView has no native tri-state checkbox.
+    /// Official filter hierarchy: actors under Tasks and ISRs, kernel
+    /// objects under Services with one group per object type. Groups use a
+    /// real tri-state checkbox (checked / partially checked / unchecked);
+    /// clicking a group applies the new state to all of its children.
     /// </summary>
     private void ApplyActorSearch()
     {
+        _partialNodes.Clear();
         _syncing = true;
         _actorsTree.BeginUpdate();
         try
@@ -2853,6 +3069,9 @@ public sealed class FilterPanel : DockContent
                 .OrderBy(a => a.Priority), term);
             AddActorGroup("ISRs", _trace.Actors.Where(a => a.IsIsr)
                 .OrderBy(a => a.Priority), term);
+            AddChannelGroup(term);
+            AddObjectGroups(term);
+            RefreshGroupStates();
             _actorsTree.ExpandAll();
         }
         finally
@@ -2860,6 +3079,8 @@ public sealed class FilterPanel : DockContent
             _actorsTree.EndUpdate();
             _syncing = false;
         }
+        if (_actorsTree.Nodes.Count > 0)
+            _actorsTree.TopNode = _actorsTree.Nodes[0];
     }
 
     private void AddActorGroup(string title,
@@ -2869,7 +3090,7 @@ public sealed class FilterPanel : DockContent
             a.Name.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)
             .ToList();
         if (matching.Count == 0) return;
-        var group = new TreeNode(title) { Tag = title };
+        var group = new TreeNode(title) { Tag = new GroupTag() };
         foreach (TraceActor actor in matching)
         {
             group.Nodes.Add(new TreeNode(actor.Name)
@@ -2878,48 +3099,136 @@ public sealed class FilterPanel : DockContent
                 Checked = actor.Visible,
             });
         }
-        // TreeView has no tri-state checkbox. A checked group means at
-        // least one child is selected; clicking it toggles all children.
-        group.Checked = matching.Any(a => a.Visible);
         _actorsTree.Nodes.Add(group);
     }
+
+    private void AddChannelGroup(string term)
+    {
+        var channels = ChannelNames().ToList();
+        if (channels.Count == 0) return;
+        bool groupMatches = "User Event Channels".IndexOf(term,
+            StringComparison.OrdinalIgnoreCase) >= 0;
+        var matching = channels.Where(channel => term.Length == 0 ||
+                groupMatches ||
+                channel.IndexOf(term,
+                    StringComparison.OrdinalIgnoreCase) >= 0)
+            .ToList();
+        if (matching.Count == 0) return;
+        var group = new TreeNode("User Event Channels")
+        {
+            Tag = new GroupTag(),
+        };
+        foreach (string channel in matching)
+        {
+            group.Nodes.Add(new TreeNode(channel)
+            {
+                Tag = new ChannelTag(channel),
+                Checked = _filter.IsChannelVisible(channel),
+            });
+        }
+        _actorsTree.Nodes.Add(group);
+    }
+
+    private IEnumerable<string> ChannelNames()
+    {
+        if (_trace == null) yield break;
+        foreach (string channel in _trace.Log
+                     .Where(entry => entry.Kind == EventKind.UserEvent &&
+                         !string.IsNullOrEmpty(entry.Channel))
+                     .Select(entry => entry.Channel)
+                     .Distinct()
+                     .OrderBy(name => name, StringComparer.Ordinal))
+        {
+            yield return channel;
+        }
+    }
+
+    private void AddObjectGroups(string term)
+    {
+        if (_trace == null) return;
+        var objects = _trace.Objects
+            .Where(o => !IsActorObjectType(o.Type))
+            .GroupBy(o => o.Key, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .ToList();
+        if (objects.Count == 0) return;
+        var services = new TreeNode("Services") { Tag = new GroupTag() };
+        foreach (var group in objects
+                     .GroupBy(o => ObjectGroupTitle(o.Type))
+                     .OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            bool groupMatches = group.Key.IndexOf(term,
+                StringComparison.OrdinalIgnoreCase) >= 0;
+            var matching = group.Where(o => term.Length == 0 || groupMatches ||
+                    ObjectMatches(o, term))
+                .OrderBy(ObjectDisplayName, StringComparer.Ordinal)
+                .ToList();
+            if (matching.Count == 0) continue;
+            var groupNode = new TreeNode(group.Key) { Tag = new GroupTag() };
+            foreach (TraceObject obj in matching)
+            {
+                groupNode.Nodes.Add(new TreeNode(ObjectDisplayName(obj))
+                {
+                    Tag = new ObjectTag(obj.Key),
+                    Checked = _filter.IsObjectVisible(obj.Key),
+                });
+            }
+            services.Nodes.Add(groupNode);
+        }
+        if (services.Nodes.Count > 0) _actorsTree.Nodes.Add(services);
+    }
+
+    private static bool IsActorObjectType(string type) =>
+        string.Equals(type, "Thread", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(type, "ISR", StringComparison.OrdinalIgnoreCase);
+
+    private static string ObjectGroupTitle(string type) => type switch
+    {
+        null or "" => "Other",
+        "MessageQueue" => "Queue",
+        "Unknown" => "Other",
+        _ => type,
+    };
+
+    private static string ObjectDisplayName(TraceObject obj) =>
+        string.IsNullOrEmpty(obj.Name)
+            ? "0x" + obj.Handle.ToString("X")
+            : obj.Name;
+
+    private static bool ObjectMatches(TraceObject obj, string term) =>
+        ObjectDisplayName(obj).IndexOf(term,
+            StringComparison.OrdinalIgnoreCase) >= 0 ||
+        (obj.Key ?? "").IndexOf(term,
+            StringComparison.OrdinalIgnoreCase) >= 0;
 
     private void ActorNodeChecked(TreeNode node)
     {
         if (_syncing || node == null) return;
+        bool wasPartial = _partialNodes.Contains(node);
         if (node.Tag is TraceActor actor)
         {
             actor.Visible = node.Checked;
             _filter.SetActorVisible(actor.Name, node.Checked);
-            if (node.Parent != null)
-            {
-                _syncing = true;
-                try
-                {
-                    node.Parent.Checked = node.Parent.Nodes
-                        .Cast<TreeNode>().Any(n => n.Checked);
-                }
-                finally
-                {
-                    _syncing = false;
-                }
-            }
         }
-        else if (node.Tag is string)
+        else if (node.Tag is ObjectTag obj)
         {
+            _filter.SetObjectVisible(obj.Key, node.Checked);
+        }
+        else if (node.Tag is ChannelTag channelTag)
+        {
+            _filter.SetChannelVisible(channelTag.Name, node.Checked);
+        }
+        else if (node.Tag is GroupTag)
+        {
+            // A partially checked group toggles to fully checked on the
+            // first click (the native box briefly reports unchecked).
+            bool visible = wasPartial || node.Checked;
             _syncing = true;
             try
             {
-                foreach (TreeNode child in node.Nodes)
-                {
-                    child.Checked = node.Checked;
-                    if (child.Tag is TraceActor childActor)
-                    {
-                        childActor.Visible = node.Checked;
-                        _filter.SetActorVisible(childActor.Name,
-                            node.Checked);
-                    }
-                }
+                SetSubtreeVisible(node, visible);
+                node.Checked = visible;
+                _partialNodes.Remove(node);
             }
             finally
             {
@@ -2930,8 +3239,118 @@ public sealed class FilterPanel : DockContent
         {
             return;
         }
+        RefreshGroupStates();
         _filter.CaptureActorVisibility(_trace);
+        _actorsTree.Invalidate();
         NotifyFilterChanged();
+    }
+
+    private void SetSubtreeVisible(TreeNode node, bool visible)
+    {
+        foreach (TreeNode child in node.Nodes)
+        {
+            child.Checked = visible;
+            _partialNodes.Remove(child);
+            if (child.Tag is TraceActor childActor)
+            {
+                childActor.Visible = visible;
+                _filter.SetActorVisible(childActor.Name, visible);
+            }
+            else if (child.Tag is ObjectTag childObject)
+            {
+                _filter.SetObjectVisible(childObject.Key, visible);
+            }
+            else if (child.Tag is ChannelTag childChannel)
+            {
+                _filter.SetChannelVisible(childChannel.Name, visible);
+            }
+            else if (child.Tag is GroupTag)
+            {
+                SetSubtreeVisible(child, visible);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Recomputes every group checkbox from its children. A native checked
+    /// box plus an entry in <see cref="_partialNodes"/> is painted as a dash.
+    /// </summary>
+    private void RefreshGroupStates()
+    {
+        bool previous = _syncing;
+        _syncing = true;
+        try
+        {
+            foreach (TreeNode node in _actorsTree.Nodes)
+                UpdateGroupState(node);
+        }
+        finally
+        {
+            _syncing = previous;
+        }
+    }
+
+    private void UpdateGroupState(TreeNode group)
+    {
+        if (group.Nodes.Count == 0)
+        {
+            _partialNodes.Remove(group);
+            group.Checked = false;
+            return;
+        }
+        foreach (TreeNode child in group.Nodes)
+        {
+            if (child.Tag is GroupTag) UpdateGroupState(child);
+        }
+        int checkedCount = 0;
+        int partialCount = 0;
+        foreach (TreeNode child in group.Nodes)
+        {
+            if (_partialNodes.Contains(child)) partialCount++;
+            else if (child.Checked) checkedCount++;
+        }
+        if (partialCount > 0 ||
+            (checkedCount > 0 && checkedCount < group.Nodes.Count))
+        {
+            group.Checked = true;
+            _partialNodes.Add(group);
+        }
+        else
+        {
+            group.Checked = checkedCount == group.Nodes.Count;
+            _partialNodes.Remove(group);
+        }
+    }
+
+    private void DrawFilterNode(object sender, DrawTreeNodeEventArgs e)
+    {
+        if (e.Node == null) return;
+        if (_partialNodes.Contains(e.Node))
+        {
+            // Overpaint the native checked box with a tri-state dash.
+            Rectangle box = new(
+                Math.Max(0, e.Bounds.Left - 18),
+                e.Bounds.Top + 3, 13, 13);
+            using (var brush = new SolidBrush(_actorsTree.BackColor))
+            {
+                e.Graphics.FillRectangle(brush, box);
+            }
+            ControlPaint.DrawBorder(e.Graphics, box,
+                SystemColors.ControlDark, ButtonBorderStyle.Solid);
+            int y = box.Top + box.Height / 2;
+            using var pen = new Pen(SystemColors.ControlText, 2f);
+            e.Graphics.DrawLine(pen, box.Left + 3, y,
+                box.Right - 4, y);
+        }
+        if (e.Bounds.IsEmpty) return;
+        Color color = (e.State & TreeNodeStates.Selected) != 0 &&
+                      _actorsTree.Focused
+            ? SystemColors.HighlightText
+            : _actorsTree.ForeColor;
+        TextRenderer.DrawText(e.Graphics, e.Node.Text,
+            e.Node.NodeFont ?? _actorsTree.Font, e.Bounds, color,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.EndEllipsis);
     }
 
     private void NotifyFilterChanged()
@@ -2947,7 +3366,7 @@ public sealed class FilterPanel : DockContent
         }
     }
 
-    /// <summary>Enables or disables every actor and event category.</summary>
+    /// <summary>Enables or disables every filter object and event category.</summary>
     public void SetAll(bool visible)
     {
         if (_trace != null)
@@ -2957,6 +3376,15 @@ public sealed class FilterPanel : DockContent
                 actor.Visible = visible;
                 _filter.SetActorVisible(actor.Name, visible);
             }
+            foreach (TraceObject obj in _trace.Objects)
+            {
+                if (!IsActorObjectType(obj.Type))
+                    _filter.SetObjectVisible(obj.Key, visible);
+            }
+            foreach (string channel in ChannelNames())
+                _filter.SetChannelVisible(channel, visible);
+            if (visible) _filter.ClearHiddenObjects();
+            if (visible) _filter.ClearHiddenChannels();
         }
         foreach (var value in Enum.GetValues(
                      typeof(TraceEventCategory)))
@@ -2968,12 +3396,11 @@ public sealed class FilterPanel : DockContent
         {
             foreach (TreeNode group in _actorsTree.Nodes)
             {
+                SetSubtreeVisible(group, visible);
                 group.Checked = visible;
-                foreach (TreeNode node in group.Nodes)
-                {
-                    node.Checked = visible;
-                }
+                _partialNodes.Remove(group);
             }
+            RefreshGroupStates();
             for (int i = 0; i < _events.Items.Count; i++)
                 _events.SetItemChecked(i, visible);
         }
@@ -2981,6 +3408,7 @@ public sealed class FilterPanel : DockContent
         {
             _syncing = false;
         }
+        _actorsTree.Invalidate();
         FilterChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -3003,6 +3431,8 @@ public sealed class FilterPanel : DockContent
                 state.HiddenCategories.Add(category.ToString());
             }
         }
+        state.HiddenObjects.AddRange(_filter.HiddenObjects);
+        state.HiddenChannels.AddRange(_filter.HiddenChannels);
         return state;
     }
 
@@ -3011,6 +3441,8 @@ public sealed class FilterPanel : DockContent
         if (state == null) return;
         state.HiddenActors ??= new List<string>();
         state.HiddenCategories ??= new List<string>();
+        state.HiddenObjects ??= new List<string>();
+        state.HiddenChannels ??= new List<string>();
         if (_trace != null)
         {
             foreach (TraceActor actor in _trace.Actors)
@@ -3022,6 +3454,8 @@ public sealed class FilterPanel : DockContent
                 _filter.SetActorVisible(actor.Name, visible);
             }
         }
+        _filter.SetHiddenObjects(state.HiddenObjects);
+        _filter.SetHiddenChannels(state.HiddenChannels);
         foreach (var value in Enum.GetValues(
                      typeof(TraceEventCategory)))
         {
@@ -3048,6 +3482,7 @@ public sealed class FilterPanel : DockContent
         {
             _syncing = false;
         }
+        _actorsTree.Invalidate();
         FilterChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -3150,24 +3585,30 @@ public sealed class FilterPanel : DockContent
         try
         {
             foreach (TreeNode group in _actorsTree.Nodes)
-            {
-                bool any = false;
-                foreach (TreeNode node in group.Nodes)
-                {
-                    if (node.Tag is not TraceActor actor) continue;
-                    if (node.Checked != actor.Visible)
-                    {
-                        node.Checked = actor.Visible;
-                    }
-                    if (actor.Visible) any = true;
-                }
-                group.Checked = any;
-            }
+                SyncActorNode(group);
+            RefreshGroupStates();
             _filter.CaptureActorVisibility(_trace);
         }
         finally
         {
             _syncing = false;
+        }
+        _actorsTree.Invalidate();
+    }
+
+    private static void SyncActorNode(TreeNode node)
+    {
+        foreach (TreeNode child in node.Nodes)
+        {
+            if (child.Tag is TraceActor actor)
+            {
+                if (child.Checked != actor.Visible)
+                    child.Checked = actor.Visible;
+            }
+            else if (child.Nodes.Count > 0)
+            {
+                SyncActorNode(child);
+            }
         }
     }
 
@@ -3176,6 +3617,27 @@ public sealed class FilterPanel : DockContent
     {
         if (disposing) _toolTip.Dispose();
         base.Dispose(disposing);
+    }
+
+    /// <summary>Group node (Tasks, ISRs, Services, or an object type).</summary>
+    private sealed class GroupTag
+    {
+    }
+
+    /// <summary>Leaf node for one kernel object in the Filter view.</summary>
+    private sealed class ObjectTag
+    {
+        public string Key { get; }
+
+        public ObjectTag(string key) { Key = key; }
+    }
+
+    /// <summary>Leaf node for one user-event channel.</summary>
+    private sealed class ChannelTag
+    {
+        public string Name { get; }
+
+        public ChannelTag(string name) { Name = name; }
     }
 
     private sealed class EventTypeItem

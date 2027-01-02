@@ -55,6 +55,62 @@ public sealed class CpuLoadPanel : Control
     private int _resolution = 50;
     private double _ownStart;
     private double _ownEnd;
+
+    public double RangeStart
+    {
+        get
+        {
+            ResolveRange(out double start, out _);
+            return start;
+        }
+    }
+
+    public double RangeEnd
+    {
+        get
+        {
+            ResolveRange(out _, out double end);
+            return end;
+        }
+    }
+
+    /// <summary>
+    /// Computes the effective range on demand; the cached _rangeStart/End
+    /// fields are only refreshed during OnPaint and go stale while hidden.
+    /// </summary>
+    private void ResolveRange(out double start, out double end)
+    {
+        if (_trace == null)
+        {
+            start = 0;
+            end = 0;
+            return;
+        }
+        if (_syncToView && _viewer != null)
+        {
+            var range = _viewer.ViewRange;
+            start = range.Start;
+            end = range.End;
+        }
+        else
+        {
+            start = _ownStart;
+            end = _ownEnd;
+            if (end <= start)
+            {
+                start = _trace.Start;
+                end = _trace.End;
+            }
+        }
+        start = Math.Max(_trace.Start, start);
+        end = Math.Min(_trace.End, end);
+        if (end <= start)
+        {
+            start = _trace.Start;
+            end = _trace.End;
+        }
+    }
+
     private double _rangeStart;
     private double _rangeEnd;
     private double _autoYMaxPercent = 100;
@@ -71,6 +127,10 @@ public sealed class CpuLoadPanel : Control
 
     /// <summary>Raised when a stacked slice segment is selected.</summary>
     public event EventHandler<TraceSelectionEventArgs> SelectionChanged;
+
+    /// <summary>Requests Communication Flow for the selected interval.</summary>
+    public event EventHandler<TraceRangeEventArgs>
+        CommunicationFlowRequested;
 
     public CpuLoadPanel()
     {
@@ -855,6 +915,18 @@ public sealed class CpuLoadPanel : Control
         };
         menu.Items.Add(intervals);
 
+        var showFlow = new ToolStripMenuItem("Show Communication Flow");
+        showFlow.Click += (_, _) =>
+        {
+            if (_viewer?.TimeSelection is { } range)
+            {
+                CommunicationFlowRequested?.Invoke(this,
+                    new TraceRangeEventArgs(range.Start, range.End));
+            }
+        };
+        menu.Items.Add(showFlow);
+        menu.Items.Add(new ToolStripSeparator());
+
         var display = new ToolStripMenuItem("Display Mode");
         var histogram = new ToolStripMenuItem("Histogram")
         {
@@ -929,6 +1001,8 @@ public sealed class CpuLoadPanel : Control
         });
         menu.Items.Add(dataSource);
 
+        menu.Opening += (_, _) =>
+            showFlow.Enabled = _viewer?.TimeSelection != null;
         ContextMenuStrip = menu;
     }
 

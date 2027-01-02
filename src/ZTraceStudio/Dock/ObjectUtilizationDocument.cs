@@ -18,8 +18,14 @@ public sealed class ObjectUtilizationDocument : DockContent
 
     private readonly ToolStripComboBox _object = new();
     private readonly ToolStripComboBox _slices = new();
+    private readonly ToolStripMenuItem _allStateObjectsItem;
     private DemoTrace _trace;
     private bool _updatingObjects;
+
+    /// <summary>Shared Filter view state (object groups).</summary>
+    public TraceFilter Filter { get; set; }
+
+    public event EventHandler<double> TimeActivated;
 
     public ObjectUtilizationDocument()
     {
@@ -67,7 +73,20 @@ public sealed class ObjectUtilizationDocument : DockContent
         tools.Items.Add(new ToolStripLabel("Slices"));
         tools.Items.Add(_slices);
 
+        _allStateObjectsItem = new ToolStripMenuItem("All State Objects")
+        {
+            CheckOnClick = true,
+            ToolTipText = "Draw every object with state samples",
+        };
+        _allStateObjectsItem.Click += (_, _) =>
+            Panel.AllStateObjects = _allStateObjectsItem.Checked;
+        var view = new ToolStripDropDownButton("View");
+        view.DropDownItems.Add(_allStateObjectsItem);
+        tools.Items.Add(view);
+
         Panel = new ObjectUtilizationPanel { Dock = DockStyle.Fill };
+        Panel.TimeRequested += (_, time) =>
+            TimeActivated?.Invoke(this, time);
         Controls.Add(Panel);
         Controls.Add(tools);
     }
@@ -76,6 +95,16 @@ public sealed class ObjectUtilizationDocument : DockContent
 
     public TraceObject SelectedObject =>
         (_object.SelectedItem as ObjectItem)?.Object;
+
+    public bool AllStateObjects
+    {
+        get => Panel.AllStateObjects;
+        set
+        {
+            Panel.AllStateObjects = value;
+            _allStateObjectsItem.Checked = value;
+        }
+    }
 
     public void SetTrace(DemoTrace trace) => UpdateTrace(trace, false);
 
@@ -92,6 +121,11 @@ public sealed class ObjectUtilizationDocument : DockContent
             {
                 foreach (TraceObject obj in trace.Objects)
                 {
+                    if (Filter != null &&
+                        !Filter.IsObjectVisible(obj.Key))
+                    {
+                        continue;
+                    }
                     _object.Items.Add(new ObjectItem(obj));
                 }
             }
@@ -110,12 +144,18 @@ public sealed class ObjectUtilizationDocument : DockContent
 
     public void RefreshTimeFormat() => Panel.RefreshTimeFormat();
 
+    /// <summary>Re-applies the Filter object groups to the dropdown.</summary>
+    public void RefreshFilter() => UpdateTrace(_trace, preserveState: true);
+
     private int FirstObjectWithHistory()
     {
-        if (_trace == null) return -1;
-        for (int i = 0; i < _trace.Objects.Count; i++)
+        for (int i = 0; i < _object.Items.Count; i++)
         {
-            if (_trace.Objects[i].History.Count > 0) return i;
+            if ((_object.Items[i] as ObjectItem)?.Object.History.Count >
+                0)
+            {
+                return i;
+            }
         }
         return -1;
     }

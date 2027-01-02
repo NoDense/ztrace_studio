@@ -33,12 +33,41 @@ public sealed class TraceActor
     public int? MinUnusedStack;
     /// <summary>PriorityChange / priority_set history for Selection Details.</summary>
     public List<TraceActorPriorityChange> PriorityHistory = new();
+    /// <summary>
+    /// Scheduling priority at trace start (PSF entry state / THREAD_INIT),
+    /// before PriorityChange events; used by Priority Changes.
+    /// </summary>
+    public int? InitialPriority;
 }
 
 public sealed class TraceActorPriorityChange
 {
     public double Time;
     public int Priority;
+    /// <summary>PSF record offset for Trace View selection (0 = unknown).</summary>
+    public long SourceId;
+}
+
+public enum TraceCommunicationKind
+{
+    Send,
+    Receive,
+    Lock,
+    Unlock,
+}
+
+/// <summary>
+/// One actor operation on a kernel communication object (queue, semaphore,
+/// mutex, ...) for the Communication Flow graph.
+/// </summary>
+public sealed class TraceCommunicationEvent
+{
+    public double Time;
+    public string ActorName = "";
+    public Color ActorColor;
+    public TraceCommunicationKind Kind;
+    /// <summary>PSF record offset for Trace View selection (0 = unknown).</summary>
+    public long SourceId;
 }
 
 /// <summary>One object event/state entry for Object History.</summary>
@@ -46,6 +75,20 @@ public sealed class TraceObjectEvent
 {
     public double Time;
     public string Text = "";
+}
+
+/// <summary>
+/// Kernel-object state sampled after a service call (StateAfter PSF
+/// parameter), e.g. a semaphore count or memory-slab free blocks. Used by
+/// Object Utilization for the official state step chart.
+/// </summary>
+public sealed class TraceObjectStateChange
+{
+    public double Time;
+    public int Value;
+    public string Text = "";
+    /// <summary>PSF record offset for Trace View selection (0 = unknown).</summary>
+    public long SourceId;
 }
 
 public sealed class TraceStackSample
@@ -69,6 +112,15 @@ public sealed class TraceEventLabel
     public string Text = "";
     public EventKind Kind;
     /// <summary>
+    /// Kernel object involved in the event (first non-actor handle
+    /// parameter), as produced by <see cref="TraceObjectKeys"/>. Empty when
+    /// the record does not reference an object. Used by the Filter view's
+    /// object groups.
+    /// </summary>
+    public string ObjectKey = "";
+    /// <summary>User-event channel name; empty for non-user events.</summary>
+    public string Channel = "";
+    /// <summary>
     /// PSF record offset of the source record. Event Log rows and canvas
     /// labels are separate objects for the same record, so this is the
     /// shared identity used for selection sync (0 = unknown).
@@ -91,6 +143,18 @@ public sealed class TraceLogEntry
     public string Category = "";
     /// <summary>CPU/core that produced the record (single-core = 0).</summary>
     public int Cpu;
+    /// <summary>
+    /// User-event channel name (StringHandle usage Channel), used by the
+    /// basic User Event Signal Plot. Empty for non-user events.
+    /// </summary>
+    public string Channel = "";
+    /// <summary>
+    /// First numeric user-event data argument for the basic signal plot;
+    /// null when the event has no channel/value.
+    /// </summary>
+    public double? ChannelValue;
+    /// <summary>Kernel object key (see <see cref="TraceObjectKeys"/>).</summary>
+    public string ObjectKey = "";
     /// <summary>PSF record offset; shared with the canvas label.</summary>
     public long SourceId;
 }
@@ -157,6 +221,57 @@ public sealed class TraceObject
     public int? StackSize;
     /// <summary>Chronological object/priority events for Object History.</summary>
     public List<TraceObjectEvent> History = new();
+    /// <summary>StateAfter samples for Object Utilization (semaphore, slab).</summary>
+    public List<TraceObjectStateChange> States = new();
+    /// <summary>Actor send/receive/lock operations for Communication Flow.</summary>
+    public List<TraceCommunicationEvent> Communications = new();
+
+    /// <summary>Filter identity, shared with <see cref="TraceEventLabel.ObjectKey"/>.</summary>
+    public string Key => TraceObjectKeys.For(Type, Name, Handle);
+}
+
+/// <summary>
+/// Stable key for a kernel object in the Filter view. The readable
+/// "Type: Name" form is persisted in saved filters; unnamed objects fall
+/// back to their handle so two entries never collapse by accident.
+/// </summary>
+public static class TraceObjectKeys
+{
+    public static string For(string type, string name, ulong handle)
+    {
+        if (string.IsNullOrEmpty(type)) type = "Object";
+        string display = string.IsNullOrEmpty(name)
+            ? "0x" + handle.ToString("X")
+            : name;
+        return type + ": " + display;
+    }
+}
+
+/// <summary>
+/// One heap's allocation over time, from heap entry states and heap API
+/// events. Used by Memory Heap Utilization.
+/// </summary>
+public sealed class TraceHeap
+{
+    public string Name = "";
+    public ulong Handle;
+    /// <summary>Maximum heap size in bytes when known (entry state[2]).</summary>
+    public long MaxSize;
+    public long InitialCurrent;
+    public long Current;
+    public long HighWaterMark;
+    public Color Color;
+    public List<TraceHeapSample> Samples = new();
+}
+
+public sealed class TraceHeapSample
+{
+    public double Time;
+    public long Current;
+    public long HighWaterMark;
+    public string Text = "";
+    /// <summary>PSF record offset for Trace View selection (0 = initial).</summary>
+    public long SourceId;
 }
 
 public sealed class DemoTrace
@@ -178,6 +293,8 @@ public sealed class DemoTrace
     public List<TraceActor> Actors = new();
     /// <summary>PSF kernel objects for the Object List view.</summary>
     public List<TraceObject> Objects = new();
+    /// <summary>Heap allocation series for Memory Heap Utilization.</summary>
+    public List<TraceHeap> Heaps = new();
     /// <summary>Record time/index pairs for the Event Index time format.</summary>
     public List<TraceRecordStamp> RecordStamps = new();
     public List<TraceEventLabel> Events = new();
@@ -215,6 +332,19 @@ public sealed class TraceSelectionEventArgs : EventArgs
     public double? SliceStart;
     public double? SliceEnd;
     public double SliceUsageSeconds;
+}
+
+/// <summary>Time interval used by "Show Communication Flow" requests.</summary>
+public sealed class TraceRangeEventArgs : EventArgs
+{
+    public double Start { get; }
+    public double End { get; }
+
+    public TraceRangeEventArgs(double start, double end)
+    {
+        Start = start;
+        End = end;
+    }
 }
 
 /// <summary>Official View > Time Format modes (Application TimeFormatMode).</summary>

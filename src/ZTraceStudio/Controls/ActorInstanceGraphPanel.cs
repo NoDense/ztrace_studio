@@ -244,14 +244,14 @@ public sealed class ActorInstanceGraphPanel : Control
     public void FitToFull()
     {
         if (_trace == null) return;
+        _ownStart = _trace.Start;
+        _ownEnd = _trace.End;
         if (_syncToView && _viewer != null)
         {
             _viewer.Fit();
         }
         else
         {
-            _ownStart = _trace.Start;
-            _ownEnd = _trace.End;
             ComputeRange();
             Invalidate();
             RangeChanged?.Invoke(this, EventArgs.Empty);

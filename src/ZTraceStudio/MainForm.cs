@@ -31,8 +31,26 @@ public sealed class MainForm : Form
     private readonly ServiceCallIntensityDocument _serviceBlockDoc = new(
         "Service Call Block Time", "ServiceCallBlockTime",
         ServiceCallMetric.BlockTime);
+    private readonly IntensityGraphDocument _eventIntensityDoc = new(
+        "Event Intensity", "EventIntensity", IntensityGraphMode.Events);
+    private readonly IntensityGraphDocument _contextSwitchDoc = new(
+        "Context Switch Intensity", "ContextSwitchIntensity",
+        IntensityGraphMode.ContextSwitches);
+    private readonly CommunicationFlowDocument _communicationDoc = new();
     private readonly ObjectUtilizationDocument _objectUtilizationDoc = new();
+    private readonly HeapUtilizationDocument _heapDoc = new();
+    private readonly PriorityChangesDocument _priorityDoc = new();
+    private readonly UserEventSignalDocument _signalDoc = new();
+    // Signal setup is application-wide (one signals.xml); sharing the
+    // store keeps File > New Window from overwriting the other window's
+    // edits with a stale in-memory copy.
+    private static readonly UserEventSignalStore SharedSignalStore =
+        new UserEventSignalStore();
+    private readonly UserEventSignalStore _signalStore =
+        SharedSignalStore;
     private readonly TraceWarningsDocument _warningsDoc = new();
+    private readonly TraceDetailsDocument _traceDetailsDoc = new();
+    private readonly ViewPortOverviewDocument _viewPortDoc = new();
     private readonly UserEventLogDocument _userEventLog = new();
     private readonly ObjectListDocument _objectListDoc = new();
     private readonly ObjectHistoryDocument _objectHistoryDoc = new();
@@ -71,8 +89,16 @@ public sealed class MainForm : Form
     private ToolStripMenuItem _connectMenuItem;
     private LiveTraceUpdate _pendingLiveUpdate;
     private bool _liveUpdateQueued;
+    private int _liveUpdateEpoch;
     private LiveSettings _liveSettings = LiveSettingsStore.Load();
     private LiveSettings _activeLiveSettings;
+    private TraceArchiveLiveIndexer _liveIndexer;
+    private string _liveIndexerPath;
+    private string _archiveSectionsPath;
+    private List<TraceSection> _archiveSections;
+    private int _archiveSectionIndex = -1;
+    private bool _archiveSectionLoading;
+    private bool _archiveFullLoading;
     private readonly System.Windows.Forms.Timer _openOcdWatchdog = new()
     {
         Interval = 5000,
@@ -89,6 +115,7 @@ public sealed class MainForm : Form
     private ToolStripMenuItem _ganttDisplayItem;
     private ToolStripMenuItem _compactDisplayItem;
     private ToolStripMenuItem _mergedDisplayItem;
+    private ToolStripMenuItem[] _colorSchemeItems;
     private ToolStripMenuItem _hotspotsItem;
     private ToolStripMenuItem _smallMarkersItem;
     private ToolStripMenuItem[] _timeFormatItems;
@@ -122,16 +149,27 @@ public sealed class MainForm : Form
         // Event Log; the Filter panel owns the instance.
         _traceDoc.Viewer.Filter = _filter.Filter;
         _eventLog.Filter = _filter.Filter;
+        _objectListDoc.Filter = _filter.Filter;
+        _objectHistoryDoc.Filter = _filter.Filter;
+        _objectUtilizationDoc.Filter = _filter.Filter;
+        _communicationDoc.Panel.Filter = _filter.Filter;
+        _signalDoc.Panel.Filter = _filter.Filter;
         _traceDoc.Viewer.Bookmarks = _bookmarks;
+        _signalDoc.SetStore(_signalStore);
+        _viewPortDoc.Provider = BuildViewPorts;
 
         // Restore the per-user display options before the menus/toolbars are
         // built so their initial check marks match the viewer state.
         ApplyStoredPreferences();
 
         MainMenuStrip = BuildMenu();
+        // WinForms lays docked controls out from the last-added child to
+        // the first. The Fill dock must therefore be added first (it is
+        // laid out last) or the toolbars/status bar overlap the top of the
+        // DockPanel and cover every pane caption / document tab strip there.
+        Controls.Add(_dock);
         Controls.Add(BuildToolBar());
         Controls.Add(BuildStatusBar());
-        Controls.Add(_dock);
         Controls.Add(MainMenuStrip);
         SetOrientation(_layoutSettings.VerticalView);
         SetMode(_layoutSettings.ViewMode);
@@ -163,7 +201,7 @@ public sealed class MainForm : Form
             }
         };
         FormClosing += (_, _) => SaveLayoutState();
-        FormClosed += (_, _) => DisconnectLive();
+        FormClosed += (_, _) => DisconnectLive(reviewArchive: false);
     }
 
     protected override void Dispose(bool disposing)
@@ -172,6 +210,10 @@ public sealed class MainForm : Form
         {
             _openOcdWatchdog.Stop();
             _openOcdWatchdog.Dispose();
+            // Release process-wide/shared references so a closed window
+            // does not retain its trace or receive signal-store events.
+            _signalDoc.Panel.SetStore(null);
+            _viewPortDoc.Provider = null;
         }
         base.Dispose(disposing);
     }
@@ -253,6 +295,26 @@ public sealed class MainForm : Form
         displayMode.DropDownItems.Add(_compactDisplayItem);
         displayMode.DropDownItems.Add(_mergedDisplayItem);
         view.DropDownItems.Add(displayMode);
+
+        var colorScheme = new ToolStripMenuItem("Set Color Scheme");
+        string[] colorNames = { "Spectrum", "Classic", "Custom" };
+        _colorSchemeItems = new ToolStripMenuItem[colorNames.Length];
+        for (int i = 0; i < colorNames.Length; i++)
+        {
+            var style = (TraceColorStyle)i;
+            var item = new ToolStripMenuItem(colorNames[i], null,
+                (_, _) => SetColorStyle(style));
+            item.ToolTipText = style switch
+            {
+                TraceColorStyle.Classic => "Red / blue / green",
+                TraceColorStyle.Custom =>
+                    "Use per-actor colors from Docked Legend",
+                _ => "Red / yellow / green / blue (default)",
+            };
+            _colorSchemeItems[i] = item;
+            colorScheme.DropDownItems.Add(item);
+        }
+        view.DropDownItems.Add(colorScheme);
         view.DropDownItems.Add(new ToolStripSeparator());
         view.DropDownItems.Add(new ToolStripMenuItem(
             "Add Field...", null, (_, _) => ShowFieldSetup(true)));
@@ -354,6 +416,9 @@ public sealed class MainForm : Form
         _dynamicLegendItem.Click += (_, _) =>
             SetDynamicLegend(_dynamicLegendItem.Checked);
         view.DropDownItems.Add(_dynamicLegendItem);
+        view.DropDownItems.Add(new ToolStripMenuItem(
+            "Select Legend Mode...", null,
+            (_, _) => ShowLegendLayoutDialog()));
         var navigationBar = new ToolStripMenuItem("Navigation Bar")
         {
             Checked = _traceDoc.NavigationBar.Visible,
@@ -589,6 +654,11 @@ public sealed class MainForm : Form
             "Save New Layout...", null, (_, _) => SaveNewLayout()));
         layout.DropDownItems.Add(new ToolStripMenuItem(
             "Manage Layout...", null, (_, _) => ShowManageLayouts()));
+        layout.DropDownItems.Add(new ToolStripSeparator());
+        layout.DropDownItems.Add(new ToolStripMenuItem(
+            "Export Layout...", null, (_, _) => ExportLayoutArchive()));
+        layout.DropDownItems.Add(new ToolStripMenuItem(
+            "Import Layout...", null, (_, _) => ImportLayoutArchive()));
 
         var views = new ToolStripMenuItem("Vie&ws");
         views.DropDownItems.Add(new ToolStripMenuItem(
@@ -616,14 +686,29 @@ public sealed class MainForm : Form
             "Blocking Time Graph", null,
             (_, _) => ShowPanel(_blockingDoc)));
         views.DropDownItems.Add(new ToolStripMenuItem(
+            "Priority Changes", null,
+            (_, _) => ShowPanel(_priorityDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
             "Service Call Intensity", null,
             (_, _) => ShowPanel(_serviceCallDoc)));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Service Call Block Time", null,
             (_, _) => ShowPanel(_serviceBlockDoc)));
         views.DropDownItems.Add(new ToolStripMenuItem(
+            "Event Intensity", null,
+            (_, _) => ShowPanel(_eventIntensityDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Context Switch Intensity", null,
+            (_, _) => ShowPanel(_contextSwitchDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Communication Flow", null,
+            (_, _) => ShowPanel(_communicationDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
             "Object Utilization", null,
             (_, _) => ShowPanel(_objectUtilizationDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Memory Heap Utilization", null,
+            (_, _) => ShowPanel(_heapDoc)));
         views.DropDownItems.Add(new ToolStripSeparator());
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Event Log", null, (_, _) => ShowPanel(_eventLog)));
@@ -633,9 +718,17 @@ public sealed class MainForm : Form
             "User Events (custom)", null,
             (_, _) => ShowPanel(_userEventLog)));
         views.DropDownItems.Add(new ToolStripMenuItem(
+            "User Event Signal Plot", null,
+            (_, _) => ShowPanel(_signalDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
             "Object List", null, (_, _) => ShowPanel(_objectListDoc)));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Object History", null, (_, _) => ShowPanel(_objectHistoryDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "Trace Details", null, (_, _) => ShowPanel(_traceDetailsDoc)));
+        views.DropDownItems.Add(new ToolStripMenuItem(
+            "View Port Overview", null,
+            (_, _) => ShowPanel(_viewPortDoc)));
         views.DropDownItems.Add(new ToolStripMenuItem(
             "Trace Overview", null, (_, _) => ShowTraceOverview()));
         views.DropDownItems.Add(new ToolStripMenuItem(
@@ -1006,8 +1099,11 @@ public sealed class MainForm : Form
     private DockContent[] AllPanels() => new DockContent[]
     {
         _traceDoc, _cpuDoc, _stackDoc, _graphsDoc, _blockingDoc,
-        _serviceCallDoc, _serviceBlockDoc, _objectUtilizationDoc,
-        _warningsDoc, _userEventLog, _objectListDoc, _objectHistoryDoc,
+        _serviceCallDoc, _serviceBlockDoc, _eventIntensityDoc,
+        _contextSwitchDoc, _communicationDoc, _objectUtilizationDoc,
+        _heapDoc, _priorityDoc, _signalDoc, _warningsDoc,
+        _traceDetailsDoc, _viewPortDoc, _userEventLog, _objectListDoc,
+        _objectHistoryDoc,
         _performedEvents, _eventLog, _selection, _actorInfo, _filter,
         _dockedLegend,
     };
@@ -1023,15 +1119,27 @@ public sealed class MainForm : Form
             panel.Activate();
             return;
         }
-        DockState state = panel == _traceDoc || panel == _graphsDoc
+        DockState state = panel == _traceDoc || panel == _graphsDoc ||
+                          panel == _heapDoc || panel == _priorityDoc ||
+                          panel == _signalDoc || panel == _eventIntensityDoc ||
+                          panel == _contextSwitchDoc ||
+                          panel == _communicationDoc
             ? DockState.Document
             : panel == _eventLog ? DockState.DockBottom
             : panel == _userEventLog || panel == _objectListDoc ||
-              panel == _objectHistoryDoc
+              panel == _objectHistoryDoc || panel == _viewPortDoc
                 ? DockState.Float
             : DockState.DockRight;
         panel.Show(_dock, state);
         EnableTraceFileDrop(_dock);
+    }
+
+    private void ShowCommunicationFlowRange(double start, double end)
+    {
+        ShowPanel(_communicationDoc);
+        _communicationDoc.SetRange(start, end);
+        _status.Text = "Communication Flow: " +
+            TraceFormat.Clock(start) + " - " + TraceFormat.Clock(end);
     }
 
     private IDockContent ResolveContent(string persistString)
@@ -1045,8 +1153,16 @@ public sealed class MainForm : Form
             case "BlockingTimeGraph": return _blockingDoc;
             case "ServiceCallIntensity": return _serviceCallDoc;
             case "ServiceCallBlockTime": return _serviceBlockDoc;
+            case "EventIntensity": return _eventIntensityDoc;
+            case "ContextSwitchIntensity": return _contextSwitchDoc;
+            case "CommunicationFlow": return _communicationDoc;
             case "ObjectUtilization": return _objectUtilizationDoc;
+            case "MemoryHeapUtilization": return _heapDoc;
+            case "PriorityChanges": return _priorityDoc;
+            case "UserEventSignalPlot": return _signalDoc;
             case "TraceWarnings": return _warningsDoc;
+            case "TraceDetails": return _traceDetailsDoc;
+            case "ViewPortOverview": return _viewPortDoc;
             case "UserEventLog": return _userEventLog;
             case "ObjectList": return _objectListDoc;
             case "ObjectHistory": return _objectHistoryDoc;
@@ -1376,19 +1492,22 @@ public sealed class MainForm : Form
         _cpuDoc.Panel.SetViewer(_traceDoc.Viewer);
         _stackDoc.Panel.SetViewer(_traceDoc.Viewer);
         _graphsDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _heapDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _priorityDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _signalDoc.Panel.SetViewer(_traceDoc.Viewer);
         _blockingDoc.SetViewer(_traceDoc.Viewer);
         _serviceCallDoc.SetViewer(_traceDoc.Viewer);
         _serviceBlockDoc.SetViewer(_traceDoc.Viewer);
+        _eventIntensityDoc.Panel.SetViewer(_traceDoc.Viewer);
+        _contextSwitchDoc.Panel.SetViewer(_traceDoc.Viewer);
         _dockedLegend.SetViewer(_traceDoc.Viewer);
         _dockedLegend.ActorColorChanged += (_, actor) =>
         {
             _layoutSettings.ActorColors[actor.Name] = actor.Color.ToArgb();
+            _layoutSettings.ColorStyle = TraceColorStyle.Custom;
             SaveUserSettings();
-            _traceDoc.Viewer.Invalidate();
-            _cpuDoc.Panel.Invalidate();
-            _stackDoc.Panel.Invalidate();
-            _eventLog.RefreshView();
-            _actorInfo.SetTrace(_trace);
+            RefreshActorColors();
+            SyncDisplayMenus();
         };
         _dockedLegend.ActorOrderChanged += (_, _) =>
         {
@@ -1411,19 +1530,63 @@ public sealed class MainForm : Form
             _traceDoc.Viewer.GoToTime(time);
             _traceDoc.Viewer.SetTimeSelection(time, time);
         };
-        _userEventLog.EventActivated += (_, entry) =>
+        _objectUtilizationDoc.TimeActivated += (_, time) =>
         {
-            TraceEventLabel label = entry.SourceId == 0 || _trace == null
+            _traceDoc.Viewer.GoToTime(time);
+            _traceDoc.Viewer.SetTimeSelection(time, time);
+        };
+        _communicationDoc.ObjectActivated += (_, obj) =>
+        {
+            ShowPanel(_objectHistoryDoc);
+            _objectHistoryDoc.SelectObject(obj);
+        };
+        _communicationDoc.ActorActivated += (_, ev) =>
+        {
+            TraceEventLabel label = ev.SourceId == 0 || _trace == null
                 ? null
-                : _trace.Events.FirstOrDefault(ev =>
-                    ev.SourceId == entry.SourceId);
+                : _trace.Events.FirstOrDefault(item =>
+                    item.SourceId == ev.SourceId);
             if (label != null)
             {
                 _traceDoc.Viewer.SelectEvent(label);
             }
             else
             {
-                _traceDoc.Viewer.GoToTime(entry.Time);
+                _traceDoc.Viewer.GoToTime(ev.Time);
+            }
+        };
+        _userEventLog.EventActivated += (_, entry) =>
+            ActivateLogEntry(entry);
+        _signalDoc.EventActivated += (_, entry) =>
+            ActivateLogEntry(entry);
+        _heapDoc.HeapSampleActivated += (_, sample) =>
+        {
+            TraceEventLabel label = sample.SourceId == 0 || _trace == null
+                ? null
+                : _trace.Events.FirstOrDefault(ev =>
+                    ev.SourceId == sample.SourceId);
+            if (label != null)
+            {
+                _traceDoc.Viewer.SelectEvent(label);
+            }
+            else
+            {
+                _traceDoc.Viewer.GoToTime(sample.Time);
+            }
+        };
+        _priorityDoc.PriorityChangeActivated += (_, change) =>
+        {
+            TraceEventLabel label = change.SourceId == 0 || _trace == null
+                ? null
+                : _trace.Events.FirstOrDefault(ev =>
+                    ev.SourceId == change.SourceId);
+            if (label != null)
+            {
+                _traceDoc.Viewer.SelectEvent(label);
+            }
+            else
+            {
+                _traceDoc.Viewer.GoToTime(change.Time);
             }
         };
         _performedEvents.EventActivated += (_, entry) =>
@@ -1443,11 +1606,17 @@ public sealed class MainForm : Form
         };
         _cpuDoc.Panel.SelectionChanged += (_, e) =>
             _traceDoc.Viewer.SelectSelection(e);
+        _cpuDoc.Panel.CommunicationFlowRequested += (_, e) =>
+            ShowCommunicationFlowRange(e.Start, e.End);
+        _traceDoc.Viewer.CommunicationFlowRequested += (_, e) =>
+            ShowCommunicationFlowRange(e.Start, e.End);
         _cpuDoc.ResetAllViewsRequested += (_, _) => ResetAllViewPorts();
         _traceDoc.Viewer.AddFieldRequested += (_, _) =>
             ShowFieldSetup(addField: true);
         _traceDoc.Viewer.FieldsSetupRequested += (_, _) =>
             ShowFieldSetup(addField: false);
+        _traceDoc.Viewer.LegendLayoutRequested += (_, _) =>
+            ShowLegendLayoutDialog();
         _traceDoc.Viewer.ObjectHistoryRequested += (_, actor) =>
         {
             ShowPanel(_objectHistoryDoc);
@@ -1457,6 +1626,18 @@ public sealed class MainForm : Form
         {
             ShowPanel(_blockingDoc);
             _blockingDoc.SetActor(actor);
+        };
+        _traceDoc.Viewer.ActorOverviewRequested += (_, actor) =>
+        {
+            ShowPanel(_actorInfo);
+            _actorInfo.ShowActor(actor);
+        };
+        _traceDoc.Viewer.InstanceDetailsRequested += (_, selection) =>
+        {
+            if (selection?.Actor == null) return;
+            ShowPanel(_actorInfo);
+            _actorInfo.ShowActor(selection.Actor,
+                selection.Fragment?.Start ?? selection.Time);
         };
         _traceDoc.Viewer.SelectionChanged += (_, e) =>
         {
@@ -1493,6 +1674,11 @@ public sealed class MainForm : Form
                 _finder.SyncSelection(e);
             }
             _userEventLog.SyncSelection(e);
+            long selectedSourceId =
+                e != null && e.Source == TraceSelectionSource.Event &&
+                e.Label != null ? e.Label.SourceId : 0;
+            _signalDoc.Panel.HighlightEvent(selectedSourceId);
+            _heapDoc.Panel.HighlightEvent(selectedSourceId);
         };
         _traceDoc.Viewer.TimeSelectionChanged += (_, _) =>
             _selection.UpdateTimeSelection(_traceDoc.Viewer.TimeSelection,
@@ -1562,11 +1748,16 @@ public sealed class MainForm : Form
         _traceDoc.Viewer.ViewChanged += (_, _) =>
         {
             SyncWindowCombo();
+            EnsureReplayCoverageForView();
             if (_finder != null && !_finder.IsDisposed)
             {
                 _finder.ViewStart = _traceDoc.Viewer.ViewStart;
             }
         };
+        _traceDoc.Viewer.ViewBoundaryRequested +=
+            direction => RequestAdjacentArchiveSection(direction);
+        _traceDoc.Viewer.ViewTimeRequested +=
+            time => RequestArchiveTime(time);
         _traceDoc.Viewer.ViewOptionsChanged += (_, _) =>
         {
             SyncHideInactiveMenu();
@@ -1590,10 +1781,36 @@ public sealed class MainForm : Form
         {
             UpdateActorVisibility();
             _eventLog.RefreshView();
+            _objectListDoc.RefreshFilter();
+            _objectHistoryDoc.RefreshFilter();
+            _objectUtilizationDoc.RefreshFilter();
+            _communicationDoc.RefreshFilter();
+            _signalDoc.Panel.RefreshFilter();
         };
         SyncHideInactiveMenu();
         SyncDisplayMenus();
         SyncTimeMenus();
+    }
+
+    /// <summary>
+    /// Selects the canvas label for a log/user-event row, falling back to
+    /// the timestamp when the event is outside the retained label budget.
+    /// </summary>
+    private void ActivateLogEntry(TraceLogEntry entry)
+    {
+        if (entry == null) return;
+        TraceEventLabel label = entry.SourceId == 0 || _trace == null
+            ? null
+            : _trace.Events.FirstOrDefault(ev =>
+                ev.SourceId == entry.SourceId);
+        if (label != null)
+        {
+            _traceDoc.Viewer.SelectEvent(label);
+        }
+        else
+        {
+            _traceDoc.Viewer.GoToTime(entry.Time);
+        }
     }
 
     private void NewWindow()
@@ -1686,10 +1903,21 @@ public sealed class MainForm : Form
 
     private void OpenTraceFile(string path)
     {
-        if (_live != null) DisconnectLive();
+        if (_live != null) DisconnectLive(reviewArchive: false);
+        ClearArchiveNavigation();
+        if (IsArchiveCandidate(path))
+        {
+            _ = OpenArchiveFileAsync(path);
+            return;
+        }
         try
         {
-            var result = PsfTraceLoader.Load(path);
+            var options = new PsfLoadOptions
+            {
+                FunctionSymbols = LoadFunctionSymbols(
+                    (_activeLiveSettings ?? _liveSettings)?.FirmwareElf),
+            };
+            var result = PsfTraceLoader.Load(path, options);
             _rawTraceBytes = result.RawBytes;
             ApplyTrace(result.Trace, result.Warnings.Count);
             LoadBookmarksFor(path);
@@ -1710,20 +1938,78 @@ public sealed class MainForm : Form
         }
     }
 
-    private void ApplyTrace(DemoTrace trace, int warningCount, bool live = false)
+    /// <summary>
+    /// Flat PSFs with a sidecar (or large captures such as crash leftovers)
+    /// go through the index/preview path. Small unindexed files keep the
+    /// immediate whole-file load shortcut.
+    /// </summary>
+    private static bool IsArchiveCandidate(string path)
+    {
+        if (!string.Equals(Path.GetExtension(path), ".psf",
+                StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (File.Exists(TraceArchiveIndexStore.IndexPathFor(path))) return true;
+        try
+        {
+            return new FileInfo(path).Length >= 4L * 1024 * 1024;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    private async Task OpenArchiveFileAsync(string path)
+    {
+        LoadBookmarksFor(path);
+        AddRecentTrace(path);
+            await ReviewArchiveAsync(path);
+    }
+
+    private void ClearArchiveNavigation()
+    {
+        _archiveSectionsPath = null;
+        _archiveSections = null;
+        _archiveSectionIndex = -1;
+    }
+
+    /// <summary>
+    /// Returns an address-to-function resolver for the Percepio "fn" user
+    /// events, or null when no ELF is configured/readable (raw addresses are
+    /// then displayed unchanged).
+    /// </summary>
+    private static Func<ulong, string> LoadFunctionSymbols(string elfPath)
+    {
+        if (string.IsNullOrWhiteSpace(elfPath) || !File.Exists(elfPath))
+            return null;
+        try
+        {
+            return FunctionSymbols.Load(elfPath).Resolve;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void ApplyTrace(DemoTrace trace, int warningCount,
+        bool live = false, double? timeOrigin = null,
+        double? timeEnd = null)
     {
         var previousSelections = _traceDoc.Viewer.Selections.ToList();
         _trace = trace;
         _traceIsLive = live;
         ApplyActorColors();
-        TraceFormat.Configure(_trace.Start, _trace.End, _trace.TickSeconds,
-            _trace.RecordStamps);
+        double displayOrigin = timeOrigin ?? _trace.Start;
+        double displayEnd = timeEnd ?? _trace.End;
+        TraceFormat.Configure(displayOrigin, displayEnd,
+            _trace.TickSeconds, _trace.RecordStamps);
         if (!live || !_liveViewInitialized)
         {
             // A custom relative-zero belongs to the previous trace/session;
             // make a newly opened file or live session start at its own
             // earliest retained event.
-            TraceFormat.CustomOffset = _trace.Start;
+            TraceFormat.CustomOffset = displayOrigin;
         }
         // Apply the retained filter selection to the freshly projected
         // actors before the canvas reads their Visible flags.
@@ -1732,17 +2018,29 @@ public sealed class MainForm : Form
         // refresh; only the first live snapshot initializes the view.
         _traceDoc.Viewer.UpdateTrace(_trace,
             preserveView: live && _liveViewInitialized);
+        if (timeOrigin.HasValue && timeEnd.HasValue)
+            _traceDoc.Viewer.SetArchiveTimeRange(displayOrigin, displayEnd);
+        else
+            _traceDoc.Viewer.SetArchiveTimeRange(null, null);
         _traceDoc.Viewer.SetFieldConfig(_layoutSettings.Fields);
         _traceDoc.NavigationBar.SetTrace(_trace);
         _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
-        _stackDoc.Panel.UpdateTrace(_trace);
+        _stackDoc.Panel.UpdateTrace(_trace, live);
         _graphsDoc.Panel.UpdateTrace(_trace, preserveState: live);
         _blockingDoc.UpdateTrace(_trace, preserveState: live);
         _serviceCallDoc.UpdateTrace(_trace, preserveState: live);
         _serviceBlockDoc.UpdateTrace(_trace, preserveState: live);
+        _eventIntensityDoc.UpdateTrace(_trace, preserveState: live);
+        _contextSwitchDoc.UpdateTrace(_trace, preserveState: live);
+        _communicationDoc.UpdateTrace(_trace, preserveState: live);
         _objectUtilizationDoc.UpdateTrace(_trace, preserveState: live);
+        _heapDoc.UpdateTrace(_trace, preserveState: live);
+        _priorityDoc.UpdateTrace(_trace, preserveState: live);
+        _signalDoc.UpdateTrace(_trace, preserveState: live);
         _dockedLegend.SetTrace(_trace);
         _warningsDoc.SetTrace(_trace);
+        _traceDetailsDoc.SetTrace(_trace, _bookmarks);
+        _viewPortDoc.SetTrace(_trace);
         _userEventLog.SetTrace(_trace);
         _objectListDoc.SetTrace(_trace);
         _objectHistoryDoc.SetTrace(_trace);
@@ -1811,6 +2109,19 @@ public sealed class MainForm : Form
 
     public void StartLive() => ConnectLiveAsync();
 
+    /// <summary>
+    /// One-run live override from --elf: resolve _SEGGER_RTT from the same
+    /// zephyr.elf that was flashed. The override is not persisted to
+    /// live-settings.json; the normal Live Configuration remains untouched.
+    /// </summary>
+    public void ApplyLiveElfOverride(string elfPath)
+    {
+        if (string.IsNullOrWhiteSpace(elfPath)) return;
+        _liveSettings = (_liveSettings ?? new LiveSettings()).Clone();
+        _liveSettings.FirmwareElf = Path.GetFullPath(elfPath);
+        _liveSettings.RttAddress = "auto";
+    }
+
     private void ShowLiveConfiguration()
     {
         using var dialog = new LiveConfigurationForm(_liveSettings);
@@ -1834,6 +2145,10 @@ public sealed class MainForm : Form
     private async void ConnectLiveAsync()
     {
         if (_live != null || _connecting) return;
+        ClearArchiveNavigation();
+        DropLiveIndexer();
+        _liveUpdateEpoch++;
+        _pendingLiveUpdate = null;
         _connecting = true;
         _cancelConnect = false;
         LoadBookmarksFor(null);
@@ -1845,6 +2160,7 @@ public sealed class MainForm : Form
             LiveSettings settings = (_liveSettings ?? new LiveSettings())
                 .Clone();
             _activeLiveSettings = settings;
+            string captureDirectory = ResolveCaptureDirectory(settings);
             var start = await Task.Run(() =>
                 OpenOcdRunner.EnsureRunning(settings));
             if (_cancelConnect || IsDisposed)
@@ -1856,15 +2172,26 @@ public sealed class MainForm : Form
             }
             _openOcd = start.Process;
             _live = new RttLiveSession(
-                Math.Max(2, settings.BufferMb) * 1024 * 1024);
+                Math.Max(2, settings.BufferMb) * 1024 * 1024,
+                LoadFunctionSymbols(settings.FirmwareElf));
             _live.Updated += Live_Updated;
             _live.Status += Live_Status;
+            if (!string.IsNullOrWhiteSpace(captureDirectory))
+            {
+                // The archive starts on the first valid PSF header and keeps
+                // writing raw stream bytes even when the live in-memory view
+                // trims its 4 MB tail.
+                _live.EnableAutoRecording(captureDirectory);
+            }
             _live.Connect(settings.Host, settings.Port);
             _disconnectButton.Enabled = true;
             // Only supervise an OpenOCD instance this app started.
             if (_openOcd != null) _openOcdWatchdog.Start();
             _status.Text = $"Live RTT {settings.Host}:{settings.Port} · " +
-                           "waiting for PSF data";
+                           "waiting for PSF data" +
+                           (captureDirectory == null
+                               ? "  (auto archive disabled)"
+                               : "");
         }
         catch (Exception ex)
         {
@@ -1891,6 +2218,56 @@ public sealed class MainForm : Form
                 if (_connectMenuItem != null)
                     _connectMenuItem.Enabled = _live == null;
             }
+        }
+    }
+
+    /// <summary>
+    /// Resolves the always-on capture folder. If none is configured, asks once
+    /// and remembers it. The PSF and its future sidecar index/preview files
+    /// stay in this same folder (normally the HDD that owns the trace).
+    /// </summary>
+    private string ResolveCaptureDirectory(LiveSettings settings)
+    {
+        string dir = (settings.CaptureDirectory ?? "").Trim();
+        if (dir.Length == 0)
+        {
+            string initial = "";
+            if (!string.IsNullOrWhiteSpace(_trace?.SourcePath))
+                initial = Path.GetDirectoryName(_trace.SourcePath) ?? "";
+            if (initial.Length == 0 &&
+                !string.IsNullOrWhiteSpace(settings.FirmwareElf))
+                initial = Path.GetDirectoryName(settings.FirmwareElf) ?? "";
+            using var dialog = new FolderBrowserDialog
+            {
+                Description = "Folder for the automatic live PSF archive " +
+                    "(the same folder will hold its sidecar files)",
+                ShowNewFolderButton = true,
+            };
+            if (initial.Length > 0 && Directory.Exists(initial))
+                dialog.SelectedPath = initial;
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+            {
+                _status.Text = "No capture folder selected; full history " +
+                               "will not be saved";
+                return null;
+            }
+            dir = dialog.SelectedPath.Trim();
+            settings.CaptureDirectory = dir;
+            _liveSettings.CaptureDirectory = dir;
+            LiveSettingsStore.Save(_liveSettings);
+        }
+        try
+        {
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Could not use the capture folder:\n" + ex.Message +
+                "\n\n" + dir,
+                "ZTrace Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return null;
         }
     }
 
@@ -1937,14 +2314,17 @@ public sealed class MainForm : Form
         _pendingLiveUpdate = update;
         if (_liveUpdateQueued) return;
         _liveUpdateQueued = true;
+        int updateEpoch = _liveUpdateEpoch;
         TryBeginInvoke(new Action(() =>
         {
             _liveUpdateQueued = false;
             LiveTraceUpdate latest = _pendingLiveUpdate;
             _pendingLiveUpdate = null;
-            if (IsDisposed || _live == null || latest == null) return;
+            if (IsDisposed || _live == null || latest == null ||
+                updateEpoch != _liveUpdateEpoch) return;
             ApplyTrace(latest.Result.Trace, latest.Result.Warnings.Count,
                 live: true);
+            SyncLiveIndexer();
             _status.Text = $"Live RTT · {latest.Result.RecordCount} records · " +
                            $"{latest.Result.Trace.Actors.Count} actors · " +
                            $"{latest.Result.Trace.Events.Count} events · " +
@@ -1953,6 +2333,35 @@ public sealed class MainForm : Form
                                ? $" · {latest.Result.Warnings.Count} warnings"
                                : "");
         }));
+    }
+
+    /// <summary>
+    /// Keeps a background index builder in step with the current auto-archive
+    /// file. The path appears after the first parsed header; if the file is
+    /// not readable yet the next live update retries.
+    /// </summary>
+    private void SyncLiveIndexer()
+    {
+        string path = _live?.LastRecordingPath;
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (path == _liveIndexerPath && _liveIndexer != null) return;
+        if (_liveIndexer != null)
+        {
+            _liveIndexer.Dispose();
+            _liveIndexer = null;
+            _liveIndexerPath = null;
+        }
+        TraceArchiveLiveIndexer indexer = TraceArchiveLiveIndexer.TryStart(path);
+        if (indexer == null) return;
+        _liveIndexer = indexer;
+        _liveIndexerPath = path;
+    }
+
+    private void DropLiveIndexer()
+    {
+        try { _liveIndexer?.Dispose(); } catch { }
+        _liveIndexer = null;
+        _liveIndexerPath = null;
     }
 
     private void TryBeginInvoke(Action action)
@@ -1974,7 +2383,11 @@ public sealed class MainForm : Form
         {
             BeginInvoke(new Action(() =>
             {
-                if (!IsDisposed) _status.Text = message;
+                if (IsDisposed) return;
+                _status.Text = message;
+                // Auto archive starts on the first PSF header and may stop on
+                // a reconnect; keep the Record indicator in sync with it.
+                if (_live != null) SetRecordingUi(_live.IsRecording);
             }));
         }
         catch (InvalidOperationException)
@@ -1982,7 +2395,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private void DisconnectLive()
+    private void DisconnectLive(bool reviewArchive = true)
     {
         if (_connecting)
         {
@@ -1994,11 +2407,21 @@ public sealed class MainForm : Form
         }
         _openOcdWatchdog.Stop();
         _restartingOpenOcd = false;
+        ClearArchiveNavigation();
+        // Invalidate a queued Live_Updated callback from the closing session
+        // so it cannot later replace a loaded archive section with a stale tail.
+        _liveUpdateEpoch++;
+        _pendingLiveUpdate = null;
+        string archivePath = null;
         if (_live != null)
         {
+            archivePath = _live.LastRecordingPath;
             // Keep the last stream so Save Trace As still works after
             // disconnecting.
             _rawTraceBytes = _live.GetSnapshot() ?? _rawTraceBytes;
+            // Must happen before StopRecording/Dispose: a final read chunk
+            // must not re-arm auto recording after the user stopped.
+            _live.DisableAutoRecording();
             if (_live.IsRecording)
             {
                 _live.StopRecording();
@@ -2008,6 +2431,9 @@ public sealed class MainForm : Form
         _live?.Dispose();
         _live = null;
         _activeLiveSettings = null;
+        TraceArchiveLiveIndexer finishedIndexer = _liveIndexer;
+        _liveIndexer = null;
+        _liveIndexerPath = null;
         if (_openOcd != null)
         {
             try
@@ -2023,6 +2449,320 @@ public sealed class MainForm : Form
         _connectButton.Enabled = true;
         if (_connectMenuItem != null) _connectMenuItem.Enabled = true;
         _status.Text = "Live stopped (trace remains on screen)";
+        if (reviewArchive && !string.IsNullOrWhiteSpace(archivePath) &&
+            File.Exists(archivePath))
+        {
+            _ = ReviewArchiveAsync(archivePath);
+        }
+        else
+        {
+            try { finishedIndexer?.Dispose(); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// Post-disconnect archive replay entry. Sections are an internal loading
+    /// unit only: there is no chooser. It immediately loads the section
+    /// containing the previous view (the last section for a fresh live
+    /// capture); adjacent sections then arrive automatically when the
+    /// viewport reaches a boundary. The PSF is the source of truth; a
+    /// malformed/failed section load never replaces the current trace.
+    /// </summary>
+    private async Task ReviewArchiveAsync(string archivePath)
+    {
+        try
+        {
+            _status.Text = "Preparing replay: " +
+                           Path.GetFileName(archivePath) + " ...";
+            TraceArchiveInfo info = await Task.Run(() =>
+            {
+                // Safety net: finalize every indexer thread still registered
+                // for this PSF, not only the MainForm field captured at
+                // Disconnect. Otherwise a surviving worker could overwrite
+                // the complete index with a later partial snapshot.
+                TraceArchiveLiveIndexer.FinishAllForPath(archivePath);
+                return TraceArchive.ReadInfo(archivePath);
+            });
+            if (IsDisposed) return;
+            _status.Text = "Loading full trace " +
+                           Path.GetFileName(archivePath) + " ...";
+            var options = new PsfLoadOptions
+            {
+                FunctionSymbols = LoadFunctionSymbols(_liveSettings.FirmwareElf),
+                MaxEventLabels = int.MaxValue,
+                MaxLogEntries = int.MaxValue,
+            };
+            PsfLoadResult result = await Task.Run(() =>
+                PsfTraceLoader.Load(archivePath, options));
+            if (IsDisposed) return;
+            _rawTraceBytes = result.RawBytes;
+            ApplyTrace(result.Trace, result.Warnings.Count);
+            ClearArchiveNavigation();
+            _status.Text = "Full trace · " + result.Trace.Name + " · " +
+                           result.RecordCount.ToString("N0") + " records";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "Archive preview failed";
+            if (!IsDisposed)
+            {
+                MessageBox.Show(this,
+                    "Could not open the archive:\n" + ex.Message,
+                    "ZTrace Studio", MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+    }
+
+    private static int ChooseDefaultArchiveSection(TraceArchiveInfo info,
+        double preferredSeconds)
+    {
+        if (info.Sections.Count == 0) return -1;
+        int selected = info.Sections.Count - 1;
+        if (double.IsNaN(preferredSeconds) || double.IsInfinity(preferredSeconds))
+            return selected;
+        for (int i = 0; i < info.Sections.Count; i++)
+        {
+            TraceSection section = info.Sections[i];
+            if (preferredSeconds < section.StartSeconds) break;
+            if (preferredSeconds <= section.EndSeconds)
+            {
+                selected = i;
+                break;
+            }
+        }
+        return selected;
+    }
+
+    private async Task LoadArchiveSectionAsync(string archivePath,
+        List<TraceSection> sections, int index, bool paging = false,
+        double? seekSeconds = null)
+    {
+        if (sections == null || index < 0 || index >= sections.Count) return;
+        TraceSection section = sections[index];
+        double originalWindow = _traceDoc.Viewer.WindowSeconds;
+        int originalIndex = _archiveSectionIndex;
+        _archiveSectionLoading = true;
+        try
+        {
+            _status.Text = "Loading replay range " + section.RangeText + " ...";
+            var functionSymbols = LoadFunctionSymbols(_liveSettings.FirmwareElf);
+            PsfLoadResult result = await Task.Run(() => TraceArchive.LoadSection(
+                archivePath, section.StartSeconds, section.EndSeconds,
+                functionSymbols));
+            if (IsDisposed) return;
+
+            result.Trace.Name = Path.GetFileName(archivePath);
+            _rawTraceBytes = null;
+            ApplyTrace(result.Trace, result.Warnings.Count,
+                timeOrigin: sections[0].StartSeconds,
+                timeEnd: sections[sections.Count - 1].EndSeconds);
+            _archiveSectionsPath = archivePath;
+            _archiveSections = sections;
+            _archiveSectionIndex = index;
+            if (seekSeconds.HasValue)
+            {
+                double seekWindow = originalWindow;
+                double maxSeekStart = Math.Max(result.Trace.Start,
+                    result.Trace.End - seekWindow);
+                double seekStart = Math.Max(result.Trace.Start,
+                    Math.Min(maxSeekStart, seekSeconds.Value));
+                double seekEnd = Math.Min(result.Trace.End,
+                    seekStart + seekWindow);
+                if (seekEnd > seekStart)
+                    _traceDoc.Viewer.SetView(seekStart, seekEnd);
+            }
+            else if (paging && originalIndex >= 0 && index != originalIndex)
+            {
+                // Continue at the same visual edge: entering the next section
+                // shows its beginning; going backwards shows its tail.
+                double window = originalWindow;
+                double viewStart, viewEnd;
+                if (index > originalIndex)
+                {
+                    viewStart = result.Trace.Start;
+                    viewEnd = Math.Min(result.Trace.End,
+                        result.Trace.Start + window);
+                }
+                else
+                {
+                    viewEnd = result.Trace.End;
+                    viewStart = Math.Max(result.Trace.Start,
+                        result.Trace.End - window);
+                }
+                if (viewEnd > viewStart)
+                    _traceDoc.Viewer.SetView(viewStart, viewEnd);
+            }
+            else if (!paging)
+            {
+                // The archive time axis is global, so NormalizeWindow no
+                // longer clamps a fresh section view to that section by itself.
+                // Start a fresh replay at the whole of its anchor section.
+                _traceDoc.Viewer.SetView(result.Trace.Start, result.Trace.End);
+            }
+            _status.Text = "Replay " + section.RangeText + " · " +
+                           result.RecordCount.ToString("N0") + " records · " +
+                           result.LabelCount.ToString("N0") + " labels · " +
+                           result.Warnings.Count + " warnings";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "Replay range load failed";
+            if (!IsDisposed)
+            {
+                MessageBox.Show(this,
+                    "Could not load the archive replay range:\n" + ex.Message,
+                    "ZTrace Studio", MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+        finally
+        {
+            _archiveSectionLoading = false;
+        }
+    }
+
+    /// <summary>
+    /// Single coverage gate for archive replay. Every viewport mutation ends
+    /// here: load the whole PSF when the requested window is wider than the
+    /// loaded section, jump to the section under the viewport for long jumps,
+    /// or page one adjacent section for an edge gesture. The viewer's time
+    /// axis stays global; it never treats the section as the full trace.
+    /// </summary>
+    private void EnsureReplayCoverageForView()
+    {
+        if (_traceIsLive || _archiveSectionLoading || _archiveFullLoading ||
+            _trace == null || _archiveSections == null ||
+            _archiveSections.Count < 2 ||
+            string.IsNullOrWhiteSpace(_archiveSectionsPath)) return;
+        var view = _traceDoc.Viewer.ViewRange;
+        double window = _traceDoc.Viewer.WindowSeconds;
+        double span = _trace.End - _trace.Start;
+        if (window > span + 1e-9)
+        {
+            _ = LoadFullArchiveAsync();
+            return;
+        }
+        double margin = window / 5.0;
+        if (view.Start >= _trace.End + margin - 1e-9 ||
+            view.End <= _trace.Start - margin + 1e-9)
+        {
+            // A GoTo/search/bookmark jump landed wholly in another time
+            // region (not a boundary gesture). Global navigation needs the
+            // global timeline: load the whole PSF once and keep the exact
+            // requested view, instead of hopping section-to-section.
+            _ = LoadFullArchiveAsync();
+            return;
+        }
+        if (view.Start < _trace.Start - margin + 1e-9)
+            RequestAdjacentArchiveSection(-1);
+        else if (view.End > _trace.End + margin - 1e-9)
+            RequestAdjacentArchiveSection(1);
+    }
+
+    /// <summary>
+    /// Zooming out past the current section needs more data than one section
+    /// holds. Load the whole PSF once, then let the normal full-trace viewer
+    /// own zoom, measurement, and the scrollbar. This keeps the user-facing
+    /// time axis global instead of implicitly snapping back to the section.
+    /// </summary>
+    private async Task LoadFullArchiveAsync()
+    {
+        if (_archiveFullLoading || _traceIsLive || _archiveSections == null ||
+            string.IsNullOrWhiteSpace(_archiveSectionsPath)) return;
+        string path = _archiveSectionsPath;
+        _archiveFullLoading = true;
+        try
+        {
+            _status.Text = "Loading full trace " + Path.GetFileName(path) + " ...";
+            var options = new PsfLoadOptions
+            {
+                FunctionSymbols = LoadFunctionSymbols(_liveSettings.FirmwareElf),
+                MaxEventLabels = int.MaxValue,
+                MaxLogEntries = int.MaxValue,
+            };
+            PsfLoadResult result = await Task.Run(() =>
+                PsfTraceLoader.Load(path, options));
+            if (IsDisposed) return;
+            double wantWindow = _traceDoc.Viewer.WindowSeconds;
+            double wantStart = _traceDoc.Viewer.ViewStart;
+            _rawTraceBytes = result.RawBytes;
+            ApplyTrace(result.Trace, result.Warnings.Count);
+            ClearArchiveNavigation();
+            double total = result.Trace.End - result.Trace.Start;
+            double window = Math.Min(wantWindow, total);
+            double start = Math.Max(result.Trace.Start,
+                Math.Min(wantStart, result.Trace.End - window));
+            _traceDoc.Viewer.SetView(start, start + window);
+            _status.Text = "Full trace · " + result.Trace.Name + " · " +
+                           result.RecordCount.ToString("N0") + " records";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "Full trace load failed";
+            if (!IsDisposed)
+            {
+                MessageBox.Show(this,
+                    "Could not load the full trace:\n" + ex.Message,
+                    "ZTrace Studio", MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+        finally
+        {
+            _archiveFullLoading = false;
+        }
+    }
+
+    /// <summary>
+    /// The replay scrollbar represents the whole archive, not the currently
+    /// loaded section. A drag can therefore land outside the loaded section;
+    /// load the section containing that absolute time and keep the thumb at
+    /// the requested position.
+    /// </summary>
+    private void RequestArchiveTime(double time)
+    {
+        if (_traceIsLive || _archiveSectionLoading || _archiveFullLoading ||
+            _trace == null ||
+            _archiveSections == null || _archiveSections.Count == 0 ||
+            string.IsNullOrWhiteSpace(_archiveSectionsPath) ||
+            double.IsNaN(time) || double.IsInfinity(time))
+            return;
+        int index = -1;
+        for (int i = 0; i < _archiveSections.Count; i++)
+        {
+            TraceSection s = _archiveSections[i];
+            if (time < s.StartSeconds - 1e-9) break;
+            if (time < s.EndSeconds - 1e-9 || i == _archiveSections.Count - 1)
+            {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0) return;
+        double window = _traceDoc.Viewer.WindowSeconds;
+        if (index == _archiveSectionIndex)
+        {
+            double maxStart = Math.Max(_trace.Start, _trace.End - window);
+            double start = Math.Max(_trace.Start, Math.Min(maxStart, time));
+            double end = Math.Min(_trace.End, start + window);
+            if (end > start) _traceDoc.Viewer.SetView(start, end);
+            return;
+        }
+        _ = LoadArchiveSectionAsync(_archiveSectionsPath, _archiveSections,
+            index, paging: true, seekSeconds: time);
+    }
+
+    private void RequestAdjacentArchiveSection(int direction)
+    {
+        if (_traceIsLive || _archiveSectionLoading || _archiveFullLoading ||
+            _archiveSections == null ||
+            string.IsNullOrWhiteSpace(_archiveSectionsPath))
+            return;
+        int next = _archiveSectionIndex + direction;
+        if (next < 0 || next >= _archiveSections.Count) return;
+        _ = LoadArchiveSectionAsync(_archiveSectionsPath, _archiveSections,
+            next, paging: true);
     }
 
     private void SaveTraceAs()
@@ -2252,15 +2992,9 @@ public sealed class MainForm : Form
 
     private void ApplyActorColors()
     {
-        if (_trace == null || _layoutSettings.ActorColors == null) return;
-        foreach (TraceActor actor in _trace.Actors)
-        {
-            if (_layoutSettings.ActorColors.TryGetValue(actor.Name,
-                    out int argb))
-            {
-                actor.Color = Color.FromArgb(argb);
-            }
-        }
+        if (_trace == null) return;
+        TraceActorColorScheme.Apply(_trace, _layoutSettings.ColorStyle,
+            _layoutSettings.ActorColors);
     }
 
     private void UpdateActorVisibility()
@@ -2450,6 +3184,17 @@ public sealed class MainForm : Form
 
     private void FitTrace()
     {
+        if (!_traceIsLive && _archiveSections != null &&
+            _archiveSections.Count > 1)
+        {
+            // Fit means the whole PSF, not just the loaded section. Widen the
+            // viewport to the archive span; ViewChanged then upgrades the
+            // replay to one full-trace model.
+            _traceDoc.Viewer.WindowSeconds =
+                _archiveSections[_archiveSections.Count - 1].EndSeconds -
+                _archiveSections[0].StartSeconds;
+            return;
+        }
         _traceDoc.Viewer.Fit();
         SyncWindowCombo();
         _status.Text = $"Full trace  ·  {TraceFormat.Span(_trace.End - _trace.Start)}";
@@ -2586,6 +3331,56 @@ public sealed class MainForm : Form
         _status.Text = "Layout Saved";
     }
 
+    private void ExportLayoutArchive()
+    {
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Export Layout",
+            Filter = "Tracealyzer layout (*.layout)|*.layout|" +
+                     "ZIP archive (*.zip)|*.zip",
+            DefaultExt = "layout",
+            AddExtension = true,
+            FileName = "layout.layout",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (!LayoutStore.SaveLayoutArchive(_dock, dialog.FileName))
+        {
+            MessageBox.Show(this, "Unable to export layout",
+                "Layout Error", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return;
+        }
+        _status.Text = "Layout exported: " +
+            Path.GetFileName(dialog.FileName);
+    }
+
+    private void ImportLayoutArchive()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Import Layout",
+            Filter = "Tracealyzer layout (*.layout;*.zip)|" +
+                     "*.layout;*.zip|All files (*.*)|*.*",
+            DefaultExt = "layout",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        string path = dialog.FileName;
+        if (!LoadDockLayout(d => LayoutStore.LoadLayoutArchive(path, d,
+                ResolveContent)))
+        {
+            MessageBox.Show(this, "Unable to import layout",
+                "Layout Error", MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return;
+        }
+        if (_layoutSettings.RememberLayout)
+        {
+            LayoutStore.SaveAutosave(_dock);
+        }
+        _status.Text = "Layout imported: " + Path.GetFileName(path);
+    }
+
     private void ShowMeasureTool()
     {
         if (_measureTool == null || _measureTool.IsDisposed)
@@ -2635,6 +3430,39 @@ public sealed class MainForm : Form
         SyncDisplayMenus();
     }
 
+    private void SetColorStyle(TraceColorStyle style)
+    {
+        _layoutSettings.ColorStyle = style;
+        SaveUserSettings();
+        ApplyActorColors();
+        RefreshActorColors();
+        SyncDisplayMenus();
+        _status.Text = "Color scheme: " + style;
+    }
+
+    /// <summary>Repaints every view that derives colors from the actors.</summary>
+    private void RefreshActorColors()
+    {
+        if (_trace == null) return;
+        _traceDoc.Viewer.Invalidate();
+        _cpuDoc.Panel.Invalidate();
+        _stackDoc.Panel.Invalidate();
+        _graphsDoc.Panel.Invalidate();
+        _blockingDoc.Panel.Invalidate();
+        _serviceCallDoc.Panel.Invalidate();
+        _serviceBlockDoc.Panel.Invalidate();
+        _eventIntensityDoc.Panel.Invalidate();
+        _contextSwitchDoc.Panel.Invalidate();
+        _priorityDoc.Panel.Invalidate();
+        _objectUtilizationDoc.Panel.Invalidate();
+        _heapDoc.Panel.Invalidate();
+        _signalDoc.Panel.Invalidate();
+        _eventLog.RefreshView();
+        _actorInfo.SetTrace(_trace);
+        _communicationDoc.UpdateTrace(_trace, preserveState: true);
+        _dockedLegend.RefreshActors();
+    }
+
     private void SyncDisplayMenus()
     {
         if (_displaySizeItems == null) return;
@@ -2650,6 +3478,14 @@ public sealed class MainForm : Form
                 viewer.FieldDisplayMode == TraceFieldDisplayMode.Gantt;
             _compactDisplayItem.Checked =
                 viewer.FieldDisplayMode == TraceFieldDisplayMode.Compact;
+        }
+        if (_colorSchemeItems != null)
+        {
+            for (int i = 0; i < _colorSchemeItems.Length; i++)
+            {
+                _colorSchemeItems[i].Checked =
+                    (TraceColorStyle)i == _layoutSettings.ColorStyle;
+            }
         }
         if (_hotspotsItem != null)
         {
@@ -2705,13 +3541,21 @@ public sealed class MainForm : Form
         _traceDoc.Viewer.Invalidate();
         _traceDoc.NavigationBar.Invalidate();
         _cpuDoc.Panel.Invalidate();
-        _stackDoc.Panel.Invalidate();
+        _stackDoc.RefreshTimeFormat();
         _graphsDoc.RefreshTimeFormat();
         _blockingDoc.RefreshTimeFormat();
         _serviceCallDoc.RefreshTimeFormat();
         _serviceBlockDoc.RefreshTimeFormat();
+        _eventIntensityDoc.RefreshTimeFormat();
+        _contextSwitchDoc.RefreshTimeFormat();
+        _communicationDoc.RefreshTimeFormat();
         _objectUtilizationDoc.RefreshTimeFormat();
+        _heapDoc.RefreshTimeFormat();
+        _priorityDoc.RefreshTimeFormat();
+        _signalDoc.RefreshTimeFormat();
         _warningsDoc.RefreshTimeFormat();
+        _traceDetailsDoc.RefreshTimeFormat();
+        _viewPortDoc.RefreshPorts();
         _objectHistoryDoc.RefreshTimeFormat();
         _userEventLog.RefreshTimeFormat();
         _performedEvents.RefreshTimeFormat();
@@ -2745,6 +3589,118 @@ public sealed class MainForm : Form
         }
     }
 
+    private static readonly Color[] ViewPortPalette =
+    {
+        Color.FromArgb(0x19, 0x3B, 0x8A),
+        Color.FromArgb(0x6A, 0x1B, 0x9A),
+        Color.FromArgb(0x00, 0x7A, 0x8A),
+        Color.FromArgb(0xC6, 0x4A, 0x00),
+        Color.FromArgb(0xB7, 0x1C, 0x1C),
+        Color.FromArgb(0x2E, 0x7D, 0x32),
+    };
+
+    /// <summary>
+    /// Collects the visible time range of every view for View Port
+    /// Overview. Views sharing the same range are merged into one port.
+    /// </summary>
+    private IReadOnlyList<ViewPortInfo> BuildViewPorts()
+    {
+        var ports = new List<ViewPortInfo>();
+        if (_trace == null) return ports;
+
+        var entries = new List<PortEntry>();
+        var traceRange = _traceDoc.Viewer.ViewRange;
+        AddPort(entries, "Trace View", traceRange.Start, traceRange.End);
+        AddPort(entries, "CPU Load Graphs", _cpuDoc.Panel.RangeStart,
+            _cpuDoc.Panel.RangeEnd);
+        AddPort(entries, "Stack Usage", _stackDoc.Panel.RangeStart,
+            _stackDoc.Panel.RangeEnd);
+        AddPort(entries, "Actor Instance Graphs",
+            _graphsDoc.Panel.RangeStart, _graphsDoc.Panel.RangeEnd);
+        AddPort(entries, "Blocking Time Graph",
+            _blockingDoc.Panel.RangeStart, _blockingDoc.Panel.RangeEnd);
+        AddPort(entries, "Service Call Intensity",
+            _serviceCallDoc.Panel.RangeStart,
+            _serviceCallDoc.Panel.RangeEnd);
+        AddPort(entries, "Service Call Block Time",
+            _serviceBlockDoc.Panel.RangeStart,
+            _serviceBlockDoc.Panel.RangeEnd);
+        AddPort(entries, "Event Intensity",
+            _eventIntensityDoc.Panel.RangeStart,
+            _eventIntensityDoc.Panel.RangeEnd);
+        AddPort(entries, "Context Switch Intensity",
+            _contextSwitchDoc.Panel.RangeStart,
+            _contextSwitchDoc.Panel.RangeEnd);
+        AddPort(entries, "Priority Changes", _priorityDoc.Panel.RangeStart,
+            _priorityDoc.Panel.RangeEnd);
+        AddPort(entries, "Memory Heap Utilization",
+            _heapDoc.Panel.RangeStart, _heapDoc.Panel.RangeEnd);
+        AddPort(entries, "User Event Signal Plot",
+            _signalDoc.Panel.RangeStart, _signalDoc.Panel.RangeEnd);
+
+        var groups = new List<PortEntry>();
+        foreach (PortEntry entry in entries)
+        {
+            PortEntry group = groups.FirstOrDefault(candidate =>
+                Math.Abs(candidate.Start - entry.Start) < 1e-9 &&
+                Math.Abs(candidate.End - entry.End) < 1e-9);
+            if (group == null)
+            {
+                group = new PortEntry
+                {
+                    Start = entry.Start,
+                    End = entry.End,
+                };
+                groups.Add(group);
+            }
+            group.Names.Add(entry.Name);
+        }
+
+        for (int i = 0; i < groups.Count; i++)
+        {
+            PortEntry group = groups[i];
+            string name = group.Names[0];
+            if (group.Names.Count > 1)
+            {
+                name += " +" + (group.Names.Count - 1).ToString(
+                    CultureInfo.InvariantCulture);
+            }
+            ports.Add(new ViewPortInfo
+            {
+                Name = name,
+                Start = group.Start,
+                End = group.End,
+                Color = ViewPortPalette[i % ViewPortPalette.Length],
+            });
+        }
+        return ports;
+    }
+
+    private static void AddPort(List<PortEntry> ports, string name,
+        double start, double end)
+    {
+        if (double.IsNaN(start) || double.IsNaN(end) ||
+            double.IsInfinity(start) || double.IsInfinity(end) ||
+            end <= start)
+        {
+            return;
+        }
+        ports.Add(new PortEntry
+        {
+            Name = name,
+            Start = start,
+            End = end,
+        });
+    }
+
+    private sealed class PortEntry
+    {
+        public string Name = "";
+        public double Start;
+        public double End;
+        public readonly List<string> Names = new();
+    }
+
     /// <summary>
     /// Official CPU Load Sync > Reset all views to default View Port:
     /// every analysis view returns to the full trace.
@@ -2754,8 +3710,14 @@ public sealed class MainForm : Form
         if (_trace == null) return;
         _traceDoc.Viewer.Fit();
         _cpuDoc.Panel.FitToFull();
-        _stackDoc.Panel.Invalidate();
+        _stackDoc.Panel.FitToFull();
+        _eventIntensityDoc.Panel.FitToFull();
+        _contextSwitchDoc.Panel.FitToFull();
+        _communicationDoc.Panel.Fit();
         _graphsDoc.Panel.FitToFull();
+        _heapDoc.Panel.FitToFull();
+        _priorityDoc.Panel.FitToFull();
+        _signalDoc.Panel.FitToFull();
         _status.Text = "All views reset to default View Port";
     }
 
@@ -2763,6 +3725,16 @@ public sealed class MainForm : Form
     {
         _traceDoc.Viewer.ShowDynamicLegend = enabled;
         SyncLegendMenus();
+    }
+
+    private void ShowLegendLayoutDialog()
+    {
+        using var form = new LegendLayoutForm(
+            _traceDoc.Viewer.ShowDynamicLegend);
+        if (form.ShowDialog(this) == DialogResult.OK)
+        {
+            SetDynamicLegend(form.DynamicLegend);
+        }
     }
 
     private void SyncLegendMenus()
@@ -3092,6 +4064,7 @@ public sealed class MainForm : Form
         {
             _statisticsReport.SetTrace(_trace, _bookmarks);
         }
+        _traceDetailsDoc.SetTrace(_trace, _bookmarks);
     }
 
     /// <summary>
@@ -3250,6 +4223,7 @@ public sealed class MainForm : Form
         {
             _overviewForm.SetTrace(_trace, _bookmarks);
         }
+        _traceDetailsDoc.SetTrace(_trace, _bookmarks);
     }
 
     private void ShowSessionDescription()

@@ -25,6 +25,7 @@ public sealed class LiveConfigurationForm : Form
     private readonly TextBox _interface = new();
     private readonly TextBox _target = new();
     private readonly TextBox _firmwareElf = new();
+    private readonly TextBox _captureDirectory = new();
     private readonly TextBox _openocd = new();
     private readonly Button _ok = new();
     private readonly Button _cancel = new();
@@ -33,8 +34,8 @@ public sealed class LiveConfigurationForm : Form
     {
         settings ??= new LiveSettings();
         Text = "Live Configuration";
-        ClientSize = new Size(620, 470);
-        MinimumSize = new Size(540, 430);
+        ClientSize = new Size(620, 505);
+        MinimumSize = new Size(540, 465);
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
         MinimizeBox = false;
@@ -137,6 +138,27 @@ public sealed class LiveConfigurationForm : Form
         elfPanel.Controls.Add(browseElf, 1, 0);
         AddRow(layout, "Firmware ELF (optional)", elfPanel);
 
+        var capturePanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            Margin = new Padding(0),
+        };
+        capturePanel.ColumnStyles.Add(
+            new ColumnStyle(SizeType.Percent, 100f));
+        capturePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78f));
+        _captureDirectory.Dock = DockStyle.Fill;
+        _captureDirectory.Text = settings.CaptureDirectory ?? "";
+        var browseCapture = new Button
+        {
+            Text = "Browse...",
+            Dock = DockStyle.Fill,
+        };
+        browseCapture.Click += (_, _) => BrowseCaptureDirectory();
+        capturePanel.Controls.Add(_captureDirectory, 0, 0);
+        capturePanel.Controls.Add(browseCapture, 1, 0);
+        AddRow(layout, "Live capture folder", capturePanel);
+
         var pathPanel = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -216,6 +238,20 @@ public sealed class LiveConfigurationForm : Form
         }
     }
 
+    private void BrowseCaptureDirectory()
+    {
+        using var dialog = new FolderBrowserDialog
+        {
+            Description =
+                "Folder for automatic live .psf archives and trace sidecars",
+            ShowNewFolderButton = true,
+        };
+        string current = (_captureDirectory.Text ?? "").Trim();
+        if (Directory.Exists(current)) dialog.SelectedPath = current;
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+            _captureDirectory.Text = dialog.SelectedPath;
+    }
+
     private void ResolveRttFromElf()
     {
         string elf = _firmwareElf.Text.Trim();
@@ -260,6 +296,7 @@ public sealed class LiveConfigurationForm : Form
             Channel = (int)_channel.Value,
             RttAddress = _address.Text.Trim(),
             FirmwareElf = _firmwareElf.Text.Trim(),
+            CaptureDirectory = _captureDirectory.Text.Trim(),
             RttSize = (int)_size.Value,
             AdapterKhz = (int)_adapter.Value,
             PollingIntervalMs = (int)_polling.Value,

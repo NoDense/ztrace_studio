@@ -22,6 +22,12 @@ internal static class Program
         string openPath = openIndex >= 0 && openIndex + 1 < args.Length
             ? args[openIndex + 1]
             : null;
+        int elfIndex = Array.FindIndex(args, a => string.Equals(a, "--elf",
+            StringComparison.OrdinalIgnoreCase));
+        string elfPath = elfIndex >= 0 && elfIndex + 1 < args.Length
+            ? args[elfIndex + 1]
+            : null;
+        if (elfPath != null) form.ApplyLiveElfOverride(elfPath);
 
         if (live || horizontal || openPath != null)
         {

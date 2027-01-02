@@ -7,11 +7,13 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 - **多种数据来源**：flat `.psf`、`.psfs` snapshot、原始 RAM dump（`.bin`），以及通过 OpenOCD RTT 的实时采集；支持保存与录制为 `.psf`。
 - **时间戳兼容**：PSF timestamp type 1–6（free-running、OS timer、custom periodic，递增/递减）。
 - **实时采集**：自动启动 OpenOCD、RTT stop/start 同步、断线/目标复位后自动重连、滚动解析与录制；裁剪历史时保留 actor 元数据，实时 Event Log 保留最新 100k 行。Trace > Live Configuration... 可配置 host/port/channel、RTT 控制块（可自动从 firmware ELF 的 `_SEGGER_RTT` 解析）、adapter/polling、OpenOCD interface/target、采集缓冲（2–16 MB）。
+- **自动落盘与整档回放**：Connect 后自动把完整原始 PSF 顺序写到 `Live capture folder`（首次 Connect 选择并记住，通常沿用上次 PSF 所在盘），live 内存仍只保留最近尾部；Disconnect 或 File/Open 归档直接加载整份 PSF 的完整 `DemoTrace`（`MaxEventLabels / MaxLogEntries = int.MaxValue`，不会截掉标签），不弹选段窗口，不切段。缩放、Measure、滚动条、标签都在这一份全档时间轴上：视口太大时按参考工程的做法只画容量内标签并显示 `Zoom in to show N events`，不是丢数据。同目录 `.zti` v8（GZip JSON）sidecar 仍由 live 索引器/归档 API 维护（分段表、checkpoint 等），可用于续建；**回放不再用 section 切片替换 Viewer 数据**。索引由流式 builder 构建，live 期间后台增量消费，Disconnect 收尾写盘；缺失/损坏/过期的索引自动重建。live 期间约每 3 秒原子保存带 `Resume` 状态的 partial `.zti`，异常退出后下次打开可从最近记录边界续建为完整索引。
 - **Trace View**：竖向/横向布局、Gantt/Flat 模式、缩放、平移、Fit/Follow、playhead、可见窗口时间标签、事件标签 750 ms ease-out-sine 位移动画、时间区间选择与 Measure、多选与右键菜单；横向右侧 Dynamic 图例支持勾选显隐与右键 Show All / Show None / Show Only。
 - **显示设置**：Display Size（Minimum/Small/Medium/Large）、Dynamic / Background Legend、Show Actor Names / Show Events / Show Bookmarks、Small Fragment Markers、Event Hotspots、Instance Lines、Hide Inactive Actors（Always/Never/Auto）；显示选项与横竖/Gantt/Flat、Event Log 列显隐随设置持久化。
 - **时间显示**：Trace Time / Native Ticks / Event Index 格式；相对最早/最后事件、绝对偏移与自定义 Relative Time Zero，统一作用于所有视图与时间输入。
 - **事件视图**：事件标签、Event Log、事件类型与 Actor 过滤（Tasks/ISRs 分组树）、高级过滤（正则 include/exclude、时间范围、Sources 树）、Trace Start/End 边界行、事件类型/Actor 色条标记、列显隐（Timestamp/Actor/CPU）与 CSV/TAB 导出，日志与画布双向选择联动。
 - **User Events (custom)**：用户事件文本日志，Timestamp / Actor Name / Tab Separated 格式、文本/正则/大小写过滤、Export / Export All，点击与 Trace View 双向选择。
+- **函数级 instrumentation**：Percepio `fn` 通道的 User Event（`enter 0x...` / `exit 0x...`）用 Live settings 的 FirmwareElf 解析为函数名，在 Trace View 黄色标签与 Event Log 中显示 `[fn] enter xMetrics_Step` 等；未提供 ELF 时保留原始十六进制地址。离线打开 PSF 也使用已保存的 FirmwareElf。
 - **查找**：Quick Finder（Ctrl+F）在活动视图顶部浮动搜索，实时显示匹配计数与 Time/Text/Description 下拉，支持 pin、D 分离到完整 Finder、cheat sheet 与 F3/Shift+F3 导航；完整 Finder（Views > Finder）提供 Quick Help、事件/实例/时间戳/区间与 help/view 帮助主题搜索、全量虚拟结果列表，并与画布/日志选择联动。
 - **Bookmarks**：添加命名/注释书签、绿色画布标记、Selection Details 树、右键 Remove、Bookmark Organizer 跳转，支持自有 JSON 与官方 `fmt-abs` `.bmkxml` 导入/导出，并按 trace 保存。
 - **选择详情**：实例指标（Execution/Response/Fragmentation/CPU Usage、Separation/Period）、上一/下一实例导航、优先级变更历史、区间用量、Bookmark / Selected Interval / Selected Time 节点。
@@ -31,7 +33,7 @@ ZTrace Studio 是一个面向嵌入式 RTOS 的 trace 采集、查看与分析�
 - **字段分组**：View > Add Field / Setup Fields 管理命名字段、字段顺序与 actor 分配，配置持久化并在横向图例/字段分隔线中显示。
 - **界面布局**：可停靠面板、面板显隐、布局保存/恢复、Manage Layouts（新建/重命名/移除/设默认）、默认布局与 Clear Default Layout、窗口位置记忆。
 - **文件工作流**：Recent Traces 最近打开列表、拖放 `.psf/.psfs/.bin` 打开、Export Trace View Image（PNG）、Tools > Export Actor Data（Actor 多选/过滤、TAB/SPACE、统计摘要）。
-- **命令行**：`--live` 实时连接、`--horizontal` 横向启动、`--open <file>` 启动时打开 trace。
+- **命令行**：`--live` 实时连接、`--horizontal` 横向启动、`--open <file>` 启动时打开 trace、`--elf <zephyr.elf>` 为本次实时采集从对应固件 ELF 自动解析 `_SEGGER_RTT`（不写回配置）。
 
 ## 构建
 
@@ -51,6 +53,7 @@ src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe
 src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe
 src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe --open trace.psf
 src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe --live --horizontal
+src/ZTraceStudio/bin/Debug/net48/ZTraceStudio.exe --live --elf D:/zephyr_app/build_alarm_manager_percepio/zephyr/zephyr.elf
 ```
 
 ## 目录

@@ -47,6 +47,10 @@ public sealed class RttLiveSession : IDisposable
     private TcpClient _client;
     private NetworkStream _stream;
     private FileStream _recording;
+    private bool _recordingIsAuto;
+    private string _autoRecordDirectory;
+    private string _lastRecordingPath;
+    private DateTime _headerObservedUtc = DateTime.MinValue;
     private Thread _thread;
     private Thread _parseThread;
     private volatile bool _running;
@@ -60,7 +64,8 @@ public sealed class RttLiveSession : IDisposable
     private string _host = "127.0.0.1";
     private int _port = 9090;
 
-    public RttLiveSession(int maxBufferBytes = 4 * 1024 * 1024)
+    public RttLiveSession(int maxBufferBytes = 4 * 1024 * 1024,
+        Func<ulong, string> functionSymbols = null)
     {
         _maxBufferBytes = maxBufferBytes;
         _options = new PsfLoadOptions
@@ -72,6 +77,7 @@ public sealed class RttLiveSession : IDisposable
             MaxLogEntries = 100000,
             KeepLatestLogEntries = true,
             RecordCache = _recordCache,
+            FunctionSymbols = functionSymbols,
         };
     }
 
@@ -89,6 +95,15 @@ public sealed class RttLiveSession : IDisposable
     }
 
     public string RecordingPath { get; private set; }
+
+    /// <summary>
+    /// Path of the most recently opened recording, preserved after
+    /// StopRecording so the UI can hand it to TraceArchive after Disconnect.
+    /// </summary>
+    public string LastRecordingPath
+    {
+        get { lock (_gate) return _lastRecordingPath; }
+    }
 
     /// <summary>Current PSF stream (header + retained history) for Save As.</summary>
     public byte[] GetSnapshot()
@@ -117,6 +132,8 @@ public sealed class RttLiveSession : IDisposable
             }
             _recording = file;
             RecordingPath = path;
+            _lastRecordingPath = path;
+            _recordingIsAuto = false;
         }
     }
 
@@ -127,9 +144,85 @@ public sealed class RttLiveSession : IDisposable
         {
             file = _recording;
             _recording = null;
+            _recordingIsAuto = false;
         }
         file?.Dispose();
         RecordingPath = null;
+    }
+
+    /// <summary>
+    /// Arms the always-on live archive. The first valid PSF header (not
+    /// leftover bytes from a previous session) starts a new .psf file in
+    /// <paramref name="directory"/>; a later new header rotates to a fresh
+    /// file instead of appending two sessions into one trace.
+    /// </summary>
+    public void EnableAutoRecording(string directory)
+    {
+        lock (_gate)
+        {
+            _autoRecordDirectory = string.IsNullOrWhiteSpace(directory)
+                ? null
+                : directory.Trim();
+            TryStartAutoRecordingLocked();
+        }
+    }
+
+    /// <summary>
+    /// Stops future auto-archive rotation without closing the current file;
+    /// the caller's normal StopRecording/Dispose closes that file. Called on
+    /// Disconnect so a final read chunk cannot start a stray archive after
+    /// the user already stopped the session.
+    /// </summary>
+    public void DisableAutoRecording()
+    {
+        lock (_gate)
+        {
+            _autoRecordDirectory = null;
+        }
+    }
+
+    private void TryStartAutoRecordingLocked()
+    {
+        if (_recording != null || string.IsNullOrEmpty(_autoRecordDirectory))
+            return;
+        // Wait until the first snapshot parses. Handshake retries before that
+        // emit several fresh headers; writing each one would leave tiny junk
+        // segments before the real session begins.
+        if (!_started) return;
+        // A retry sent just before the first successful parse can still
+        // deliver another header a few ms later. Wait for a short quiet
+        // window; the buffer is still full from the header, so no data is lost.
+        if ((DateTime.UtcNow - _headerObservedUtc).TotalMilliseconds < 400)
+            return;
+        if (_buffer.Count < 4 || !IsPsfHeaderAt(0)) return;
+
+        try
+        {
+            Directory.CreateDirectory(_autoRecordDirectory);
+            string path;
+            do
+            {
+                path = Path.Combine(_autoRecordDirectory,
+                    "ztrace_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") +
+                    ".psf");
+            } while (File.Exists(path));
+
+            var file = new FileStream(path, FileMode.CreateNew,
+                FileAccess.Write, FileShare.Read);
+            if (_buffer.Count > 0)
+                file.Write(_buffer.ToArray(), 0, _buffer.Count);
+            _recording = file;
+            RecordingPath = path;
+            _lastRecordingPath = path;
+            _recordingIsAuto = true;
+            Status?.Invoke(this, "Auto archive: " + path);
+        }
+        catch (Exception ex)
+        {
+            _autoRecordDirectory = null;
+            Status?.Invoke(this,
+                "Auto archive disabled: " + ex.Message);
+        }
     }
 
     public void Connect(string host, int port)
@@ -282,11 +375,15 @@ public sealed class RttLiveSession : IDisposable
                         _recording.Dispose();
                         _recording = null;
                         RecordingPath = null;
+                        _recordingIsAuto = false;
                         Status?.Invoke(this,
                             "Recording stopped: write failed");
                     }
                 }
                 TrimToLatestTrace();
+                // Header may have arrived in this chunk, or a new session
+                // may have just rotated the previous archive.
+                TryStartAutoRecordingLocked();
             }
         }
     }
@@ -297,6 +394,13 @@ public sealed class RttLiveSession : IDisposable
         {
             Thread.Sleep(1000);
             if (!_running) break;
+
+            // Start the archive on the next parse tick rather than right
+            // after the first successful parse. A pending start-handshake
+            // retry can still deliver a fresh header milliseconds later;
+            // waiting lets TrimToLatestTrace pick that final header so we
+            // do not leave a tiny duplicate prefix archive behind.
+            lock (_gate) TryStartAutoRecordingLocked();
 
             // The socket can stay open while the PSF stream is unusable
             // (mid-stream attach, corrupted session). Force a new handshake.
@@ -363,7 +467,9 @@ public sealed class RttLiveSession : IDisposable
                 }
             }
             if (stale) return;
+            bool wasStarted = _started;
             _started = true;
+            if (!wasStarted) _headerObservedUtc = DateTime.UtcNow;
             _lastParseSuccessUtc = DateTime.UtcNow;
             _lastParseError = null;
             Updated?.Invoke(this, new LiveTraceUpdate
@@ -404,6 +510,7 @@ public sealed class RttLiveSession : IDisposable
             if (i > 0)
             {
                 _buffer.RemoveRange(0, i);
+                _headerObservedUtc = DateTime.UtcNow;
                 _sessionGeneration++;
                 // Threads of a restarted session are new objects; names and
                 // metadata from the previous one must not leak into them.
@@ -411,11 +518,16 @@ public sealed class RttLiveSession : IDisposable
                 _actorInfo.Clear();
                 if (_recording != null)
                 {
+                    bool wasAuto = _recordingIsAuto;
                     _recording.Dispose();
                     _recording = null;
                     RecordingPath = null;
-                    Status?.Invoke(this,
-                        "Recording stopped: new trace session started");
+                    _recordingIsAuto = false;
+                    if (!wasAuto)
+                    {
+                        Status?.Invoke(this,
+                            "Recording stopped: new trace session started");
+                    }
                 }
             }
             return;
@@ -531,6 +643,10 @@ public sealed class RttLiveSession : IDisposable
     public void Dispose()
     {
         _running = false;
+        lock (_gate)
+        {
+            _autoRecordDirectory = null;
+        }
         try
         {
             _stream?.Write(StopCommand, 0, StopCommand.Length);

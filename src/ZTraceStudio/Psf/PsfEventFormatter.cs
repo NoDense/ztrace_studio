@@ -9,11 +9,14 @@ public sealed class PsfEventFormatter
 {
     private readonly PsfObjectTable _objects;
     private readonly int _wordWidth;
+    private readonly Func<ulong, string> _functionSymbols;
 
-    public PsfEventFormatter(PsfObjectTable objects, int wordWidth)
+    public PsfEventFormatter(PsfObjectTable objects, int wordWidth,
+        Func<ulong, string> functionSymbols = null)
     {
         _objects = objects;
         _wordWidth = wordWidth;
+        _functionSymbols = functionSymbols;
     }
 
     public string Format(PsfRecord record)
@@ -107,8 +110,18 @@ public sealed class PsfEventFormatter
         }
         if (returnValue != null)
         {
-            builder.Append(" returned ");
-            builder.Append(returnValue);
+            // Some UInt32 return specs already carry the official
+            // " returned {0}" text in their format; avoid duplicating it.
+            if (returnValue.Length > 0 &&
+                char.IsWhiteSpace(returnValue[0]))
+            {
+                builder.Append(returnValue);
+            }
+            else
+            {
+                builder.Append(" returned ");
+                builder.Append(returnValue);
+            }
         }
         return builder.ToString();
     }
@@ -180,6 +193,25 @@ public sealed class PsfEventFormatter
         }
         string text = UserEventPrintf.Format(format, args,
             handle => _objects.Resolve(handle), _wordWidth);
+
+        // alarm_manager's -finstrument-functions hooks emit one address
+        // argument on the "fn" channel: "enter 0x08001234" / "exit 0x...".
+        // Replace the address with the ELF function name when FirmwareElf was
+        // provided. Other user-event channels are left untouched.
+        if (string.Equals(channel, "fn", StringComparison.Ordinal) &&
+            _functionSymbols != null && args.Count > 0)
+        {
+            string symbol = _functionSymbols(args[0]);
+            if (!string.IsNullOrEmpty(symbol))
+            {
+                if (text.StartsWith("enter ", StringComparison.Ordinal))
+                    text = "enter " + symbol;
+                else if (text.StartsWith("exit ", StringComparison.Ordinal))
+                    text = "exit " + symbol;
+                else
+                    text = text.Length == 0 ? symbol : text + " " + symbol;
+            }
+        }
         return text.Length == 0 ? $"[{channel}]" : $"[{channel}] {text}";
     }
 

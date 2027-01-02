@@ -8,20 +8,6 @@ namespace ZTraceStudio.Psf;
 
 public sealed class PsfDemoTraceProjector
 {
-    private static readonly Color[] ActorPalette =
-    {
-        Color.FromArgb(0x1E, 0x88, 0xE5),
-        Color.FromArgb(0x43, 0xA0, 0x47),
-        Color.FromArgb(0xFB, 0x8C, 0x00),
-        Color.FromArgb(0x8E, 0x24, 0xAA),
-        Color.FromArgb(0x00, 0x89, 0x7B),
-        Color.FromArgb(0xD8, 0x1B, 0x60),
-        Color.FromArgb(0xFD, 0xD8, 0x35),
-        Color.FromArgb(0x6D, 0x4C, 0x41),
-        Color.FromArgb(0x39, 0x49, 0xAB),
-        Color.FromArgb(0x7C, 0xB3, 0x42),
-    };
-
     public PsfLoadResult Project(PsfDocument doc, PsfLoadOptions options,
         string name)
     {
@@ -32,27 +18,62 @@ public sealed class PsfDemoTraceProjector
         {
             objects.ObserveEntry(entry);
         }
+        // A TraceArchive slice starts at an index checkpoint; restore the
+        // object table that was in effect before its first record.
+        objects.RestoreMetadata(options.InitialState?.Objects);
         SeedActorCache(objects, options.ActorCache);
         List<PsfRecord> records = LoadRecords(doc, options.RecordCache);
 
         var firstConverter = new PsfTimestampConverter(doc.Header.Timestamp);
+        if (options.InitialState?.TimestampState != null)
+            firstConverter.RestoreState(options.InitialState.TimestampState);
         double minTime = double.PositiveInfinity;
         double maxTime = double.NegativeInfinity;
+        var recordTimes = new double[records.Count];
+        for (int i = 0; i < records.Count; i++)
+        {
+            PsfRecord record = records[i];
+            double t = firstConverter.ToSeconds(record.RawTimestamp);
+            recordTimes[i] = t;
+            if (t < minTime) minTime = t;
+            if (t > maxTime) maxTime = t;
+            objects.Observe(record);
+        }
+
+        if (records.Count == 0)
+            throw new InvalidOperationException("PSF contains no events");
+
+        // Section replay (TraceArchive): keep the original timestamps but only
+        // materialise the requested window. Without a window this is the old
+        // whole-trace path exactly.
+        bool ranged = options.RangeStartSeconds.HasValue ||
+                      options.RangeEndSeconds.HasValue;
+        // Keep the caller's section boundary even when it lies between the
+        // last record of this slice and the first record of the next one.
+        // (Clamping it to maxTime would turn a half-open end into excluding
+        // this slice's own last record.)
+        double startTime = ranged ? options.RangeStartSeconds ?? minTime : minTime;
+        double endTime = ranged ? options.RangeEndSeconds ?? maxTime : maxTime;
+        if (endTime < startTime)
+            throw new ArgumentException("The selected trace section is empty.");
+
         var counters = new Dictionary<int, int>();
         var warningRows = new List<TraceWarning>();
         var stamps = new List<TraceRecordStamp>();
         int recordCount = 0;
-
-        foreach (var record in records)
+        for (int i = 0; i < records.Count; i++)
         {
+            PsfRecord record = records[i];
+            double t = recordTimes[i];
+            if (t < startTime || t > endTime ||
+                (!options.RangeEndInclusive && t >= endTime)) continue;
+
             recordCount++;
-            objects.Observe(record);
-            double t = firstConverter.ToSeconds(record.RawTimestamp);
-            if (t < minTime) minTime = t;
-            if (t > maxTime) maxTime = t;
             stamps.Add(new TraceRecordStamp
             {
                 Time = t,
+                // Index refers to the filtered record stream handled by this
+                // projection (TimeFormat event-index mode uses this array).
                 Index = recordCount - 1,
             });
 
@@ -79,7 +100,8 @@ public sealed class PsfDemoTraceProjector
         }
 
         if (recordCount == 0)
-            throw new InvalidOperationException("PSF contains no events");
+            throw new InvalidOperationException(
+                "The selected PSF section contains no events");
 
         objects.FillPrioritiesFromEntryStates();
 
@@ -93,8 +115,8 @@ public sealed class PsfDemoTraceProjector
             SymbolCount = doc.Entries.Count,
             ObjectCount = objects.Objects.Count(),
             TimestampFrequency = firstConverter.Frequency,
-            Start = minTime,
-            End = maxTime,
+            Start = startTime,
+            End = endTime,
             CoreCount = Math.Max(1, doc.Header.Cores),
             TickSeconds = firstConverter.Frequency > 0
                 ? 1.0 / firstConverter.Frequency
@@ -119,16 +141,60 @@ public sealed class PsfDemoTraceProjector
             }
         }
         var tracker = new TraceInstanceTracker(actorsByHandle);
+        if (options.InitialState?.State?.Instances != null)
+            tracker.RestoreState(options.InitialState.State.Instances);
 
-        var converter = new PsfTimestampConverter(doc.Header.Timestamp);
-        ulong current = 2; // TRACE_HANDLE_NO_TASK
-        var isrStack = new Stack<ulong>();
-        var fragmentStart = new Dictionary<ulong, double>();
-        var formatter = new PsfEventFormatter(objects, doc.Header.WordWidth);
-
-        foreach (var record in records)
+        ulong current = options.InitialState?.CurrentHandle ?? 2; // TRACE_HANDLE_NO_TASK
+        if (ranged)
         {
-            double t = converter.ToSeconds(record.RawTimestamp);
+            // A section begins mid-stream: recover the running actor from
+            // the last switch before the window. The lightweight warm-up
+            // only reads switch records; stage 2 will persist this state in
+            // index checkpoints so no prefix scan is needed at all.
+            for (int i = 0; i < records.Count; i++)
+            {
+                if (recordTimes[i] >= startTime) break;
+                PsfRecord r = records[i];
+                if ((r.Code == 0x033 || r.Code == 0x034 ||
+                     r.Code == 0x035 || r.Code == 0x036 ||
+                     r.Code == 0x037) && r.Params.Length > 0)
+                {
+                    current = r.Params[0];
+                }
+            }
+        }
+        PsfProjectorCheckpointState savedState = options.InitialState?.State;
+        var isrStack = savedState?.IsrStack != null
+            ? new Stack<ulong>(savedState.IsrStack)
+            : new Stack<ulong>();
+        var fragmentStart = new Dictionary<ulong, double>();
+        if (savedState?.FragmentStarts != null)
+        {
+            foreach (TraceFragmentStartState open in savedState.FragmentStarts)
+                fragmentStart[open.Handle] = open.Start;
+        }
+        else if (ranged && current != 2)
+        {
+            // Fallback for older checkpoints without scheduler state.
+            fragmentStart[current] = startTime;
+        }
+        var formatter = new PsfEventFormatter(objects, doc.Header.WordWidth,
+            options.FunctionSymbols);
+        var heaps = new TraceHeapTracker();
+        foreach (PsfEntry entry in doc.Entries)
+        {
+            heaps.ObserveEntry(entry);
+        }
+        if (options.InitialState?.State?.Heaps != null)
+            heaps.RestoreState(options.InitialState.State.Heaps);
+
+        for (int recordIndex = 0; recordIndex < records.Count; recordIndex++)
+        {
+            PsfRecord record = records[recordIndex];
+            double t = recordTimes[recordIndex];
+            if (t < startTime) continue;
+            if (t > endTime ||
+                (!options.RangeEndInclusive && t >= endTime)) break;
             tracker.Observe(record, t, current);
             if (record.Code == 0x0EA && record.Params.Length >= 2 &&
                 actorsByHandle.TryGetValue(record.Params[0], out var stackActor))
@@ -152,6 +218,9 @@ public sealed class PsfDemoTraceProjector
             HandleSwitch(record, t, ref current, isrStack, fragmentStart,
                 actorsByHandle, trace, tracker);
             RecordHistory(record, t, objects, formatter, actorsByHandle);
+            RecordCommunication(record, t, current, actorsByHandle,
+                objects);
+            heaps.Observe(record, t, objects, formatter);
 
             // Thread switches are already represented by the synthesized
             // Context switch rows; every other record goes to the Event Log.
@@ -161,21 +230,23 @@ public sealed class PsfDemoTraceProjector
             if (!switchRecord)
             {
                 AddLogEntry(record, t, current, actorsByHandle, formatter,
-                    trace, options);
+                    objects, trace, options);
             }
 
             if (ShouldLabel(record, options))
             {
                 AddLabel(record, t, current, actorsByHandle, formatter,
-                    trace, options);
+                    objects, trace, options);
             }
 
         }
 
-        var lastFragment = CloseCurrent(maxTime, current, fragmentStart,
+        var lastFragment = CloseCurrent(endTime, current, fragmentStart,
             actorsByHandle, 0);
         tracker.OnFragmentClosed(current, lastFragment);
-        tracker.Finish(maxTime);
+        tracker.Finish(endTime);
+        heaps.Finish(trace.Start);
+        trace.Heaps.AddRange(heaps.Heaps);
 
         trace.Events.Sort((a, b) => a.Time.CompareTo(b.Time));
         trace.Log.Sort((a, b) => a.Time.CompareTo(b.Time));
@@ -192,6 +263,9 @@ public sealed class PsfDemoTraceProjector
                 Priority = obj.Priority,
                 StackSize = obj.StackSize,
                 History = obj.History.OrderBy(e => e.Time).ToList(),
+                States = obj.StateChanges.OrderBy(e => e.Time).ToList(),
+                Communications = obj.Communications
+                    .OrderBy(e => e.Time).ToList(),
             });
         }
         result.Trace = trace;
@@ -229,6 +303,7 @@ public sealed class PsfDemoTraceProjector
                     {
                         Time = t,
                         Priority = priority,
+                        SourceId = record.Offset,
                     });
                 }
                 actor.Priority = priority;
@@ -276,8 +351,110 @@ public sealed class PsfDemoTraceProjector
                     Text = text,
                 });
             }
+            if (TryReadStateAfter(record, ev, words, out int state) &&
+                obj.StateChanges.Count < 5000)
+            {
+                obj.StateChanges.Add(new TraceObjectStateChange
+                {
+                    Time = t,
+                    Value = state,
+                    Text = text,
+                    SourceId = record.Offset,
+                });
+            }
             break;
         }
+    }
+
+    /// <summary>
+    /// Records actor operations on communication objects for Communication
+    /// Flow: successful send/receive on queues/semaphores and mutex
+    /// lock/unlock. Blocked/timeout attempts are not communication edges.
+    /// </summary>
+    private static void RecordCommunication(PsfRecord record, double t,
+        ulong current, Dictionary<ulong, TraceActor> actors,
+        PsfObjectTable objects)
+    {
+        TraceCommunicationKind kind;
+        switch (record.Code)
+        {
+            case 0x051: // k_sem_give
+            case 0x0DE: // k_msgq_put
+            case 0x0C2: // k_queue_append
+            case 0x0C3: // k_queue_alloc_append
+            case 0x0C5: // k_queue_prepend
+            case 0x0C6: // k_queue_alloc_prepend
+            case 0x0BC: // queue_insert
+            case 0x105: // k_fifo_put
+            case 0x117: // k_lifo_put
+                kind = TraceCommunicationKind.Send;
+                break;
+            case 0x061: // k_sem_take
+            case 0x0E1: // k_msgq_get
+            case 0x0CD: // k_queue_get
+            case 0x0D0: // k_queue_remove
+            case 0x10D: // k_fifo_get
+            case 0x11B: // k_lifo_get
+                kind = TraceCommunicationKind.Receive;
+                break;
+            case 0x062: // k_mutex_lock
+                kind = TraceCommunicationKind.Lock;
+                break;
+            case 0x052: // k_mutex_unlock
+                kind = TraceCommunicationKind.Unlock;
+                break;
+            default:
+                return;
+        }
+        if (record.Params.Length < 1) return;
+        if (!objects.TryGet(record.Params[0], out PsfObject obj) ||
+            obj.IsActor)
+        {
+            return;
+        }
+        if (!actors.TryGetValue(current, out TraceActor actor) ||
+            actor == null)
+        {
+            return;
+        }
+        if (obj.Communications.Count >= 5000) return;
+        obj.Communications.Add(new TraceCommunicationEvent
+        {
+            Time = t,
+            ActorName = actor.Name,
+            ActorColor = actor.Color,
+            Kind = kind,
+            SourceId = record.Offset,
+        });
+    }
+
+    /// <summary>
+    /// Reads the StateAfter PSF parameter (semaphore count, slab free
+    /// blocks, ...) when the event table declares one.
+    /// </summary>
+    private static bool TryReadStateAfter(PsfRecord record, Ev ev,
+        int words, out int value)
+    {
+        value = 0;
+        // The Zephyr port emits k_sem_take success/failure as
+        // (semaphore, count, ret); the generated table still lists the
+        // timeout parameter, so the generic StateAfter index would read
+        // the return code instead of the count.
+        if ((record.Code == 0x061 || record.Code == 0x064) &&
+            record.ParamWordCount >= 2)
+        {
+            value = unchecked((int)(uint)record.Params[1]);
+            return true;
+        }
+        for (int i = 0; i < words; i++)
+        {
+            ParamSpec spec = ev.Params[i];
+            if (spec.Virtual || spec.Use != PsfParamUsage.StateAfter)
+                continue;
+            value = unchecked((int)(uint)record.Params[i]);
+            return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -370,7 +547,6 @@ public sealed class PsfDemoTraceProjector
             .ToList();
 
         var map = new Dictionary<ulong, TraceActor>();
-        int colorIndex = 0;
         foreach (var obj in actors)
         {
             string actorName = obj.Name;
@@ -386,31 +562,22 @@ public sealed class PsfDemoTraceProjector
             {
                 actorName = $"0x{obj.Handle:X8}";
             }
-            Color color;
-            if (actorName.IndexOf("idle", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                color = Color.FromArgb(0xA9, 0xB2, 0xBA);
-            }
-            else if (obj.Kind == PsfObjectKind.Isr)
-            {
-                color = Color.FromArgb(0xC6, 0x28, 0x28);
-            }
-            else
-            {
-                color = ActorPalette[colorIndex++ % ActorPalette.Length];
-            }
 
             var actor = new TraceActor
             {
                 Name = actorName,
-                Color = color,
+                Color = Color.Gray,
                 Priority = obj.Priority ?? 0,
+                InitialPriority = obj.Priority,
                 IsIsr = obj.Kind == PsfObjectKind.Isr,
                 StackSize = obj.StackSize,
             };
             trace.Actors.Add(actor);
             map[obj.Handle] = actor;
         }
+        // Official default Spectrum scheme; MainForm may re-apply
+        // Classic/Custom and per-actor overrides from settings.
+        TraceActorColorScheme.Apply(trace, TraceColorStyle.Spectrum, null);
         return map;
     }
 
@@ -549,7 +716,7 @@ public sealed class PsfDemoTraceProjector
 
     private static void AddLabel(PsfRecord record, double t, ulong current,
         Dictionary<ulong, TraceActor> actors, PsfEventFormatter formatter,
-        DemoTrace trace, PsfLoadOptions options)
+        PsfObjectTable objects, DemoTrace trace, PsfLoadOptions options)
     {
         long sourceId = record.Offset;
         if (trace.Events.Count >= options.MaxEventLabels)
@@ -567,19 +734,27 @@ public sealed class PsfDemoTraceProjector
         string text = formatter.Format(record);
         if (string.IsNullOrWhiteSpace(text)) return;
 
+        EventKind kind = MapKind(record);
+        string channel = "";
+        if (kind == EventKind.UserEvent)
+        {
+            ResolveUserEventChannel(record, objects, out channel, out _);
+        }
         trace.Events.Add(new TraceEventLabel
         {
             Time = t,
             Actor = actor,
             Text = text,
-            Kind = MapKind(record),
+            Kind = kind,
+            ObjectKey = ResolveObjectKey(record, objects),
+            Channel = channel,
             SourceId = sourceId,
         });
     }
 
     private static void AddLogEntry(PsfRecord record, double t, ulong current,
         Dictionary<ulong, TraceActor> actors, PsfEventFormatter formatter,
-        DemoTrace trace, PsfLoadOptions options)
+        PsfObjectTable objects, DemoTrace trace, PsfLoadOptions options)
     {
         long sourceId = record.Offset;
         if (trace.Log.Count >= options.MaxLogEntries)
@@ -594,6 +769,13 @@ public sealed class PsfDemoTraceProjector
 
         var actor = ResolveEventActor(record, current, actors);
         EventKind kind = MapKind(record);
+        string channel = "";
+        double? channelValue = null;
+        if (kind == EventKind.UserEvent)
+        {
+            ResolveUserEventChannel(record, objects, out channel,
+                out channelValue);
+        }
         trace.Log.Add(new TraceLogEntry
         {
             Time = t,
@@ -605,6 +787,9 @@ public sealed class PsfDemoTraceProjector
                 ? "User events"
                 : "Kernel / service",
             Cpu = record.Core,
+            Channel = channel,
+            ChannelValue = channelValue,
+            ObjectKey = ResolveObjectKey(record, objects),
             SourceId = sourceId,
         });
     }
@@ -633,6 +818,86 @@ public sealed class PsfDemoTraceProjector
 
         if (target == 2) return null;
         return actors.TryGetValue(target, out var actor) ? actor : null;
+    }
+
+    /// <summary>
+    /// First non-actor handle parameter that resolves to a kernel object.
+    /// This is the same association used by Object History, exposed on log
+    /// rows/labels so the Filter view's object groups can hide events.
+    /// </summary>
+    private static string ResolveObjectKey(PsfRecord record,
+        PsfObjectTable objects)
+    {
+        if (objects == null ||
+            !ZephyrEventTable.Events.TryGetValue(record.Code, out Ev ev))
+        {
+            return "";
+        }
+        int words = Math.Min(record.ParamWordCount, ev.Params.Length);
+        for (int i = 0; i < words; i++)
+        {
+            ParamSpec spec = ev.Params[i];
+            if (spec.Virtual) continue;
+            if (spec.Type != PsfParamDataType.Handle &&
+                spec.Type != PsfParamDataType.SpecialHandle &&
+                spec.Type != PsfParamDataType.KnownObjectId)
+            {
+                continue;
+            }
+            ulong handle = record.Params[i];
+            if (!objects.TryGet(handle, out PsfObject obj) || obj.IsActor)
+                continue;
+            return TraceObjectKeys.For(ObjectTypeLabel(obj), obj.Name,
+                obj.Handle);
+        }
+        return "";
+    }
+
+    /// <summary>
+    /// Basic User Event Signal Plot data: the Channel StringHandle and the
+    /// first numeric argument after it. Events without a value (0x090/0x091
+    /// or a message-only record) keep ChannelValue null.
+    /// </summary>
+    private static void ResolveUserEventChannel(PsfRecord record,
+        PsfObjectTable objects, out string channel, out double? value)
+    {
+        channel = "";
+        value = null;
+        if (objects == null ||
+            !ZephyrEventTable.Events.TryGetValue(record.Code, out Ev ev))
+        {
+            return;
+        }
+        int words = Math.Min(record.ParamWordCount, ev.Params.Length);
+        bool valueSeen = false;
+        for (int i = 0; i < words; i++)
+        {
+            ParamSpec spec = ev.Params[i];
+            if (spec.Virtual) continue;
+            if (!valueSeen && spec.Use == PsfParamUsage.Channel &&
+                spec.Type == PsfParamDataType.StringHandle)
+            {
+                channel = objects.Resolve(record.Params[i]);
+                continue;
+            }
+            if (!valueSeen &&
+                (spec.Use == PsfParamUsage.PrintfArgStart ||
+                 spec.Use == PsfParamUsage.Arg))
+            {
+                switch (spec.Type)
+                {
+                    case PsfParamDataType.UInt32:
+                        value = (uint)record.Params[i];
+                        valueSeen = true;
+                        break;
+                    case PsfParamDataType.Int32:
+                    case PsfParamDataType.NegInt32:
+                        value = unchecked((int)(uint)record.Params[i]);
+                        valueSeen = true;
+                        break;
+                }
+            }
+        }
     }
 
     private static string ObjectTypeLabel(PsfObject obj)

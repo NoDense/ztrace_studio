@@ -161,6 +161,36 @@ public sealed class PsfLoadOptions
 
     // Optional live record cache; file loads leave this null.
     public PsfRecordCache RecordCache;
+
+    // Optional inclusive time window in seconds. The projector still scans
+    // the PSF (stage 1), but only retains labels, fragments, instances and
+    // logs for this window. Used by TraceArchive for section replay.
+    public double? RangeStartSeconds;
+    public double? RangeEndSeconds;
+    // Non-final archive sections use a half-open end: the first record of the
+    // next section has exactly that timestamp and belongs to the next section.
+    public bool RangeEndInclusive = true;
+
+    // Resolves function addresses carried by Percepio "fn" user events to
+    // names from the firmware ELF. Null keeps the raw hex addresses visible.
+    public Func<ulong, string> FunctionSymbols;
+
+    // Seeded by TraceArchive when loading a slice whose first record starts
+    // at an index checkpoint. Null keeps normal whole-file semantics.
+    public PsfProjectionSeed InitialState;
+}
+
+/// <summary>
+/// State needed to continue projection at an index checkpoint without
+/// scanning the records before it: the running actor, timestamp converter
+/// wraps and object metadata.
+/// </summary>
+public sealed class PsfProjectionSeed
+{
+    public ulong CurrentHandle { get; set; } = 2;
+    public PsfTimestampState TimestampState { get; set; }
+    public PsfObjectState[] Objects { get; set; }
+    public PsfProjectorCheckpointState State { get; set; }
 }
 
 public sealed class PsfLoadResult
