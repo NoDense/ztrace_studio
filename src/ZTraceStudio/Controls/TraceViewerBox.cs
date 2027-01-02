@@ -1198,6 +1198,7 @@ public sealed class TraceViewerBox : Control
         double navStart = _archiveRangeStart ?? _trace.Start;
         double navEnd = _archiveRangeEnd ?? _trace.End;
         double span = Math.Max(0, navEnd - navStart);
+        double loadedSpan = Math.Max(0, _trace.End - _trace.Start);
         double window = Math.Max(MinWindowSeconds(),
             Math.Min(_windowSeconds, Math.Max(span, MinWindowSeconds())));
         long maxUnits = (long)Math.Round(span * 1000.0);
@@ -1208,7 +1209,12 @@ public sealed class TraceViewerBox : Control
         ScrollBar inactive = _vertical
             ? (ScrollBar)_hScroll
             : (ScrollBar)_vScroll;
-        if (span <= window + 1e-9 || maxUnits <= largeUnits + 1)
+        // Zoomed out far enough that the whole loaded section fits: there is
+        // nothing left to scroll in the viewport, so hide the bar just as the
+        // non-archive viewer always did. The archive-wide range still comes
+        // back as soon as the user zooms in again.
+        if (loadedSpan <= window + 1e-9 ||
+            span <= window + 1e-9 || maxUnits <= largeUnits + 1)
         {
             if (_vScroll.Visible) _vScroll.Visible = false;
             if (_hScroll.Visible) _hScroll.Visible = false;
