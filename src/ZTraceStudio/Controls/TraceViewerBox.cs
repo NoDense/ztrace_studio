@@ -83,6 +83,8 @@ public sealed class TraceViewerBox : Control
     private bool _follow = true;
     private bool _vertical = true;
     private TraceViewMode _mode = TraceViewMode.Gantt;
+    private double? _archiveRangeStart;
+    private double? _archiveRangeEnd;
 
     private readonly List<TraceSelectionEventArgs> _selections = new();
     private bool _ctrlAtMouseDown;
@@ -215,6 +217,9 @@ public sealed class TraceViewerBox : Control
     /// it to load the adjacent section seamlessly.
     /// </summary>
     public event Action<int> ViewBoundaryRequested;
+    /// <summary>Scrollbar seek outside the loaded archive section. Time is
+    /// absolute on the archive's global timeline.</summary>
+    public event Action<double> ViewTimeRequested;
     public event EventHandler VisibilityChanged;
 
     /// <summary>View > Add Field... / Setup Fields... requested.</summary>
@@ -412,6 +417,14 @@ public sealed class TraceViewerBox : Control
     /// Replaces the trace model. Live updates pass preserveView=true so a
     /// user's zoom/pan/follow state survives the once-per-second refresh.
     /// </summary>
+    public void SetArchiveTimeRange(double? start, double? end)
+    {
+        _archiveRangeStart = start;
+        _archiveRangeEnd = end;
+        SyncScrollBar();
+        Invalidate();
+    }
+
     public void UpdateTrace(DemoTrace trace, bool preserveView)
     {
         StopZoomAnimation();
@@ -1182,7 +1195,9 @@ public sealed class TraceViewerBox : Control
             return;
         }
 
-        double span = Math.Max(0, _trace.End - _trace.Start);
+        double navStart = _archiveRangeStart ?? _trace.Start;
+        double navEnd = _archiveRangeEnd ?? _trace.End;
+        double span = Math.Max(0, navEnd - navStart);
         double window = Math.Max(MinWindowSeconds(),
             Math.Min(_windowSeconds, Math.Max(span, MinWindowSeconds())));
         long maxUnits = (long)Math.Round(span * 1000.0);
@@ -1213,7 +1228,7 @@ public sealed class TraceViewerBox : Control
             active.SmallChange = Math.Max(1, large / 10);
             var (start, _) = Window();
             int value = (int)Math.Round(
-                (start - _trace.Start) * 1000.0);
+                (start - navStart) * 1000.0);
             int maxValue = Math.Max(0, max - large);
             value = Math.Max(0, Math.Min(maxValue, value));
             if (active.Value != value) active.Value = value;
@@ -1236,6 +1251,27 @@ public sealed class TraceViewerBox : Control
             return;
         double oldStart = ViewStart;
         double window = _windowSeconds;
+        if (_archiveRangeStart.HasValue && _archiveRangeEnd.HasValue)
+        {
+            double rangeStart = _archiveRangeStart.Value;
+            double rangeEnd = _archiveRangeEnd.Value;
+            double rangeMaxStart = Math.Max(rangeStart, rangeEnd - window);
+            double sought = rangeStart + bar.Value / 1000.0;
+            sought = Math.Max(rangeStart, Math.Min(rangeMaxStart, sought));
+            if (sought < _trace.Start - 1e-9 ||
+                sought + window > _trace.End + 1e-9)
+            {
+                _follow = false;
+                ViewTimeRequested?.Invoke(sought);
+                return;
+            }
+            _follow = false;
+            _viewEnd = sought + window;
+            NormalizeWindow();
+            Invalidate();
+            ViewChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
         double maxStart = Math.Max(_trace.Start, _trace.End - window);
         double start = _trace.Start + bar.Value / 1000.0;
         start = Math.Max(_trace.Start, Math.Min(maxStart, start));

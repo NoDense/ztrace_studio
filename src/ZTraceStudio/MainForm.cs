@@ -1754,6 +1754,8 @@ public sealed class MainForm : Form
         };
         _traceDoc.Viewer.ViewBoundaryRequested +=
             direction => RequestAdjacentArchiveSection(direction);
+        _traceDoc.Viewer.ViewTimeRequested +=
+            time => RequestArchiveTime(time);
         _traceDoc.Viewer.ViewOptionsChanged += (_, _) =>
         {
             SyncHideInactiveMenu();
@@ -2014,6 +2016,10 @@ public sealed class MainForm : Form
         // refresh; only the first live snapshot initializes the view.
         _traceDoc.Viewer.UpdateTrace(_trace,
             preserveView: live && _liveViewInitialized);
+        if (timeOrigin.HasValue && timeEnd.HasValue)
+            _traceDoc.Viewer.SetArchiveTimeRange(displayOrigin, displayEnd);
+        else
+            _traceDoc.Viewer.SetArchiveTimeRange(null, null);
         _traceDoc.Viewer.SetFieldConfig(_layoutSettings.Fields);
         _traceDoc.NavigationBar.SetTrace(_trace);
         _cpuDoc.Panel.UpdateTrace(_trace, preserveState: live);
@@ -2517,7 +2523,8 @@ public sealed class MainForm : Form
     }
 
     private async Task LoadArchiveSectionAsync(string archivePath,
-        List<TraceSection> sections, int index, bool paging = false)
+        List<TraceSection> sections, int index, bool paging = false,
+        double? seekSeconds = null)
     {
         if (sections == null || index < 0 || index >= sections.Count) return;
         TraceSection section = sections[index];
@@ -2541,7 +2548,19 @@ public sealed class MainForm : Form
             _archiveSectionsPath = archivePath;
             _archiveSections = sections;
             _archiveSectionIndex = index;
-            if (paging && originalIndex >= 0 && index != originalIndex)
+            if (seekSeconds.HasValue)
+            {
+                double seekWindow = originalWindow;
+                double maxSeekStart = Math.Max(result.Trace.Start,
+                    result.Trace.End - seekWindow);
+                double seekStart = Math.Max(result.Trace.Start,
+                    Math.Min(maxSeekStart, seekSeconds.Value));
+                double seekEnd = Math.Min(result.Trace.End,
+                    seekStart + seekWindow);
+                if (seekEnd > seekStart)
+                    _traceDoc.Viewer.SetView(seekStart, seekEnd);
+            }
+            else if (paging && originalIndex >= 0 && index != originalIndex)
             {
                 // Continue at the same visual edge: entering the next section
                 // shows its beginning; going backwards shows its tail.
@@ -2582,6 +2601,44 @@ public sealed class MainForm : Form
         {
             _archiveSectionLoading = false;
         }
+    }
+
+    /// <summary>
+    /// The replay scrollbar represents the whole archive, not the currently
+    /// loaded section. A drag can therefore land outside the loaded section;
+    /// load the section containing that absolute time and keep the thumb at
+    /// the requested position.
+    /// </summary>
+    private void RequestArchiveTime(double time)
+    {
+        if (_traceIsLive || _archiveSectionLoading || _trace == null ||
+            _archiveSections == null || _archiveSections.Count == 0 ||
+            string.IsNullOrWhiteSpace(_archiveSectionsPath) ||
+            double.IsNaN(time) || double.IsInfinity(time))
+            return;
+        int index = -1;
+        for (int i = 0; i < _archiveSections.Count; i++)
+        {
+            TraceSection s = _archiveSections[i];
+            if (time < s.StartSeconds - 1e-9) break;
+            if (time < s.EndSeconds - 1e-9 || i == _archiveSections.Count - 1)
+            {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0) return;
+        double window = _traceDoc.Viewer.WindowSeconds;
+        if (index == _archiveSectionIndex)
+        {
+            double maxStart = Math.Max(_trace.Start, _trace.End - window);
+            double start = Math.Max(_trace.Start, Math.Min(maxStart, time));
+            double end = Math.Min(_trace.End, start + window);
+            if (end > start) _traceDoc.Viewer.SetView(start, end);
+            return;
+        }
+        _ = LoadArchiveSectionAsync(_archiveSectionsPath, _archiveSections,
+            index, paging: true, seekSeconds: time);
     }
 
     private void RequestAdjacentArchiveSection(int direction)
