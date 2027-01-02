@@ -701,10 +701,16 @@ public sealed class TraceViewerBox : Control
         NormalizeWindow();
         Invalidate();
         ViewChanged?.Invoke(this, EventArgs.Empty);
+        // Treat the 20% overscroll margin as the gesture threshold, not the
+        // data edge itself. Otherwise a fresh adjacent section, which opens
+        // exactly at its incoming edge, pages straight back on one reverse
+        // notch (a visible ping-pong loop).
         if (seconds > 0 &&
-            _viewEnd >= _trace.End - 1e-9) ViewBoundaryRequested?.Invoke(1);
+            _viewEnd >= _trace.End + _windowSeconds / 5.0 - 1e-9)
+            ViewBoundaryRequested?.Invoke(1);
         else if (seconds < 0 &&
-                 _viewEnd - _windowSeconds <= _trace.Start + 1e-9)
+                 _viewEnd - _windowSeconds <=
+                 _trace.Start - _windowSeconds / 5.0 + 1e-9)
             ViewBoundaryRequested?.Invoke(-1);
     }
 
@@ -4125,10 +4131,11 @@ public sealed class TraceViewerBox : Control
     {
         if (_trace == null) return;
         var (start, end) = Window();
-        if (end > oldEnd + 1e-12 && end >= _trace.End - 1e-9)
+        if (end > oldEnd + 1e-12 &&
+            end >= _trace.End + _windowSeconds / 5.0 - 1e-9)
             ViewBoundaryRequested?.Invoke(1);
         else if (start < oldStart - 1e-12 &&
-                 start <= _trace.Start + 1e-9)
+                 start <= _trace.Start - _windowSeconds / 5.0 + 1e-9)
             ViewBoundaryRequested?.Invoke(-1);
     }
 
@@ -4204,10 +4211,12 @@ public sealed class TraceViewerBox : Control
             NormalizeWindow();
             Invalidate();
             ViewChanged?.Invoke(this, EventArgs.Empty);
-            if (delta > 0 && _viewEnd >= _trace.End - 1e-9)
+            if (delta > 0 &&
+                _viewEnd >= _trace.End + _windowSeconds / 5.0 - 1e-9)
                 ViewBoundaryRequested?.Invoke(1);
             else if (delta < 0 &&
-                     _viewEnd - _windowSeconds <= _trace.Start + 1e-9)
+                     _viewEnd - _windowSeconds <=
+                     _trace.Start - _windowSeconds / 5.0 + 1e-9)
                 ViewBoundaryRequested?.Invoke(-1);
         }
     }
