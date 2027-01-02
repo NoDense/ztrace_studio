@@ -1988,20 +1988,24 @@ public sealed class MainForm : Form
         }
     }
 
-    private void ApplyTrace(DemoTrace trace, int warningCount, bool live = false)
+    private void ApplyTrace(DemoTrace trace, int warningCount,
+        bool live = false, double? timeOrigin = null,
+        double? timeEnd = null)
     {
         var previousSelections = _traceDoc.Viewer.Selections.ToList();
         _trace = trace;
         _traceIsLive = live;
         ApplyActorColors();
-        TraceFormat.Configure(_trace.Start, _trace.End, _trace.TickSeconds,
-            _trace.RecordStamps);
+        double displayOrigin = timeOrigin ?? _trace.Start;
+        double displayEnd = timeEnd ?? _trace.End;
+        TraceFormat.Configure(displayOrigin, displayEnd,
+            _trace.TickSeconds, _trace.RecordStamps);
         if (!live || !_liveViewInitialized)
         {
             // A custom relative-zero belongs to the previous trace/session;
             // make a newly opened file or live session start at its own
             // earliest retained event.
-            TraceFormat.CustomOffset = _trace.Start;
+            TraceFormat.CustomOffset = displayOrigin;
         }
         // Apply the retained filter selection to the freshly projected
         // actors before the canvas reads their Visible flags.
@@ -2531,7 +2535,9 @@ public sealed class MainForm : Form
 
             result.Trace.Name = Path.GetFileName(archivePath);
             _rawTraceBytes = null;
-            ApplyTrace(result.Trace, result.Warnings.Count);
+            ApplyTrace(result.Trace, result.Warnings.Count,
+                timeOrigin: sections[0].StartSeconds,
+                timeEnd: sections[sections.Count - 1].EndSeconds);
             _archiveSectionsPath = archivePath;
             _archiveSections = sections;
             _archiveSectionIndex = index;
