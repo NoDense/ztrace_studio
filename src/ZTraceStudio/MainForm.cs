@@ -2668,6 +2668,8 @@ public sealed class MainForm : Form
             var options = new PsfLoadOptions
             {
                 FunctionSymbols = LoadFunctionSymbols(_liveSettings.FirmwareElf),
+                MaxEventLabels = int.MaxValue,
+                MaxLogEntries = int.MaxValue,
             };
             PsfLoadResult result = await Task.Run(() =>
                 PsfTraceLoader.Load(path, options));
