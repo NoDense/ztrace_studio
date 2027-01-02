@@ -98,6 +98,7 @@ public sealed class MainForm : Form
     private List<TraceSection> _archiveSections;
     private int _archiveSectionIndex = -1;
     private bool _archiveSectionLoading;
+    private bool _archiveFullLoading;
     private readonly System.Windows.Forms.Timer _openOcdWatchdog = new()
     {
         Interval = 5000,
@@ -1747,6 +1748,13 @@ public sealed class MainForm : Form
         _traceDoc.Viewer.ViewChanged += (_, _) =>
         {
             SyncWindowCombo();
+            if (!_traceIsLive && !_archiveFullLoading &&
+                !_archiveSectionLoading &&
+                _archiveSections != null && _archiveSections.Count > 1 &&
+                _trace != null &&
+                _traceDoc.Viewer.WindowSeconds >
+                    (_trace.End - _trace.Start) + 1e-9)
+                _ = LoadFullArchiveAsync();
             if (_finder != null && !_finder.IsDisposed)
             {
                 _finder.ViewStart = _traceDoc.Viewer.ViewStart;
@@ -2604,6 +2612,58 @@ public sealed class MainForm : Form
     }
 
     /// <summary>
+    /// Zooming out past the current section needs more data than one section
+    /// holds. Load the whole PSF once, then let the normal full-trace viewer
+    /// own zoom, measurement, and the scrollbar. This keeps the user-facing
+    /// time axis global instead of implicitly snapping back to the section.
+    /// </summary>
+    private async Task LoadFullArchiveAsync()
+    {
+        if (_archiveFullLoading || _traceIsLive || _archiveSections == null ||
+            string.IsNullOrWhiteSpace(_archiveSectionsPath)) return;
+        string path = _archiveSectionsPath;
+        _archiveFullLoading = true;
+        try
+        {
+            _status.Text = "Loading full trace " + Path.GetFileName(path) + " ...";
+            var options = new PsfLoadOptions
+            {
+                FunctionSymbols = LoadFunctionSymbols(_liveSettings.FirmwareElf),
+            };
+            PsfLoadResult result = await Task.Run(() =>
+                PsfTraceLoader.Load(path, options));
+            if (IsDisposed) return;
+            double wantWindow = _traceDoc.Viewer.WindowSeconds;
+            double wantStart = _traceDoc.Viewer.ViewStart;
+            _rawTraceBytes = result.RawBytes;
+            ApplyTrace(result.Trace, result.Warnings.Count);
+            ClearArchiveNavigation();
+            double total = result.Trace.End - result.Trace.Start;
+            double window = Math.Min(wantWindow, total);
+            double start = Math.Max(result.Trace.Start,
+                Math.Min(wantStart, result.Trace.End - window));
+            _traceDoc.Viewer.SetView(start, start + window);
+            _status.Text = "Full trace · " + result.Trace.Name + " · " +
+                           result.RecordCount.ToString("N0") + " records";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "Full trace load failed";
+            if (!IsDisposed)
+            {
+                MessageBox.Show(this,
+                    "Could not load the full trace:\n" + ex.Message,
+                    "ZTrace Studio", MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+        finally
+        {
+            _archiveFullLoading = false;
+        }
+    }
+
+    /// <summary>
     /// The replay scrollbar represents the whole archive, not the currently
     /// loaded section. A drag can therefore land outside the loaded section;
     /// load the section containing that absolute time and keep the thumb at
@@ -2611,7 +2671,8 @@ public sealed class MainForm : Form
     /// </summary>
     private void RequestArchiveTime(double time)
     {
-        if (_traceIsLive || _archiveSectionLoading || _trace == null ||
+        if (_traceIsLive || _archiveSectionLoading || _archiveFullLoading ||
+            _trace == null ||
             _archiveSections == null || _archiveSections.Count == 0 ||
             string.IsNullOrWhiteSpace(_archiveSectionsPath) ||
             double.IsNaN(time) || double.IsInfinity(time))
@@ -2643,7 +2704,7 @@ public sealed class MainForm : Form
 
     private void RequestAdjacentArchiveSection(int direction)
     {
-        if (_traceIsLive || _archiveSectionLoading ||
+        if (_traceIsLive || _archiveSectionLoading || _archiveFullLoading ||
             _archiveSections == null ||
             string.IsNullOrWhiteSpace(_archiveSectionsPath))
             return;
@@ -3072,6 +3133,17 @@ public sealed class MainForm : Form
 
     private void FitTrace()
     {
+        if (!_traceIsLive && _archiveSections != null &&
+            _archiveSections.Count > 1)
+        {
+            // Fit means the whole PSF, not just the loaded section. Widen the
+            // viewport to the archive span; ViewChanged then upgrades the
+            // replay to one full-trace model.
+            _traceDoc.Viewer.WindowSeconds =
+                _archiveSections[_archiveSections.Count - 1].EndSeconds -
+                _archiveSections[0].StartSeconds;
+            return;
+        }
         _traceDoc.Viewer.Fit();
         SyncWindowCombo();
         _status.Text = $"Full trace  ·  {TraceFormat.Span(_trace.End - _trace.Start)}";

@@ -1164,6 +1164,12 @@ public sealed class TraceViewerBox : Control
         // direct window requests are clamped to the same fixpoint.
         double maxWindow = Math.Max(min,
             Math.Max(0, _trace.End - _trace.Start) * 5.0 / 3.0);
+        if (_archiveRangeStart.HasValue && _archiveRangeEnd.HasValue)
+        {
+            double archiveSpan = Math.Max(0,
+                _archiveRangeEnd.Value - _archiveRangeStart.Value);
+            if (archiveSpan > maxWindow) maxWindow = archiveSpan;
+        }
         if (window > maxWindow)
         {
             window = maxWindow;
