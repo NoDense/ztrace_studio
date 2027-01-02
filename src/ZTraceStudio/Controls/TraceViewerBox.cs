@@ -85,6 +85,8 @@ public sealed class TraceViewerBox : Control
     private TraceViewMode _mode = TraceViewMode.Gantt;
     private double? _archiveRangeStart;
     private double? _archiveRangeEnd;
+    private double TimeMin => _trace == null ? 0 : (_archiveRangeStart ?? _trace.Start);
+    private double TimeMax => _trace == null ? 0 : (_archiveRangeEnd ?? _trace.End);
 
     private readonly List<TraceSelectionEventArgs> _selections = new();
     private bool _ctrlAtMouseDown;
@@ -630,8 +632,8 @@ public sealed class TraceViewerBox : Control
         double anchor = _hasCurrentTime
             ? _currentTime
             : (_selection?.Time ?? ViewStart);
-        anchor = Math.Max(_trace.Start, Math.Min(_trace.End, anchor));
-        time = Math.Max(_trace.Start, Math.Min(_trace.End, time));
+        anchor = Math.Max(TimeMin, Math.Min(TimeMax, anchor));
+        time = Math.Max(TimeMin, Math.Min(TimeMax, time));
         SetTimeSelection(Math.Min(anchor, time), Math.Max(anchor, time));
     }
 
@@ -644,8 +646,8 @@ public sealed class TraceViewerBox : Control
             return;
         }
         if (end < start) (start, end) = (end, start);
-        start = Math.Max(_trace.Start, start);
-        end = Math.Min(_trace.End, end);
+        start = Math.Max(TimeMin, start);
+        end = Math.Min(TimeMax, end);
         if (end < start) end = start;
         _timeSelStart = start;
         _timeSelEnd = end;
@@ -1136,8 +1138,8 @@ public sealed class TraceViewerBox : Control
         if (_trace == null) return;
         StopZoomAnimation();
         _windowSeconds = Math.Max(MinWindowSeconds(),
-            _trace.End - _trace.Start);
-        _viewEnd = _trace.End;
+            TimeMax - TimeMin);
+        _viewEnd = TimeMax;
         _follow = false;
         NormalizeWindow();
         Invalidate();
@@ -1163,20 +1165,14 @@ public sealed class TraceViewerBox : Control
         // Official repeated Zoom Out converges to 5/3 of the trace span;
         // direct window requests are clamped to the same fixpoint.
         double maxWindow = Math.Max(min,
-            Math.Max(0, _trace.End - _trace.Start) * 5.0 / 3.0);
-        if (_archiveRangeStart.HasValue && _archiveRangeEnd.HasValue)
-        {
-            double archiveSpan = Math.Max(0,
-                _archiveRangeEnd.Value - _archiveRangeStart.Value);
-            if (archiveSpan > maxWindow) maxWindow = archiveSpan;
-        }
+            Math.Max(0, TimeMax - TimeMin) * 5.0 / 3.0);
         if (window > maxWindow)
         {
             window = maxWindow;
             _windowSeconds = window;
         }
-        double allowedStart = _trace.Start - window / 5.0;
-        double allowedEnd = _trace.End + window / 5.0;
+        double allowedStart = TimeMin - window / 5.0;
+        double allowedEnd = TimeMax + window / 5.0;
         double end = _follow ? _trace.End : _viewEnd;
         if (double.IsNaN(end) || double.IsInfinity(end)) end = _trace.End;
         double start = end - window;
@@ -1317,8 +1313,8 @@ public sealed class TraceViewerBox : Control
         double newWindow = Math.Max(MinWindowSeconds(),
             _windowSeconds * factor);
         double newStart = anchor - newWindow * anchorFraction;
-        double allowedStart = _trace.Start - newWindow / 5.0;
-        double allowedEnd = _trace.End + newWindow / 5.0;
+        double allowedStart = TimeMin - newWindow / 5.0;
+        double allowedEnd = TimeMax + newWindow / 5.0;
         if (newStart < allowedStart) newStart = allowedStart;
         if (newStart + newWindow > allowedEnd)
             newStart = allowedEnd - newWindow;
@@ -1388,8 +1384,8 @@ public sealed class TraceViewerBox : Control
         if (double.IsNaN(end) || double.IsInfinity(end)) end = _trace.End;
         double window = Math.Max(_windowSeconds, 1e-9);
         double start = end - window;
-        double allowedStart = _trace.Start - window / 5.0;
-        double allowedEnd = _trace.End + window / 5.0;
+        double allowedStart = TimeMin - window / 5.0;
+        double allowedEnd = TimeMax + window / 5.0;
         if (start < allowedStart) start = allowedStart;
         if (start + window > allowedEnd) start = allowedEnd - window;
         return (start, start + window);
@@ -3830,8 +3826,8 @@ public sealed class TraceViewerBox : Control
             "Zoom Out - Show Full Trace", null, (_, _) => Fit()));
         menu.Items.Add(zoom);
 
-        double time = Math.Max(_trace.Start,
-            Math.Min(_trace.End, TimeAtPoint(point)));
+        double time = Math.Max(TimeMin,
+            Math.Min(TimeMax, TimeAtPoint(point)));
         var timeMenu = new ToolStripMenuItem("Time");
         timeMenu.DropDownItems.Add(new ToolStripMenuItem(
             "Scroll All Views to Timestamp", null,
@@ -4106,7 +4102,7 @@ public sealed class TraceViewerBox : Control
     private void SetCurrentTime(double time)
     {
         if (_trace == null) return;
-        _currentTime = Math.Max(_trace.Start, Math.Min(_trace.End, time));
+        _currentTime = Math.Max(TimeMin, Math.Min(TimeMax, time));
         _hasCurrentTime = true;
     }
 
@@ -4232,8 +4228,8 @@ public sealed class TraceViewerBox : Control
         if (HasHit(e.Location)) return;
         // Official double-click on the background sets the selected
         // timestamp (zero-length time selection).
-        double time = Math.Max(_trace.Start,
-            Math.Min(_trace.End, TimeAtPoint(e.Location)));
+        double time = Math.Max(TimeMin,
+            Math.Min(TimeMax, TimeAtPoint(e.Location)));
         _selection = null;
         SelectionChanged?.Invoke(this, null);
         SetTimeSelection(time, time);
@@ -4322,14 +4318,14 @@ public sealed class TraceViewerBox : Control
                     else SelectAdjacentEvent(previous: false);
                     return true;
                 case Keys.Home:
-                    _viewEnd = _trace.Start + _windowSeconds;
+                    _viewEnd = TimeMin + _windowSeconds;
                     _follow = false;
                     NormalizeWindow();
                     Invalidate();
                     ViewChanged?.Invoke(this, EventArgs.Empty);
                     return true;
                 case Keys.End:
-                    _viewEnd = _trace.End;
+                    _viewEnd = TimeMax;
                     _follow = false;
                     NormalizeWindow();
                     Invalidate();

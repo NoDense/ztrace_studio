@@ -1748,13 +1748,7 @@ public sealed class MainForm : Form
         _traceDoc.Viewer.ViewChanged += (_, _) =>
         {
             SyncWindowCombo();
-            if (!_traceIsLive && !_archiveFullLoading &&
-                !_archiveSectionLoading &&
-                _archiveSections != null && _archiveSections.Count > 1 &&
-                _trace != null &&
-                _traceDoc.Viewer.WindowSeconds >
-                    (_trace.End - _trace.Start) + 1e-9)
-                _ = LoadFullArchiveAsync();
+            EnsureReplayCoverageForView();
             if (_finder != null && !_finder.IsDisposed)
             {
                 _finder.ViewStart = _traceDoc.Viewer.ViewStart;
@@ -2589,6 +2583,13 @@ public sealed class MainForm : Form
                 if (viewEnd > viewStart)
                     _traceDoc.Viewer.SetView(viewStart, viewEnd);
             }
+            else if (!paging)
+            {
+                // The archive time axis is global, so NormalizeWindow no
+                // longer clamps a fresh section view to that section by itself.
+                // Start a fresh replay at the whole of its anchor section.
+                _traceDoc.Viewer.SetView(result.Trace.Start, result.Trace.End);
+            }
             _status.Text = "Replay " + section.RangeText + " · " +
                            result.RecordCount.ToString("N0") + " records · " +
                            result.LabelCount.ToString("N0") + " labels · " +
@@ -2609,6 +2610,44 @@ public sealed class MainForm : Form
         {
             _archiveSectionLoading = false;
         }
+    }
+
+    /// <summary>
+    /// Single coverage gate for archive replay. Every viewport mutation ends
+    /// here: load the whole PSF when the requested window is wider than the
+    /// loaded section, jump to the section under the viewport for long jumps,
+    /// or page one adjacent section for an edge gesture. The viewer's time
+    /// axis stays global; it never treats the section as the full trace.
+    /// </summary>
+    private void EnsureReplayCoverageForView()
+    {
+        if (_traceIsLive || _archiveSectionLoading || _archiveFullLoading ||
+            _trace == null || _archiveSections == null ||
+            _archiveSections.Count < 2 ||
+            string.IsNullOrWhiteSpace(_archiveSectionsPath)) return;
+        var view = _traceDoc.Viewer.ViewRange;
+        double window = _traceDoc.Viewer.WindowSeconds;
+        double span = _trace.End - _trace.Start;
+        if (window > span + 1e-9)
+        {
+            _ = LoadFullArchiveAsync();
+            return;
+        }
+        double margin = window / 5.0;
+        if (view.Start >= _trace.End + margin - 1e-9 ||
+            view.End <= _trace.Start - margin + 1e-9)
+        {
+            // A GoTo/search/bookmark jump landed wholly in another time
+            // region (not a boundary gesture). Global navigation needs the
+            // global timeline: load the whole PSF once and keep the exact
+            // requested view, instead of hopping section-to-section.
+            _ = LoadFullArchiveAsync();
+            return;
+        }
+        if (view.Start < _trace.Start - margin + 1e-9)
+            RequestAdjacentArchiveSection(-1);
+        else if (view.End > _trace.End + margin - 1e-9)
+            RequestAdjacentArchiveSection(1);
     }
 
     /// <summary>
